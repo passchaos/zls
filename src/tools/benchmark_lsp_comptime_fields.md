@@ -173,6 +173,22 @@ build measured 833.7 us and 831.7 us; the current build measured 730.9 us and
 `@Struct` workload stayed within run-to-run variation (about 1070 us), as
 generated fields already resolve through the intern pool.
 
+## Remembering the comptime-field answer
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The in-process
+harness (`bench-server`) ran the 512-field `write` source with four access
+iterations at the completion position, forty rounds per run, alternating
+old/new/new/old.
+
+Each write asked the interpreter whether the destination declares any
+`comptime` fields, and consecutive writes target the same aggregate. The last
+container answer is now remembered and compared structurally, so only the
+first write after a destination change hashes the container key. The previous
+build measured 711.5 us and 705.1 us; the current build measured 665.9 us and
+668.0 us, a 1.06x improvement on this workload. The 2048-field generated
+`@Struct` workload measured 1056.3 us and 1079.8 us before and 1049.2 us and
+1056.3 us after.
+
 ## Profiling notes
 
 Sampling the 2048-field benchmark shows the server mostly waiting for the next
