@@ -2284,11 +2284,11 @@ pub const Interpreter = struct {
                 const entry = try initialized.getOrPut(analyser.gpa, name);
                 if (entry.found_existing) return destination.instanceTypeVal(analyser);
             }
-            const field_type = if (position) |p| generated_fields.?[p].ty else try self.assignmentChildType(destination, .{ .field = name }) orelse
+            const field_type = if (position) |p| generated_fields.?[p].typeValue() else try self.assignmentChildType(destination, .{ .field = name }) orelse
                 return destination.instanceTypeVal(analyser);
             const comptime_default: ?Type = if (position) |p| blk: {
                 const generated = generated_fields.?[p];
-                break :blk if (generated.is_comptime) generated.default_value else null;
+                break :blk if (generated.is_comptime) generated.defaultValue() else null;
             } else try self.comptimeFieldDefault(destination, name);
             if (comptime_default) |default| {
                 const value = try self.evaluateTypedExpression(handle, field_node, field_type) orelse return destination.instanceTypeVal(analyser);
@@ -2338,7 +2338,7 @@ pub const Interpreter = struct {
                 else
                     initialized.contains(name);
                 if (is_initialized) continue;
-                const default = if (generated_fields) |generated| generated[index].default_value else null;
+                const default = if (generated_fields) |generated| generated[index].defaultValue() else null;
                 fields[next] = .{
                     .name = name,
                     .value = default orelse if (field.default_value != .none)
@@ -2358,7 +2358,7 @@ pub const Interpreter = struct {
             const field_index = self.analyser.generated_field_indexes.get(index) orelse null;
             const position = FieldIndex.lookup(field_index, fields, name) orelse return null;
             const field = fields[position];
-            return if (field.is_comptime) field.default_value else null;
+            return if (field.is_comptime) field.defaultValue() else null;
         }
         const instance = try destination.instanceTypeVal(self.analyser) orelse return null;
         const declaration = try self.analyser.lookupSymbolContainer(instance, name, .field) orelse return null;

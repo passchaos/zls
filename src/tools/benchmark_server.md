@@ -92,6 +92,7 @@ look the field position up once and track initialized positions in a bitset.
 | Known-type compound-assignment writes | 2075 us |
 | Tuple identifier resolution cache | 1976 us |
 | Direct local field references | 1931 us |
+| Compact generated field records | 1774 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -106,12 +107,17 @@ text, `@Struct`/`@Union` resolve tuple element types directly instead of
 interning and unpacking an intermediate tuple, and repeated identifier texts
 inside one tuple literal share their resolved type.
 
-The last two comparisons ran while unrelated builds were using the host, so
+The last comparisons ran while unrelated builds were using the host, so
 they used three alternating pairs of forty-round runs. For the tuple
 identifier cache the previous build's run medians were 2050 us, 2034 us, and
 2047 us; the cached build's were 1973 us, 1965 us, and 1989 us. For direct
 local field references the previous build measured 1977 us, 1977 us, and
-1975 us; the current build measured 1925 us, 1935 us, and 1933 us. Together
-the 8623 us baseline is now 4.47x faster. The remaining profile is spread
-across the field-increment statements, the constructor arguments, and
-intern-pool setup.
+1975 us; the current build measured 1925 us, 1935 us, and 1933 us.
+
+`GeneratedField` was 360 bytes, so a 2048-field container wrote about 737 KiB
+of field records. The field type and default value now point into the
+container's existing arena arrays, shrinking the record to about 56 bytes.
+The previous build measured 1952 us, 1944 us, and 1955 us; the compact build
+measured 1783 us, 1769 us, and 1770 us. Together the 8623 us baseline is now
+4.86x faster. The remaining profile is spread across the field-increment
+statements, the constructor arguments, and intern-pool setup.

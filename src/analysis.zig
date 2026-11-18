@@ -117,11 +117,22 @@ conditional_expansion_depth: u8 = 0,
 
 pub const GeneratedField = struct {
     name: []const u8,
-    ty: Type,
+    /// Points into the container's resolved field type array so wide
+    /// generated containers do not duplicate large Type values per field.
+    ty: *const Type,
     source: ?TokenWithHandle = null,
-    default_value: ?Type = null,
+    /// Points into the container's default value array.
+    default_value: ?*const Type = null,
     alignment: u16 = 0,
     is_comptime: bool = false,
+
+    pub fn typeValue(self: GeneratedField) Type {
+        return self.ty.*;
+    }
+
+    pub fn defaultValue(self: GeneratedField) ?Type {
+        return if (self.default_value) |value| value.* else null;
+    }
 };
 
 const GeneratedContainerIdentity = struct {
@@ -1932,7 +1943,7 @@ fn generatedUnionNeedsValueEvaluation(analyser: *Analyser, ty: Type) bool {
     if (!ty.is_type_val) return false;
     const fields = analyser.generated_union_fields.get(ty.ipIndex() orelse return false) orelse return false;
     return for (fields) |field| {
-        if (field.ty.ipIndex() == null) break true;
+        if (field.ty.*.ipIndex() == null) break true;
     } else false;
 }
 
@@ -3981,9 +3992,9 @@ pub fn resolvePropertyType(analyser: *Analyser, ty: Type, name: []const u8) erro
                 if (analyser.generated_struct_fields.get(payload.type)) |fields| {
                     const field = fields[field_index];
                     if (struct_info.fields.values()[field_index].is_comptime) {
-                        if (field.default_value) |value| return value;
+                        if (field.defaultValue()) |value| return value;
                     }
-                    if (field.ty.ipIndex() == null) return try field.ty.instanceUnchecked(analyser);
+                    if (field.ty.*.ipIndex() == null) return try field.ty.*.instanceUnchecked(analyser);
                 }
                 const value_index = payload.index orelse return Type.fromIP(analyser, field_type, null);
                 const aggregate = switch (analyser.ip.indexToKey(value_index)) {
@@ -4005,7 +4016,7 @@ pub fn resolvePropertyType(analyser: *Analyser, ty: Type, name: []const u8) erro
                 const field_type = union_info.fields.values()[field_index].ty;
                 if (analyser.generated_union_fields.get(payload.type)) |fields| {
                     const field = fields[field_index];
-                    if (field.ty.ipIndex() == null) return try field.ty.instanceUnchecked(analyser);
+                    if (field.ty.*.ipIndex() == null) return try field.ty.*.instanceUnchecked(analyser);
                 }
                 const value_index = payload.index orelse return Type.fromIP(analyser, field_type, null);
                 const union_value = switch (analyser.ip.indexToKey(value_index)) {
@@ -6360,7 +6371,7 @@ fn structFieldDefaultValue(analyser: *Analyser, container_type: Type, index: u32
             const type_index = payload.index orelse break :blk null;
             if (analyser.generated_struct_fields.get(type_index)) |fields| {
                 if (index >= fields.len) break :blk null;
-                break :blk fields[index].default_value;
+                break :blk fields[index].defaultValue();
             }
             break :blk switch (analyser.ip.indexToKey(type_index)) {
                 .struct_type => |struct_index| fields: {
@@ -6467,7 +6478,7 @@ fn resolveTypeInfoDescriptorField(
                             null;
                         break :blk .{
                             name,
-                            if (generated) |generated_field| generated_field.ty else Type.fromIP(analyser, .type_type, field_info.ty),
+                            if (generated) |generated_field| generated_field.typeValue() else Type.fromIP(analyser, .type_type, field_info.ty),
                             field_info.is_comptime,
                             if (generated) |generated_field| generated_field.alignment else field_info.alignment,
                             if (generated) |generated_field| generated_field.default_value != null else field_info.default_value != .none,
@@ -6551,7 +6562,7 @@ fn resolveTypeInfoDescriptorField(
                         );
                         const field_info = info.fields.values()[index];
                         const field_type = if (analyser.generated_union_fields.get(payload.index.?)) |fields|
-                            fields[index].ty
+                            fields[index].typeValue()
                         else
                             Type.fromIP(analyser, .type_type, field_info.ty);
                         break :blk .{ name, field_type, field_info.alignment };
@@ -7319,7 +7330,7 @@ pub fn generatedFieldInfo(
     const field_index = analyser.generated_field_indexes.get(type_index) orelse null;
     const position = FieldIndex.lookup(field_index, fields, name) orelse return null;
     const field = fields[position];
-    return .{ .ty = field.ty, .default_value = field.default_value, .is_comptime = field.is_comptime };
+    return .{ .ty = field.typeValue(), .default_value = field.defaultValue(), .is_comptime = field.is_comptime };
 }
 
 fn internPoolFieldType(analyser: *Analyser, container_type: Type, name: []const u8) ?Type {
@@ -7327,7 +7338,7 @@ fn internPoolFieldType(analyser: *Analyser, container_type: Type, name: []const 
     const type_index = container_type.ipIndex() orelse return null;
     if (analyser.generatedFields(type_index)) |fields| {
         const field_index = analyser.generated_field_indexes.get(type_index) orelse null;
-        if (FieldIndex.lookup(field_index, fields, name)) |position| return fields[position].ty;
+        if (FieldIndex.lookup(field_index, fields, name)) |position| return fields[position].typeValue();
     }
     return switch (analyser.ip.indexToKey(type_index)) {
         .struct_type => |struct_index| blk: {
@@ -9934,11 +9945,11 @@ fn createComptimeStructType(
     fields = .empty;
     const struct_type = try analyser.ip.get(.{ .struct_type = struct_index });
     const generated_fields = try analyser.arena.alloc(GeneratedField, names.len);
-    for (generated_fields, names, resolved_types, alignments, 0..) |*field, name, ty, alignment, index| field.* = .{
+    for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
-        .ty = ty,
-        .alignment = alignment,
-        .default_value = if (defaults) |values| values[index] else null,
+        .ty = &resolved_types[index],
+        .alignment = alignments[index],
+        .default_value = if (defaults) |values| if (values[index]) |*value| value else null else null,
         .is_comptime = comptime_fields[index],
         .source = if (name_values) |values| values[index].data.string_value.source else null,
     };
@@ -10195,10 +10206,10 @@ fn createComptimeUnionType(
     fields = .empty;
     const union_type = try analyser.ip.get(.{ .union_type = union_index });
     const generated_fields = try analyser.arena.alloc(GeneratedField, names.len);
-    for (generated_fields, names, field_types, alignments, 0..) |*field, name, ty, alignment, index| field.* = .{
+    for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
-        .ty = ty,
-        .alignment = alignment,
+        .ty = &field_types[index],
+        .alignment = alignments[index],
         .source = if (name_values) |values| values[index].data.string_value.source else null,
     };
     try analyser.generated_union_fields.put(analyser.gpa, union_type, generated_fields);
@@ -12282,7 +12293,7 @@ fn canCacheRuntimeLayout(analyser: *Analyser, ty: Type, depth: u8) Error!bool {
         .ip_index => |payload| {
             const index = payload.index orelse return false;
             if (analyser.generatedFields(index)) |fields| for (fields) |field| {
-                if (!try analyser.canCacheRuntimeLayout(field.ty, depth + 1)) return false;
+                if (!try analyser.canCacheRuntimeLayout(field.ty.*, depth + 1)) return false;
             };
             return switch (analyser.ip.indexToKey(index)) {
                 .array_type => |info| try analyser.canCacheRuntimeLayout(Type.fromIP(analyser, .type_type, info.child), depth + 1),
@@ -12653,7 +12664,7 @@ fn resolveInternPoolStructLayoutWithField(
     for (struct_info.fields.values(), 0..) |field, index| {
         if (field.is_comptime) continue;
         const field_type = if (generated_fields) |fields|
-            fields[index].ty
+            fields[index].typeValue()
         else
             Type.fromIP(analyser, .type_type, field.ty);
         const field_layout = try analyser.resolveRuntimeTypeLayout(field_type) orelse return null;
@@ -12981,7 +12992,7 @@ fn resolveInternPoolUnionLayout(analyser: *Analyser, type_index: InternPool.Inde
     if (generated) |fields| if (fields.len != info.fields.count()) return null;
     var result: UnionLayoutAccumulator = .{};
     for (info.fields.values(), 0..) |field, index| {
-        const ty = if (generated) |fields| fields[index].ty else Type.fromIP(analyser, .type_type, field.ty);
+        const ty = if (generated) |fields| fields[index].typeValue() else Type.fromIP(analyser, .type_type, field.ty);
         if (!try result.addField(analyser, ty, field.alignment, info.layout)) return null;
     }
     const tag = analyser.generated_union_tags.get(type_index) orelse if (info.tag_type != .none) Type.fromIP(analyser, .type_type, info.tag_type) else null;
@@ -13610,7 +13621,7 @@ pub fn resolveComptimeFieldOffsetValue(
             for (struct_info.fields.values()[0 .. field_index + 1], 0..) |field, index| {
                 if (field.is_comptime) return null;
                 const field_type = if (generated_fields) |fields|
-                    fields[index].ty
+                    fields[index].typeValue()
                 else
                     Type.fromIP(analyser, .type_type, field.ty);
                 switch (struct_info.layout) {
@@ -18596,19 +18607,24 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
             var ip_fields: std.array_hash_map.Auto(InternPool.String, InternPool.Struct.Field) = .empty;
             errdefer ip_fields.deinit(analyser.gpa);
             const generated_fields = try analyser.arena.alloc(GeneratedField, fields.len);
-            for (fields, generated_fields, literal.ast.fields) |field, *generated, field_node| {
+            const generated_types = try analyser.arena.alloc(Type, fields.len);
+            const generated_defaults = try analyser.arena.alloc(Type, fields.len);
+            for (fields, generated_fields, generated_types, 0..) |field, *generated, *generated_type, index| {
                 const ty = try field.value.typeOf(analyser);
+                generated_type.* = ty;
+                const has_default = field.value.is_type_val or field.value.hasKnownValue(analyser);
+                if (has_default) generated_defaults[index] = field.value;
                 generated.* = .{
                     .name = field.name,
-                    .ty = ty,
-                    .source = .{ .handle = handle, .token = tree.firstToken(field_node) - 2 },
-                    .default_value = if (field.value.is_type_val or field.value.hasKnownValue(analyser)) field.value else null,
+                    .ty = generated_type,
+                    .source = .{ .handle = handle, .token = tree.firstToken(literal.ast.fields[index]) - 2 },
+                    .default_value = if (has_default) &generated_defaults[index] else null,
                 };
                 const name = try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, field.name);
                 try ip_fields.put(analyser.gpa, name, .{
                     .ty = ty.ipIndex() orelse .unknown_type,
-                    .is_comptime = generated.default_value != null,
-                    .default_value = if (generated.default_value) |value| value.ipIndex() orelse .none else .none,
+                    .is_comptime = has_default,
+                    .default_value = if (has_default) field.value.ipIndex() orelse .none else .none,
                 });
             }
             const struct_index = try analyser.ip.createStruct(.{
