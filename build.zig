@@ -385,6 +385,25 @@ pub fn build(b: *Build) !void {
         b.step("bench-lsp-comptime-fields", "Benchmark wide comptime struct field access").dependOn(&run.step);
     }
 
+    { // zig build bench-server -Doptimize=ReleaseFast -- source.zig line character rounds
+        const benchmark = b.addExecutable(.{
+            .name = "bench-server",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/tools/benchmark_server.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "zls", .module = zls_module },
+                    .{ .name = "test_options", .module = test_options },
+                },
+            }),
+            .use_llvm = use_llvm,
+        });
+        const run = b.addRunArtifact(benchmark);
+        if (b.args) |args| run.addArgs(args);
+        b.step("bench-server", "Benchmark in-process analyser requests").dependOn(&run.step);
+    }
+
     const known_folders_module = b.dependency("known_folders", .{
         .target = target,
         .optimize = optimize,

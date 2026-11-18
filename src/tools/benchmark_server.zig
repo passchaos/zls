@@ -1,0 +1,101 @@
+//! Measure in-process LSP requests without a JSON-RPC client.
+//! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds`.
+const std = @import("std");
+const zls = @import("zls");
+const test_options = @import("test_options");
+const types = zls.lsp.types;
+
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
+    const args = try init.minimal.args.toSlice(allocator);
+    defer allocator.free(args);
+    if (args.len < 5) return error.Usage;
+
+    const path = args[1];
+    const line = try std.fmt.parseInt(u32, args[2], 10);
+    const character = try std.fmt.parseInt(u32, args[3], 10);
+    const rounds = try std.fmt.parseInt(usize, args[4], 10);
+    if (rounds == 0) return error.InvalidRounds;
+
+    const source = try std.Io.Dir.cwd().readFileAllocOptions(
+        init.io,
+        path,
+        allocator,
+        .limited(std.zig.max_src_size),
+        .of(u8),
+        0,
+    );
+    defer allocator.free(source);
+
+    const cwd = try std.process.currentPathAlloc(init.io, allocator);
+    defer allocator.free(cwd);
+
+    var config: zls.configuration.UnresolvedConfig = .{
+        .semantic_tokens = .full,
+        .prefer_ast_check_as_child_process = false,
+    };
+    config.zig_exe_path = try std.Io.Dir.path.resolve(allocator, &.{ cwd, test_options.zig_exe_path });
+    defer allocator.free(config.zig_exe_path.?);
+    config.zig_lib_path = try std.Io.Dir.path.resolve(allocator, &.{ cwd, test_options.zig_lib_path });
+    defer allocator.free(config.zig_lib_path.?);
+    config.global_cache_path = try std.Io.Dir.path.resolve(allocator, &.{ cwd, test_options.global_cache_path });
+    defer allocator.free(config.global_cache_path.?);
+
+    var config_arena: std.heap.ArenaAllocator = .init(allocator);
+    defer config_arena.deinit();
+    const environ_map = try config_arena.allocator().create(std.process.Environ.Map);
+    environ_map.* = .init(allocator);
+    var config_manager: zls.configuration.Manager = try .init(init.io, config_arena.allocator(), environ_map);
+    try config_manager.setConfiguration(.frontend, &config);
+    _ = try config_manager.resolveConfiguration(config_arena.allocator());
+
+    const server: *zls.Server = try .create(.{
+        .io = init.io,
+        .allocator = allocator,
+        .transport = null,
+        .config_manager = &config_manager,
+    });
+    defer server.destroy();
+
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    _ = try server.sendRequestSync(arena.allocator(), "initialize", .{ .capabilities = .{} });
+    _ = try server.sendNotificationSync(arena.allocator(), "initialized", .{});
+
+    const uri = try zls.Uri.parse(allocator, "untitled:///benchmark.zig");
+    defer uri.deinit(allocator);
+    _ = try server.sendNotificationSync(arena.allocator(), "textDocument/didOpen", types.TextDocument.DidOpenParams{
+        .textDocument = .{
+            .uri = uri.raw,
+            .languageId = .{ .custom_value = "zig" },
+            .version = 1,
+            .text = source,
+        },
+    });
+
+    var samples: std.ArrayList(u64) = .empty;
+    defer samples.deinit(allocator);
+    const warmup = 5;
+    for (0..warmup + rounds) |index| {
+        _ = arena.reset(.retain_capacity);
+        const start = std.Io.Clock.awake.now(init.io);
+        _ = try server.sendRequestSync(arena.allocator(), "textDocument/completion", types.completion.Params{
+            .textDocument = .{ .uri = uri.raw },
+            .position = .{ .line = line, .character = character },
+        });
+        const elapsed: u64 = @intCast(start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds());
+        if (index >= warmup) try samples.append(allocator, elapsed);
+    }
+
+    std.mem.sort(u64, samples.items, {}, std.sort.asc(u64));
+    const min = samples.items[0];
+    const median = samples.items[samples.items.len / 2];
+    const p90 = samples.items[(samples.items.len - 1) * 9 / 10];
+    var stdout_buffer: [256]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buffer);
+    try stdout.interface.print(
+        "rounds={d} min={d:.3}us median={d:.3}us p90={d:.3}us\n",
+        .{ rounds, @as(f64, @floatFromInt(min)) / 1000.0, @as(f64, @floatFromInt(median)) / 1000.0, @as(f64, @floatFromInt(p90)) / 1000.0 },
+    );
+    try stdout.interface.flush();
+}
