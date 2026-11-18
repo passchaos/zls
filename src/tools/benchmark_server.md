@@ -101,6 +101,7 @@ look the field position up once and track initialized positions in a bitset.
 | Known field positions for writes | 1378 us |
 | Shared aggregate field index | 1297 us |
 | Literal value type cache | 1192 us |
+| Early integer binary cache check | 1137 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -177,7 +178,13 @@ Literal operands with a known destination type previously walked the type
 tag check, the literal value cache, and the coercion cache on every use. A
 combined (destination type, literal text) cache now returns the coerced
 value directly. The previous build measured 1313 us, 1312 us, and 1302 us;
-the current build measured 1190 us, 1189 us, and 1196 us. Together the
-8623 us baseline is now 7.23x faster. The remaining profile is spread across
-the aggregate field array allocation, the constructor arguments, and
-intern-pool setup.
+the current build measured 1190 us, 1189 us, and 1196 us.
+
+Integer binary operations also consulted their result cache only after the
+absorbing, remainder, and shift special cases. A cached entry only exists
+for operands those cases did not resolve, so the cache is now checked first
+when both operand indexes are known. The previous build measured 1183 us,
+1185 us, and 1187 us; the current build measured 1137 us, 1134 us, and
+1142 us. Together the 8623 us baseline is now 7.58x faster. The remaining
+profile is spread across the aggregate field array allocation, the
+constructor arguments, and intern-pool setup.

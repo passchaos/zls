@@ -7861,6 +7861,14 @@ fn resolveIntegerBinaryValue(
         .ip_index => |payload| payload,
         else => return null,
     };
+    // A cached entry only exists for operands the special cases below did not
+    // resolve, so checking it first skips those cases on repeated operations.
+    const lhs_index = lhs_payload.index;
+    const rhs_index = rhs_payload.index;
+    if (lhs_index != null and rhs_index != null) {
+        const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_index.?, .rhs = rhs_index.? };
+        if (analyser.integer_binary_results.get(key)) |cached| return cached;
+    }
     if (try analyser.resolveIntegerAbsorbingBinaryValue(tag, lhs, rhs)) |value| return value;
     if (tag == .mod) {
         if (try analyser.resolveIntegerRemainderByOneValue(lhs, rhs)) |value| return value;
@@ -7871,11 +7879,10 @@ fn resolveIntegerBinaryValue(
             if (try analyser.resolveAllOnesRightShiftValue(lhs, rhs)) |value| return value;
         }
     }
-    const lhs_index = lhs_payload.index orelse return null;
-    const rhs_index = rhs_payload.index orelse return null;
-    const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_index, .rhs = rhs_index };
-    if (analyser.integer_binary_results.get(key)) |cached| return cached;
-    const result = try resolveIntegerBinaryOperands(analyser, tag, lhs_payload.type, lhs_index, rhs_payload.type, rhs_index);
+    const lhs_value_index = lhs_index orelse return null;
+    const rhs_value_index = rhs_index orelse return null;
+    const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_value_index, .rhs = rhs_value_index };
+    const result = try resolveIntegerBinaryOperands(analyser, tag, lhs_payload.type, lhs_value_index, rhs_payload.type, rhs_value_index);
     try analyser.integer_binary_results.put(analyser.gpa, key, result);
     return result;
 }
