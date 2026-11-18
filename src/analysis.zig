@@ -7198,6 +7198,9 @@ pub fn resolveComptimeMemberPresenceValue(
     return Type.fromIP(analyser, .bool_type, if (found) .bool_true else .bool_false);
 }
 
+/// Resolves a typed const's struct-literal initializer into a value so a
+/// comptime field read sees the initialized fields. The re-entry stack keeps
+/// recursive reads of the same literal from starting another evaluation.
 fn resolveConstInitializerValue(
     analyser: *Analyser,
     options: ResolveOptions,
