@@ -2231,6 +2231,12 @@ pub const Interpreter = struct {
         } else null;
         const len = if (ip_struct) |info| info.fields.count() else field_nodes.len;
         if (field_nodes.len > len or len > self.budget.steps) return destination.instanceTypeVal(analyser);
+        // Literal initializers cannot observe earlier field stores, so the
+        // aggregate can be built directly and written to the result location
+        // once instead of writing every field through it.
+        const all_literal_initializers = !is_union and for (field_nodes) |field_node| {
+            if (!isLiteralInitializer(tree, field_node, 0)) break false;
+        } else true;
         if (target) |reference| {
             if (is_union) {
                 const name = try analyser.identifierTokenName(tree, tree.firstToken(field_nodes[0]) - 2) orelse return null;
@@ -2243,7 +2249,9 @@ pub const Interpreter = struct {
                     try field_type.instanceTypeVal(analyser) orelse return null;
                 const fields = try analyser.arena.dupe(Value.Field, &.{.{ .name = name, .value = value }});
                 if (!try self.writeReference(handle, reference, try Value.create(analyser, destination, .{ .fields = fields }), null)) return null;
-            } else if (!try self.materializeAggregateReference(handle, .{ .target = reference, .ty = destination })) return null;
+            } else if (!all_literal_initializers) {
+                if (!try self.materializeAggregateReference(handle, .{ .target = reference, .ty = destination })) return null;
+            }
         }
         const fields = try analyser.arena.alloc(Value.Field, len);
         // Generated containers carry an indexed field list. Track initialized
@@ -2289,11 +2297,17 @@ pub const Interpreter = struct {
                 continue;
             }
             if (target) |reference| {
-                _ = try self.evalSourceWithResultLocation(handle, field_node, .{ .reference = .{
-                    .target = try self.extendReference(reference, .{ .field = name }),
-                    .ty = field_type,
-                } }) orelse return null;
-                field.name = name;
+                if (!all_literal_initializers) {
+                    _ = try self.evalSourceWithResultLocation(handle, field_node, .{ .reference = .{
+                        .target = try self.extendReference(reference, .{ .field = name }),
+                        .ty = field_type,
+                    } }) orelse return null;
+                    field.name = name;
+                    continue;
+                }
+            }
+            if (try self.literalValueWithType(handle, field_node, field_type)) |literal| {
+                field.* = .{ .name = name, .value = literal };
                 continue;
             }
             const evaluated = try self.evalTypedSource(handle, field_node, field_type) orelse return destination.instanceTypeVal(analyser);
@@ -2306,10 +2320,12 @@ pub const Interpreter = struct {
             };
         }
         if (target) |reference| {
-            // Later initializers may mutate fields that were already written.
-            const current = try self.readReference(reference) orelse return null;
-            for (fields[0..field_nodes.len]) |*field| {
-                field.value = try analyser.resolveFieldAccess(current, field.name) orelse return null;
+            if (!all_literal_initializers) {
+                // Later initializers may mutate fields that were already written.
+                const current = try self.readReference(reference) orelse return null;
+                for (fields[0..field_nodes.len]) |*field| {
+                    field.value = try analyser.resolveFieldAccess(current, field.name) orelse return null;
+                }
             }
         }
         if (ip_struct) |info| {
