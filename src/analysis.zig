@@ -47,6 +47,9 @@ generated_container_types: specialization_cache.Map(Type) = .{},
 generated_container_identities: std.HashMapUnmanaged(GeneratedContainerIdentity, Type, GeneratedContainerIdentity.Context, 80) = .empty,
 /// Completed interpreter type calls with immutable, fully known arguments.
 comptime_type_call_results: specialization_cache.Map(Type) = .{},
+/// Scalar integer coercions repeat across wide generated containers.
+/// Keyed by destination type and source value, both immutable pool indexes.
+comptime_int_coercions: std.AutoHashMapUnmanaged(u64, ?InternPool.Index) = .empty,
 resolved_enum_literals: std.HashMapUnmanaged(EnumLiteralCacheKey, ?DeclWithHandle, EnumLiteralCacheKey.Context, std.hash_map.default_max_load_percentage) = .empty,
 comptime_interpreter_needed: std.HashMapUnmanaged(NodeWithUri, bool, NodeWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
 /// Source-level signature dependencies survive callsite specialization.
@@ -247,6 +250,7 @@ pub fn deinit(self: *Analyser) void {
     self.generated_container_types.deinit(self.gpa);
     self.generated_container_identities.deinit(self.gpa);
     self.comptime_type_call_results.deinit(self.gpa);
+    self.comptime_int_coercions.deinit(self.gpa);
     self.resolved_enum_literals.deinit(self.gpa);
     self.comptime_interpreter_needed.deinit(self.gpa);
     self.function_type_dependencies.deinit(self.gpa);
@@ -3275,8 +3279,13 @@ pub fn coerceComptimeIPValue(
         analyser.ip.zigTypeTag(destination_type) == .int and
         (source_tag == .int or source_tag == .comptime_int))
     {
+        const key = (@as(u64, @intFromEnum(destination_type)) << 32) |
+            @as(u64, @intFromEnum(typed_value_index));
+        if (analyser.comptime_int_coercions.get(key)) |cached| return cached;
         const int = analyser.ip.toInt(typed_value_index, i256) orelse return null;
-        return (try analyser.intValueWithType(destination_type, int) orelse return null).ipIndex();
+        const result = (try analyser.intValueWithType(destination_type, int) orelse return null).ipIndex();
+        try analyser.comptime_int_coercions.put(analyser.gpa, key, result);
+        return result;
     }
     if (!analyser.ip.isUnknown(typed_value_index) and
         analyser.ip.zigTypeTag(destination_type) == .float and

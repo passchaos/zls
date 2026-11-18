@@ -63,14 +63,20 @@ The field type array had the same aggregate-first cost. A literal sequence of
 type expressions now resolves each element directly and builds the tuple
 type, falling back to the comptime value path when an element is not a type.
 
+A third profile showed scalar integer coercions dominating the literal
+initialization: every field coerces the same comptime integer to the same
+field type. The analyser now memoizes the int-to-int branch of
+`coerceComptimeIPValue` by destination type and source pool index.
+
 | 2048-field generated `@Struct` | Median |
 | --- | ---: |
 | Before | 8623 us |
 | Empty attribute fast path | 6435 us |
 | Plain string token fast path | 5926 us |
 | Token slicing and syntactic field types | 5019 us |
+| Scalar integer coercion cache | 4479 us |
 
-Repeated runs after the last change measured 5049 us and 5019 us (min 4965
-us) against an 8623 us baseline on the same machine state, a 1.72x
+Repeated runs after the last change measured 4627 us, 4485 us, and 4479 us
+(min 4379 us) against an 8623 us baseline on the same machine state, a 1.92x
 improvement. The remaining profile is spread across the 2048-field literal
 initialization, the field-increment statements, and intern-pool setup.
