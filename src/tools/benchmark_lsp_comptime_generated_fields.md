@@ -78,16 +78,17 @@ assignment results without re-coercing them, builds local field references
 directly, stores generated field records compactly, allocates field
 attribute defaults lazily, checks cached integer binary results before
 pointer handling, reuses the field value resolved by local references,
-shares tuple element type values through pointers, and carries materialized
-field positions into compound-assignment writes.
+shares tuple element type values through pointers, carries materialized
+field positions into compound-assignment writes, and shares the generated
+field index with declaration-order struct literals.
 
 | Fields | Previous candidate (us) | Current (us) | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1024 | 4510.85 | 716.76 | 6.29x |
+| 1024 | 4510.85 | 695.05 | 6.49x |
 
-The current value is the mean of two run medians (714.71 us and 718.81 us,
-best min 691.33 us, best p90 766.29 us). Against the original `a4b4b06d`
-baseline of 19143.72 us, the 1024-field case is now 26.71x faster. Process
+The current value is the mean of two run medians (693.79 us and 696.31 us,
+best min 673.17 us, best p90 748.08 us). Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 27.54x faster. Process
 peak resident memory remained about 31 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
