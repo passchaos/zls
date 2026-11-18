@@ -116,7 +116,8 @@ local field references the previous build measured 1977 us, 1977 us, and
 
 `GeneratedField` was 360 bytes, so a 2048-field container wrote about 737 KiB
 of field records. The field type and default value now point into the
-container's existing arena arrays, shrinking the record to about 56 bytes.
+container's existing arena arrays, shrinking the record to 64 bytes and the
+array to about 128 KiB.
 The previous build measured 1952 us, 1944 us, and 1955 us; the compact build
 measured 1783 us, 1769 us, and 1770 us. Together the 8623 us baseline is now
 4.86x faster. The remaining profile is spread across the field-increment
