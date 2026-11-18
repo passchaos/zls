@@ -68,17 +68,20 @@ count were used.
 
 The analyser now resolves all-empty struct attributes, plain string name
 tokens, and literal field type arrays from the AST, reuses the evaluated
-names sequence for field sources, memoizes scalar integer coercions and
-narrow integer binary results, and indexes generated struct literal fields
-once.
+names sequence for field sources, memoizes scalar integer coercions, narrow
+integer binary results, and number literals, indexes generated struct
+literal fields once, shares the generated field type/default lookup, skips
+same-type coercion and per-field result-location writes for literal-only
+initializers, and resolves tuple element types without an intermediate
+interned tuple.
 
 | Fields | Previous candidate (us) | Current (us) | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1024 | 4510.85 | 1905.37 | 2.37x |
+| 1024 | 4510.85 | 1100.06 | 4.10x |
 
-The current value is the mean of three run medians (1954.29 us, 1907.08 us,
-and 1854.75 us). Against the original `a4b4b06d` baseline of 19143.72 us,
-the 1024-field case is now 10.05x faster. Process peak resident memory
+The current value is a single run median after the full batch (min 1092.08
+us, p90 1111.17 us). Against the original `a4b4b06d` baseline of 19143.72
+us, the 1024-field case is now 17.40x faster. Process peak resident memory
 remained about 31 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
