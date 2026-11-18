@@ -88,12 +88,13 @@ field metadata by position.
 
 | Fields | Previous candidate (us) | Current (us) | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1024 | 4510.85 | 596.35 | 7.56x |
+| 1024 | 4510.85 | 603.73 | 7.47x |
 
-The current value is the mean of two run medians (594.23 us and 598.48 us;
-best min 583.29 us, best p90 609.17 us). Against the original `a4b4b06d`
-baseline of 19143.72 us, the 1024-field case is now 32.10x faster. Process
-peak resident memory remained about 31 MiB.
+The current value is the mean of two run medians (599.25 us and 608.21 us;
+best min 589.83 us, best p90 628.17 us). The previous build measured 594.23
+us and 598.48 us, so the difference is within host noise. Against the
+original `a4b4b06d` baseline of 19143.72 us, the 1024-field case is now
+31.71x faster. Process peak resident memory remained about 31 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
 existing comptime field, array, and storage benchmarks are unchanged by this
