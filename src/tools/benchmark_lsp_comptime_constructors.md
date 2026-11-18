@@ -57,9 +57,14 @@ the generated-field benchmark apply to this workload as well.
 
 The current value is a single run median (min 4352.13 us, p90 4997.75 us)
 measured while unrelated host builds were running. Driving the same source
-through the in-process harness measures 1333.63 us, so most of the remaining
-end-to-end time is JSON encoding and client decoding of the 2048 completion
-items rather than server analysis.
+through the in-process harness measured 1333.63 us at that point, so most of
+the remaining end-to-end time is JSON encoding and client decoding of the
+2048 completion items rather than server analysis.
+
+Later server-side changes bring the in-process harness to 1184.9 us (mean of
+three 40-round ABBA medians), a further 1.13x on the same workload. The
+end-to-end rerun was blocked by unrelated host build-slot contention; the
+in-process number is the server-side comparison.
 
 ## Profiling notes
 
