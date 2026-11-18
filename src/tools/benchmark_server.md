@@ -102,6 +102,7 @@ look the field position up once and track initialized positions in a bitset.
 | Shared aggregate field index | 1297 us |
 | Literal value type cache | 1192 us |
 | Early integer binary cache check | 1137 us |
+| Scoped identifier declaration cache | 1129 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -192,6 +193,17 @@ duplicates by interned index. `@Struct`, `@Union`, and `@Enum` reuse those
 interned names, and the struct constructor derives field type indexes
 directly instead of materializing a separate index array. Three
 hundred-round alternating pairs measured about half a percent lower minima,
-within host noise. Together the 8623 us baseline is about 7.6x faster. The
-remaining profile is spread across the aggregate field array allocation,
-the constructor arguments, and intern-pool setup.
+within host noise.
+
+Local identifier cells also repeated the scope walk and declaration lookup
+for every use. The interpreter now caches the declaration by handle,
+enclosing scope, and name; the scope key keeps shadowing correct. The
+previous build measured 1148 us, 1148 us, and 1133 us; the current build
+measured 1129 us, 1132 us, and 1125 us. Together the 8623 us baseline is
+about 7.6x faster.
+
+Adopting the aggregate value in place on its first write was attempted to
+avoid the one-time field array copy. The storage snapshot tests caught a
+missed escape path and the change was reverted, so copy-on-write stays. The
+remaining profile is spread across the aggregate field array copy, the
+constructor arguments, and intern-pool setup.

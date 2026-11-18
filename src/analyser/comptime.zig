@@ -762,12 +762,36 @@ pub fn resolveErrorFromIntValue(analyser: *Analyser, value: Type) Error!?Type {
     return anyerror_type.instanceTypeVal(analyser);
 }
 
+const CellDeclarationKey = struct {
+    handle: *Handle,
+    scope: Analyser.Scope.Index,
+    name: []const u8,
+
+    const Context = struct {
+        pub fn hash(_: Context, key: CellDeclarationKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, @intFromPtr(key.handle));
+            std.hash.autoHash(&hasher, key.scope);
+            hasher.update(key.name);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: CellDeclarationKey, b: CellDeclarationKey) bool {
+            return a.handle == b.handle and a.scope == b.scope and std.mem.eql(u8, a.name, b.name);
+        }
+    };
+};
+
 pub const Interpreter = struct {
     analyser: *Analyser,
     bindings: Analyser.TokenToTypeMap,
     container_type: ?Type = null,
     runtime_safety: ?bool = null,
     cells: std.array_hash_map.Custom(Analyser.TokenWithHandle, *Value.Cell, Analyser.TokenWithHandle.Context, true) = .empty,
+    /// Identifier-to-declaration lookups repeat for every use of a local
+    /// variable in a wide generated body. The enclosing scope disambiguates
+    /// shadowing, so the result is stable for the interpreter's lifetime.
+    cell_declarations: std.HashMapUnmanaged(CellDeclarationKey, ?Analyser.DeclWithHandle, CellDeclarationKey.Context, 80) = .empty,
     budget: *Budget,
     return_type: ?Type = null,
     interpreting_function: bool = false,
@@ -4523,7 +4547,21 @@ pub const Interpreter = struct {
         if (tree.nodeTag(node) != .identifier) return null;
         const token = tree.nodeMainToken(node);
         const name = offsets.identifierTokenToNameSlice(tree, token);
-        const decl = try self.analyser.lookupSymbolGlobal(handle, name, tree.tokenStart(token)) orelse return null;
+        const source_index = tree.tokenStart(token);
+        const document_scope = try handle.getDocumentScope();
+        const scope = Analyser.innermostScopeAtIndex(document_scope, source_index);
+        const key: CellDeclarationKey = .{ .handle = handle, .scope = scope, .name = name };
+        const decl = (if (self.cell_declarations.get(key)) |cached| cached else cached: {
+            const found = try self.analyser.lookupSymbolGlobalFromScope(
+                handle,
+                document_scope,
+                scope,
+                name,
+                source_index,
+            );
+            try self.cell_declarations.put(self.analyser.arena, key, found);
+            break :cached found;
+        }) orelse return null;
         return self.cells.get(.{ .handle = decl.handle, .token = decl.nameToken() });
     }
 
