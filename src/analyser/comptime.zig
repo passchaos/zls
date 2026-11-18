@@ -2246,16 +2246,43 @@ pub const Interpreter = struct {
             } else if (!try self.materializeAggregateReference(handle, .{ .target = reference, .ty = destination })) return null;
         }
         const fields = try analyser.arena.alloc(Value.Field, len);
+        // Generated containers carry an indexed field list. Track initialized
+        // positions in a bitset so wide literals avoid repeated name hashing.
+        const generated_fields: ?[]const Analyser.GeneratedField =
+            if (destination.ipIndex()) |index| analyser.generated_struct_fields.get(index) else null;
+        const generated_field_index: ?*const FieldIndex =
+            if (generated_fields != null) analyser.generated_field_indexes.get(destination.ipIndex().?) orelse null else null;
+        const initialized_positions: ?[]u64 = if (generated_fields) |generated| blk: {
+            const bits = try analyser.arena.alloc(u64, (generated.len + 63) / 64);
+            @memset(bits, 0);
+            break :blk bits;
+        } else null;
         var initialized: std.StringHashMapUnmanaged(void) = .empty;
         defer initialized.deinit(analyser.gpa);
         for (field_nodes, fields[0..field_nodes.len]) |field_node, *field| {
             const name_token = tree.firstToken(field_node) - 2;
             const name = try analyser.identifierTokenName(tree, name_token) orelse return null;
-            const entry = try initialized.getOrPut(analyser.gpa, name);
-            if (entry.found_existing) return destination.instanceTypeVal(analyser);
-            const field_type = try self.assignmentChildType(destination, .{ .field = name }) orelse
+            var position: ?usize = null;
+            if (generated_fields) |generated| {
+                position = FieldIndex.lookup(generated_field_index, generated, name);
+                if (position) |p| {
+                    const bits = initialized_positions.?;
+                    const mask = @as(u64, 1) << @intCast(p % 64);
+                    if (bits[p / 64] & mask != 0) return destination.instanceTypeVal(analyser);
+                    bits[p / 64] |= mask;
+                }
+            }
+            if (position == null) {
+                const entry = try initialized.getOrPut(analyser.gpa, name);
+                if (entry.found_existing) return destination.instanceTypeVal(analyser);
+            }
+            const field_type = if (position) |p| generated_fields.?[p].ty else try self.assignmentChildType(destination, .{ .field = name }) orelse
                 return destination.instanceTypeVal(analyser);
-            if (try self.comptimeFieldDefault(destination, name)) |default| {
+            const comptime_default: ?Type = if (position) |p| blk: {
+                const generated = generated_fields.?[p];
+                break :blk if (generated.is_comptime) generated.default_value else null;
+            } else try self.comptimeFieldDefault(destination, name);
+            if (comptime_default) |default| {
                 const value = try self.evaluateTypedExpression(handle, field_node, field_type) orelse return destination.instanceTypeVal(analyser);
                 if (!value.eql(default)) return destination.instanceTypeVal(analyser);
                 field.* = .{ .name = name, .value = default };
@@ -2287,10 +2314,14 @@ pub const Interpreter = struct {
         }
         if (ip_struct) |info| {
             var next = field_nodes.len;
-            const generated_fields = analyser.generated_struct_fields.get(destination.ipIndex().?);
             for (info.fields.keys(), info.fields.values(), 0..) |name_index, field, index| {
                 const name = try analyser.ip.string_pool.stringToSliceAlloc(analyser.store.io, analyser.arena, name_index);
-                if (initialized.contains(name)) continue;
+                const is_initialized = if (initialized_positions) |bits|
+                    index / 64 < bits.len and
+                        bits[index / 64] & (@as(u64, 1) << @intCast(index % 64)) != 0
+                else
+                    initialized.contains(name);
+                if (is_initialized) continue;
                 const default = if (generated_fields) |generated| generated[index].default_value else null;
                 fields[next] = .{
                     .name = name,

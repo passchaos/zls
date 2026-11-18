@@ -70,6 +70,10 @@ field type. The analyser now memoizes the int-to-int branch of
 integer binary operations get the same treatment: wide generated code
 applies the same update to every field, so the arithmetic result is shared.
 
+The field loop of a wide struct literal also repeated name hashing for the
+duplicate check, field type, and comptime default. Generated containers now
+look the field position up once and track initialized positions in a bitset.
+
 | 2048-field generated `@Struct` | Median |
 | --- | ---: |
 | Before | 8623 us |
@@ -78,8 +82,9 @@ applies the same update to every field, so the arithmetic result is shared.
 | Token slicing and syntactic field types | 5019 us |
 | Scalar integer coercion cache | 4479 us |
 | Integer binary result cache | 4058 us |
+| Generated field position bitset | 3696 us |
 
-Repeated runs after the last change measured 4159 us and 4058 us (min 3954
-us) against an 8623 us baseline on the same machine state, a 2.12x
-improvement. The remaining profile is spread across the 2048-field literal
-initialization, the field-increment statements, and intern-pool setup.
+Repeated runs after the last change measured 3696 us and 3750 us (min 3646
+us) against an 8623 us baseline on the same machine state, a 2.33x
+improvement. The remaining profile is spread across the field-increment
+statements, the struct literal writes, and intern-pool setup.
