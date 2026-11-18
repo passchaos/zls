@@ -24,8 +24,9 @@ reports min, median, and p90 in microseconds for the measured requests.
 The typed condition shows that JSON-RPC transport dominates small requests.
 The 2048-field constructor case is server-bound.
 
-Sampling the 2048-field run places most server CPU in `memset`. The struct
-constructor path zeroes `alignments`, `defaults`, and `comptime_fields` arrays
-for every `@Struct` evaluation. The next optimization target is caching
-constructor results by call site and evaluated arguments so those arrays are
-converted once per request.
+Sampling the 2048-field run places most server CPU in `memset`. A first
+attempt that cached the zeroed `alignments`, `defaults`, and
+`comptime_fields` arrays for all-empty attributes did not move the case
+(9179 us versus 8998 us). The call graph attributes the remaining `memset`
+to `Value.create` and intern-pool/string-pool setup, so the next step is to
+measure those callers separately before changing the constructor path.
