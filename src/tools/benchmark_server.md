@@ -138,6 +138,9 @@ Plain string name lists previously scanned every token three times: once to
 detect escapes, once to slice names, and once more inside the syntactic
 resolver. A single pass now checks and slices together. Under host load the
 forty-round minima were 1644 us, 1631 us, and 1653 us before, and 1584 us,
-1591 us, and 1590 us after. Together the 8623 us baseline is now 5.43x
-faster. The remaining profile is spread across the field-increment
-statements, the constructor arguments, and intern-pool setup.
+1591 us, and 1590 us after. Repeated tuple identifier runs also compare
+against the previous name before consulting the resolution map; three
+hundred-round alternating pairs measured about one percent lower medians.
+Together the 8623 us baseline is now 5.43x faster. The remaining profile is
+spread across the field-increment statements, the constructor arguments, and
+intern-pool setup.
