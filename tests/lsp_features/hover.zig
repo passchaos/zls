@@ -1172,6 +1172,24 @@ test "either type instances" {
     , .{ .markup_kind = .plaintext });
 }
 
+test "either type aggregate values expand element alternatives" {
+    try testHoverWithOptions(
+        \\var runtime: bool = undefined;
+        \\const foo = if (runtime) 1 else true;
+        \\const bar<cursor> = if (runtime)
+        \\    .{ foo, foo }
+        \\else
+        \\    .{ foo, foo };
+    ,
+        \\const bar = if (runtime)
+        \\    .{ foo, foo }
+        \\else
+        \\    .{ foo, foo }
+        \\(struct { comptime_int, comptime_int })
+        \\(struct { bool, bool })
+    , .{ .markup_kind = .plaintext });
+}
+
 test "either type instances - big" {
     try testHoverWithOptions(
         \\var runtime: bool = undefined;

@@ -108,7 +108,13 @@ fn hoverSymbolResolvedType(
 
         var possible_types: Analyser.Type.ArraySet = .empty;
         if (expand_nested_conditionals) {
-            has_more = try resolved_type.getAllTypesWithHandlesArraySet(analyser, &possible_types);
+            // Aggregate comptime values carry conditional element types. Expand
+            // the runtime type so nested alternatives remain visible.
+            const expansion_type = if (resolved_type.data == .comptime_value)
+                resolved_type.runtimeTypeValue(analyser)
+            else
+                resolved_type;
+            has_more = try expansion_type.getAllTypesWithHandlesArraySet(analyser, &possible_types);
         } else switch (resolved_type.data) {
             .either => |entries| for (entries) |entry| {
                 try possible_types.put(arena, .{ .data = entry.type_data, .is_type_val = resolved_type.is_type_val }, {});
