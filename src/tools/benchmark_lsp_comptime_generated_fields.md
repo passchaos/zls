@@ -75,15 +75,17 @@ same-type coercion and per-field result-location writes for literal-only
 initializers, resolves tuple element types without an intermediate interned
 tuple, shares repeated tuple identifier resolutions, writes compound
 assignment results without re-coercing them, builds local field references
-directly, and stores generated field records compactly.
+directly, stores generated field records compactly, allocates field
+attribute defaults lazily, and checks cached integer binary results before
+pointer handling.
 
 | Fields | Previous candidate (us) | Current (us) | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1024 | 4510.85 | 924.46 | 4.88x |
+| 1024 | 4510.85 | 854.10 | 5.28x |
 
-The current value is a single run median after the full batch (min 909.50
-us, p90 1011.71 us). Against the original `a4b4b06d` baseline of 19143.72
-us, the 1024-field case is now 20.71x faster. Process peak resident memory
+The current value is a single run median after the full batch (min 840.71
+us, p90 907.83 us). Against the original `a4b4b06d` baseline of 19143.72
+us, the 1024-field case is now 22.41x faster. Process peak resident memory
 remained about 31 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
