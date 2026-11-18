@@ -29,6 +29,7 @@ const version_data = @import("version_data");
 const Analyser = @This();
 const comptime_eval = @import("analyser/comptime.zig");
 pub const field_sources = @import("analyser/generated_fields.zig");
+const FieldIndex = @import("analyser/field_index.zig");
 const specialization_cache = @import("analyser/specialization_cache.zig");
 const GeneratedContainerTypeKey = specialization_cache.Key;
 
@@ -76,6 +77,8 @@ typeof_branch_targets: ?*std.AutoHashMapUnmanaged(NodeWithHandle, TypeOfBranchTa
 typeof_call_receivers: ?*std.AutoHashMapUnmanaged(NodeWithHandle, Type) = null,
 generated_struct_fields: std.AutoHashMapUnmanaged(InternPool.Index, []const GeneratedField) = .empty,
 generated_union_fields: std.AutoHashMapUnmanaged(InternPool.Index, []const GeneratedField) = .empty,
+/// Name indexes for wide generated containers, shared by structs and unions.
+generated_field_indexes: std.AutoHashMapUnmanaged(InternPool.Index, ?*const FieldIndex) = .empty,
 /// Interned generated unions retain the identity of a source enum tag.
 generated_union_tags: std.AutoHashMapUnmanaged(InternPool.Index, Type) = .empty,
 /// Standard-library reflection types are independent of caller specialization.
@@ -250,6 +253,7 @@ pub fn deinit(self: *Analyser) void {
     self.resolving_specialized_nodes.deinit(self.gpa);
     self.generated_struct_fields.deinit(self.gpa);
     self.generated_union_fields.deinit(self.gpa);
+    self.generated_field_indexes.deinit(self.gpa);
     self.generated_union_tags.deinit(self.gpa);
     self.generated_union_safety.deinit(self.gpa);
     self.source_union_safety.deinit(self.gpa);
@@ -1897,6 +1901,16 @@ pub fn resolveUnionTag(analyser: *Analyser, ty: Type) Error!?Type {
 
 pub fn generatedFields(analyser: *Analyser, type_index: InternPool.Index) ?[]const GeneratedField {
     return analyser.generated_struct_fields.get(type_index) orelse analyser.generated_union_fields.get(type_index);
+}
+
+fn cacheGeneratedFieldIndex(
+    analyser: *Analyser,
+    type_index: InternPool.Index,
+    fields: []const GeneratedField,
+) error{OutOfMemory}!void {
+    if (analyser.generated_field_indexes.contains(type_index)) return;
+    const index = try FieldIndex.create(analyser.arena, fields);
+    try analyser.generated_field_indexes.put(analyser.gpa, type_index, index);
 }
 
 fn generatedUnionNeedsValueEvaluation(analyser: *Analyser, ty: Type) bool {
@@ -7229,7 +7243,8 @@ fn internPoolFieldType(analyser: *Analyser, container_type: Type, name: []const 
     if (!container_type.is_type_val) return null;
     const type_index = container_type.ipIndex() orelse return null;
     if (analyser.generatedFields(type_index)) |fields| {
-        for (fields) |field| if (std.mem.eql(u8, field.name, name)) return field.ty;
+        const field_index = analyser.generated_field_indexes.get(type_index) orelse null;
+        if (FieldIndex.lookup(field_index, fields, name)) |position| return fields[position].ty;
     }
     return switch (analyser.ip.indexToKey(type_index)) {
         .struct_type => |struct_index| blk: {
@@ -9620,6 +9635,7 @@ fn createComptimeStructType(
         .source = if (name_values) |values| values[index].data.string_value.source else null,
     };
     try analyser.generated_struct_fields.put(analyser.gpa, struct_type, generated_fields);
+    try analyser.cacheGeneratedFieldIndex(struct_type, generated_fields);
     const result = Type.fromIP(analyser, .type_type, struct_type);
     try analyser.generated_container_identities.put(analyser.gpa, identity, result);
     return result;
@@ -9878,6 +9894,7 @@ fn createComptimeUnionType(
         .source = if (name_values) |values| values[index].data.string_value.source else null,
     };
     try analyser.generated_union_fields.put(analyser.gpa, union_type, generated_fields);
+    try analyser.cacheGeneratedFieldIndex(union_type, generated_fields);
     const safety = if (layout == .auto and tag_type == .none and original_tag == null)
         try analyser.runtimeSafetyAtUnionCreation(source)
     else
@@ -18340,6 +18357,7 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
             ip_fields = .empty;
             const type_index = try analyser.ip.get(.{ .struct_type = struct_index });
             try analyser.generated_struct_fields.put(analyser.gpa, type_index, generated_fields);
+            try analyser.cacheGeneratedFieldIndex(type_index, generated_fields);
             return try comptime_eval.Value.create(analyser, Type.fromIP(analyser, .type_type, type_index), .{ .fields = fields });
         },
 

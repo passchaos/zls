@@ -1,0 +1,45 @@
+# Comptime generated struct field benchmark
+
+`benchmark_lsp_comptime_generated_fields.py` measures `textDocument/completion`
+on a type function that builds a wide `@Struct`, initializes every field,
+increments every field once, and uses the last field as a generated array
+length. Every response must contain `items: [2]u8` before its latency is
+accepted.
+
+```sh
+zig build -Doptimize=ReleaseSafe
+python3 src/tools/benchmark_lsp_comptime_generated_fields.py zig-out/bin/zls --field-count 1024
+python3 src/tools/benchmark_lsp_comptime_generated_fields.py /path/to/baseline/zls --field-count 1024
+```
+
+`--field-count` accepts 1 through 4096. The generated function requests an
+evaluation quota of one million so the widest cases remain evaluable; the
+production default quota is unchanged. Each invocation starts a fresh process,
+performs five warmup requests, and measures twenty further requests. The script
+reports microseconds and the child process's peak resident memory in bytes.
+Run baseline and candidate builds alternately after all compilation and tests
+have finished.
+
+Generated structs with at least 16 fields now build the same name-to-position
+index used by materialized comptime aggregates. Small generated structs keep
+linear lookup. The index is shared by structs and unions and is built only when
+the field set is first cached.
+
+## Recorded comparison
+
+2026-11-18, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The baseline is
+`a4b4b06d`. Each size used baseline/candidate/candidate/baseline order after all
+compilation and tests had finished, with five warmups and twenty measured
+requests per process. The table reports the mean of each build's two run
+medians.
+
+| Fields | Baseline (us) | Indexed fields (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 512 | 5920.19 | 5244.28 | 1.13x |
+| 1024 | 19143.72 | 16108.10 | 1.19x |
+
+Process peak resident memory remained about 30 MiB for these workloads.
+
+Validation: the full suite remains at 1172 pass / 3 known failures, and the
+existing comptime field, array, and storage benchmarks are unchanged by this
+path.
