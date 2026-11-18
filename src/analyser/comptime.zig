@@ -3702,6 +3702,25 @@ pub const Interpreter = struct {
         return self.evalSourceWithType(handle, node, destination);
     }
 
+    /// Evaluate a plain number literal directly in the destination integer or
+    /// float type. Returns null for other expressions so callers keep the
+    /// general result-location path.
+    fn literalValueWithType(self: *Interpreter, handle: *Handle, node: Ast.Node.Index, destination: Type) Error!?Type {
+        const analyser = self.analyser;
+        if (handle.tree.nodeTag(node) != .number_literal) return null;
+        const destination_index = destination.ipIndex() orelse return null;
+        switch (analyser.ip.zigTypeTag(destination_index) orelse return null) {
+            .int, .float => {},
+            else => return null,
+        }
+        const old_numbers = analyser.resolve_number_literal_values;
+        analyser.resolve_number_literal_values = true;
+        defer analyser.resolve_number_literal_values = old_numbers;
+        const literal = try analyser.resolveNumberLiteralValue(handle, node) orelse return null;
+        const coerced = try analyser.coerceComptimeIPValue(destination_index, literal) orelse return null;
+        return Type.fromIP(analyser, destination_index, coerced);
+    }
+
     fn floatUnaryKind(name: []const u8) ?Analyser.ComptimeFloatUnaryKind {
         if (std.mem.eql(u8, name, "@sin")) return .sin;
         if (std.mem.eql(u8, name, "@cos")) return .cos;
@@ -6745,11 +6764,14 @@ pub const Interpreter = struct {
                 const lhs_value = try self.readReference(target) orelse return .unknown;
                 const destination = try lhs_value.typeOf(analyser);
                 const operand_type = try self.compoundOperandType(destination, operation_tag);
-                const evaluated = try self.evalSourceWithType(handle, rhs, operand_type) orelse return .unknown;
-                const rhs_value = if (operand_type) |ty|
-                    try self.coerceFromSource(handle, ty, evaluated.value, evaluated.source_node, null, false) orelse return .unknown
-                else
-                    evaluated.value;
+                const rhs_value = if (operand_type) |ty| blk: {
+                    if (try self.literalValueWithType(handle, rhs, ty)) |literal| break :blk literal;
+                    const evaluated = try self.evalSourceWithType(handle, rhs, operand_type) orelse return .unknown;
+                    break :blk try self.coerceFromSource(handle, ty, evaluated.value, evaluated.source_node, null, false) orelse return .unknown;
+                } else blk: {
+                    const evaluated = try self.evalSourceWithType(handle, rhs, operand_type) orelse return .unknown;
+                    break :blk evaluated.value;
+                };
                 const value = try analyser.resolveComptimeBinaryValue(
                     operation_tag,
                     try self.internVectorOperand(lhs_value) orelse return .unknown,
