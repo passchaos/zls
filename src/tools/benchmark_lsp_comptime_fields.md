@@ -121,3 +121,9 @@ The compiler/LSP fixture includes explicit wide `@field` assignments in
 addition to dynamic names, pointer bases, temporary bases, nested fields,
 aggregate snapshots, and name expressions with side effects. This protects the
 evaluation-order and copy-on-write boundary that enables the speedup.
+
+## Profiling notes
+
+Sampling the 2048-field benchmark shows the server mostly waiting for the next
+request while the Python client decodes responses. Server-side gains need a
+client-independent harness that drives the analyser directly.
