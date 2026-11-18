@@ -903,7 +903,8 @@ pub const Interpreter = struct {
                     // initialized values for tag reflection and conversion.
                     if (params.len == 5 and
                         !(tree.nodeTag(params[1]) == .identifier and
-                            std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(params[1])), "null"))) return true;
+                            (std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(params[1])), "null") or
+                                std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(params[1])), "undefined")))) return true;
                 }
                 if ((name.len == "@addrSpaceCast".len and std.mem.eql(u8, name, "@addrSpaceCast")) or
                     std.mem.eql(u8, name, "@alignCast") or
@@ -3126,6 +3127,15 @@ pub const Interpreter = struct {
                     var buffer: [2]Ast.Node.Index = undefined;
                     const params = handle.tree.builtinCallParams(&buffer, node).?;
                     if (params.len != 5) return null;
+                    // An `undefined` tag type selects an untagged union but has
+                    // no evaluable value. Only its `type` result is known.
+                    const tag_expression = unwrapGroupedSource(&handle.tree, params[1]);
+                    if (handle.tree.nodeTag(tag_expression) == .identifier and
+                        std.mem.eql(u8, handle.tree.tokenSlice(handle.tree.nodeMainToken(tag_expression)), "undefined"))
+                    {
+                        for (params) |param| if (nodeNeedsEvaluation(&handle.tree, param, param, 0)) return null;
+                        return Type.unknown_type;
+                    }
                     const layout_instance = try self.analyser.instanceStdBuiltinType("Type.ContainerLayout") orelse return null;
                     const layout_type = try layout_instance.typeOf(self.analyser);
                     const layout = try self.evaluateTypedExpression(handle, params[0], layout_type) orelse return null;

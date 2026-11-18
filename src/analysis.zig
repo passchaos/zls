@@ -17337,7 +17337,8 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
                             return interpreter.evaluateExpression(handle, node);
                         if (params.len == 5 and
                             !(tree.nodeTag(params[1]) == .identifier and
-                                std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(params[1])), "null")))
+                                (std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(params[1])), "null") or
+                                    std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(params[1])), "undefined"))))
                         {
                             return comptime_eval.Interpreter.evaluateValue(analyser, handle, node);
                         }
