@@ -59,6 +59,28 @@ Across both comparisons, the 1024-field case drops from 19143.72 us to
 4510.85 us (4.24x) and the 512-field case from 5920.19 us to 2263.23 us
 (2.62x).
 
+## Constructor argument and literal fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The comparison
+baseline is the indexed-defaults candidate above (4510.85 us at 1024
+fields). The same script, source generator, warmups, and measured request
+count were used.
+
+The analyser now resolves all-empty struct attributes, plain string name
+tokens, and literal field type arrays from the AST, reuses the evaluated
+names sequence for field sources, memoizes scalar integer coercions and
+narrow integer binary results, and indexes generated struct literal fields
+once.
+
+| Fields | Previous candidate (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 4510.85 | 1930.69 | 2.34x |
+
+The current value is the mean of two run medians (1954.29 us and 1907.08
+us). Against the original `a4b4b06d` baseline of 19143.72 us, the 1024-field
+case is now 9.92x faster. Process peak resident memory remained about 31
+MiB.
+
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
 existing comptime field, array, and storage benchmarks are unchanged by this
 path.
