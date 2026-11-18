@@ -94,6 +94,7 @@ look the field position up once and track initialized positions in a bitset.
 | Direct local field references | 1931 us |
 | Compact generated field records | 1774 us |
 | Lazy struct field defaults | 1680 us |
+| Interned integer binary fast path | 1642 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -125,6 +126,11 @@ Struct field attributes also allocated and zeroed a 2048-element `?Type`
 default array, about 327 KiB, even when no field had a default. The default
 array is now null unless a default is actually declared. The previous build
 measured 1765 us, 1768 us, and 1775 us; the current build measured 1672 us,
-1685 us, and 1683 us. Together the 8623 us baseline is now 5.13x faster.
-The remaining profile is spread across the field-increment statements, the
-constructor arguments, and intern-pool setup.
+1685 us, and 1683 us.
+
+Binary operations on two interned integers now check their cached result
+before the pointer and vector checks. The previous build measured 1685 us,
+1679 us, and 1681 us; the current build measured 1639 us, 1643 us, and 1642
+us. Together the 8623 us baseline is now 5.25x faster. The remaining profile
+is spread across the field-increment statements, the constructor arguments,
+and intern-pool setup.

@@ -8028,6 +8028,26 @@ pub fn resolveComptimeBinaryValue(
     rhs: Type,
     options: ComptimeBinaryOptions,
 ) error{OutOfMemory}!?Type {
+    // Interned integer operands are the common case in generated code.
+    // Try their cached result before the pointer and vector checks.
+    if (options.complementary_operand == null and !options.same_operand and
+        lhs.ipIndex() != null and rhs.ipIndex() != null)
+    {
+        switch (tag) {
+            .add,
+            .sub,
+            .mul,
+            .div,
+            .mod,
+            .bit_and,
+            .bit_xor,
+            .bit_or,
+            .shl,
+            .shr,
+            => if (try analyser.resolveIntegerBinaryValue(tag, lhs, rhs)) |value| return value,
+            else => {},
+        }
+    }
     if (tag == .sub and lhs.data == .comptime_value and rhs.data == .comptime_value) {
         if (try comptime_eval.Value.pointerOffsetDifference(analyser, lhs, rhs)) |difference| {
             return analyser.intValueWithType(.usize_type, difference);
