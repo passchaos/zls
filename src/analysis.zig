@@ -62,6 +62,9 @@ integer_binary_results: std.AutoHashMapUnmanaged(IntegerBinaryKey, ?Type) = .emp
 /// operation to every field of an aggregate, so consecutive queries repeat
 /// with identical operands.
 last_integer_binary_result: ?LastIntegerBinaryResult = null,
+/// The last `typeOf` answer for an interned value type. Field writes ask for
+/// the same scalar type in a row, and `fromIP` validates through the pool.
+last_ip_value_type: ?struct { interned: InternPool.Index, result: Type } = null,
 resolved_enum_literals: std.HashMapUnmanaged(EnumLiteralCacheKey, ?DeclWithHandle, EnumLiteralCacheKey.Context, std.hash_map.default_max_load_percentage) = .empty,
 comptime_interpreter_needed: std.HashMapUnmanaged(NodeWithUri, bool, NodeWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
 /// Source-level signature dependencies survive callsite specialization.
@@ -20495,7 +20498,13 @@ pub const Type = struct {
         if (self.data == .comptime_value) return self.data.comptime_value.ty;
 
         if (self.data == .ip_index) {
-            return fromIP(analyser, .type_type, self.data.ip_index.type);
+            const interned = self.data.ip_index.type;
+            if (analyser.last_ip_value_type) |last| {
+                if (last.interned == interned) return last.result;
+            }
+            const result = fromIP(analyser, .type_type, interned);
+            analyser.last_ip_value_type = .{ .interned = interned, .result = result };
+            return result;
         }
 
         if (self.data == .either) {
