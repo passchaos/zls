@@ -77,16 +77,17 @@ tuple, shares repeated tuple identifier resolutions, writes compound
 assignment results without re-coercing them, builds local field references
 directly, stores generated field records compactly, allocates field
 attribute defaults lazily, checks cached integer binary results before
-pointer handling, reuses the field value resolved by local references, and
-shares tuple element type values through pointers.
+pointer handling, reuses the field value resolved by local references,
+shares tuple element type values through pointers, and carries materialized
+field positions into compound-assignment writes.
 
 | Fields | Previous candidate (us) | Current (us) | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1024 | 4510.85 | 771.58 | 5.85x |
+| 1024 | 4510.85 | 716.76 | 6.29x |
 
-The current value is the mean of two run medians (766.65 us and 776.52 us,
-best min 735.71 us, best p90 804.04 us). Against the original `a4b4b06d`
-baseline of 19143.72 us, the 1024-field case is now 24.81x faster. Process
+The current value is the mean of two run medians (714.71 us and 718.81 us,
+best min 691.33 us, best p90 766.29 us). Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 26.71x faster. Process
 peak resident memory remained about 31 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
