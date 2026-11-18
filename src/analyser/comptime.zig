@@ -4580,6 +4580,10 @@ pub const Interpreter = struct {
     const FieldReference = struct {
         target: *Value.Reference,
         value: Type,
+        name: []const u8,
+        /// Field position in the materialized aggregate's field array. This
+        /// order can differ from the generated container's declaration order.
+        position: ?usize = null,
     };
 
     /// Resolve a field access on a local variable cell. The value obtained
@@ -4600,12 +4604,18 @@ pub const Interpreter = struct {
         const aggregate_type = try stored.typeOf(self.analyser);
         if (aggregate_type.isTupleType(self.analyser)) return null;
         const field_name = try self.analyser.identifierTokenName(tree, field_token) orelse return null;
-        const value = try self.analyser.resolveFieldAccess(stored, field_name) orelse return null;
+        var position: ?usize = null;
+        var value: ?Type = null;
+        if (stored.data == .comptime_value and stored.data.comptime_value.data == .fields) {
+            position = stored.data.comptime_value.fieldIndex(field_name);
+            if (position) |p| value = stored.data.comptime_value.data.fields[p].value;
+        }
+        const field_value = value orelse try self.analyser.resolveFieldAccess(stored, field_name) orelse return null;
         const path = try self.analyser.arena.alloc(Value.Reference.Access, 1);
         path[0] = .{ .field = field_name };
         const target = try self.analyser.arena.create(Value.Reference);
         target.* = .{ .storage = storage, .path = path };
-        return .{ .target = target, .value = value };
+        return .{ .target = target, .value = field_value, .name = field_name, .position = position };
     }
 
     fn referenceForNode(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?*Value.Reference {
@@ -5296,6 +5306,28 @@ pub const Interpreter = struct {
         source_node: ?Ast.Node.Index,
     ) Error!bool {
         return self.writeReferenceInner(handle, target, value, source_node, true);
+    }
+
+    /// Write an already-typed value to a single field whose position is known.
+    /// Falls back to the general path when the container is not a generated
+    /// struct or the position does not fit the current storage.
+    fn writeReferenceAtField(
+        self: *Interpreter,
+        handle: *Handle,
+        target: *Value.Reference,
+        field_name: []const u8,
+        position: usize,
+        value: Type,
+    ) Error!bool {
+        const destination = try target.storage.value.typeOf(self.analyser);
+        const info = self.analyser.generatedFieldInfo(destination, field_name) orelse
+            return self.writeReferenceAlreadyTyped(handle, target, value, null);
+        if (info.is_comptime) {
+            const default = info.default_value orelse return false;
+            return value.eql(default);
+        }
+        if (try target.storage.writePathIndex(self.analyser, position, value)) return true;
+        return self.writeReferenceAlreadyTyped(handle, target, value, null);
     }
 
     fn writeReferenceInner(
@@ -6837,15 +6869,19 @@ pub const Interpreter = struct {
                     .assign_sub_sat => .sub_sat,
                     else => unreachable,
                 };
-                const target, const lhs_value = blk: {
+                const target, const lhs_value, const field_name, const field_position = blk: {
                     if (try self.localFieldReference(handle, lhs)) |pair| {
                         // Match readReference: detach the snapshot path before
                         // the value can escape into the binary operation.
-                        pair.target.storage.freezePath(pair.target.path);
-                        break :blk .{ pair.target, pair.value };
+                        if (pair.position) |position| {
+                            pair.target.storage.freezeFieldPath(position);
+                        } else {
+                            pair.target.storage.freezePath(pair.target.path);
+                        }
+                        break :blk .{ pair.target, pair.value, @as(?[]const u8, pair.name), pair.position };
                     }
                     const target = try self.referenceForNode(handle, lhs) orelse return .unknown;
-                    break :blk .{ target, try self.readReference(target) orelse return .unknown };
+                    break :blk .{ target, try self.readReference(target) orelse return .unknown, null, null };
                 };
                 const destination = try lhs_value.typeOf(analyser);
                 const operand_type = try self.compoundOperandType(destination, operation_tag);
@@ -6863,7 +6899,9 @@ pub const Interpreter = struct {
                     try self.internVectorOperand(rhs_value) orelse return .unknown,
                     .{},
                 ) orelse return .unknown;
-                if (!try self.writeReferenceAlreadyTyped(handle, target, value, null)) return .unknown;
+                if (field_position) |position| {
+                    if (!try self.writeReferenceAtField(handle, target, field_name.?, position, value)) return .unknown;
+                } else if (!try self.writeReferenceAlreadyTyped(handle, target, value, null)) return .unknown;
                 return .next;
             },
             .call, .call_comma, .call_one, .call_one_comma => return self.call(handle, node),

@@ -98,6 +98,7 @@ look the field position up once and track initialized positions in a bitset.
 | Single-pass plain name lists | 1588 us |
 | Reused local field values | 1481 us |
 | Shared tuple element type pointers | 1401 us |
+| Known field positions for writes | 1378 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -154,7 +155,14 @@ The tuple element type array also stored a full 152-byte `Type` per field,
 about 311 KiB for 2048 fields. It now stores `*const Type` pointers and
 shares one value per distinct identifier, shrinking the array to about
 16 KiB. The previous build measured 1481 us, 1477 us, and 1496 us; the
-current build measured 1393 us, 1408 us, and 1403 us. Together the 8623 us
-baseline is now 6.16x faster. The remaining profile is spread across the
-field increment statements, the constructor arguments, and intern-pool
-setup.
+current build measured 1393 us, 1408 us, and 1403 us.
+
+Compound assignments previously hashed the field name again when freezing
+the snapshot path and when writing through the cell. The local field
+reference now carries the materialized field position, used for freezing and
+for the in-place write; the generated field metadata is still looked up by
+name because a literal's field order can differ from the declaration order.
+The previous build measured 1453 us, 1430 us, and 1426 us; the current build
+measured 1370 us, 1370 us, and 1393 us. Together the 8623 us baseline is now
+6.26x faster. The remaining profile is spread across the field increment
+statements, the constructor arguments, and intern-pool setup.

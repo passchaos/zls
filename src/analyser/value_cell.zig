@@ -66,6 +66,28 @@ pub fn writePath(self: *Cell, analyser: *Analyser, path: []const Access, value: 
     unreachable;
 }
 
+/// Freeze a single field access whose position is already known, avoiding a
+/// repeated name lookup.
+pub fn freezeFieldPath(self: *Cell, position: usize) void {
+    const node = self.owned orelse return;
+    _ = node.children.remove(position);
+}
+
+/// Write a field at a known position. The position must come from the same
+/// aggregate field order; callers fall back to `writePath` on false.
+pub fn writePathIndex(self: *Cell, analyser: *Analyser, position: usize, value: Type) error{OutOfMemory}!bool {
+    var node = self.owned orelse blk: {
+        const copy = try Owned.clone(analyser, self.value) orelse return false;
+        self.owned = copy;
+        self.value = copy.asType();
+        break :blk copy;
+    };
+    if (node.data != .fields or position >= node.data.fields.len) return false;
+    _ = node.children.remove(position);
+    node.data.fields[position].value = value;
+    return true;
+}
+
 const Owned = struct {
     value: *Value,
     data: union(enum) { array: []Type, fields: []Value.Field, wrapper },
