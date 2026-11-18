@@ -96,6 +96,7 @@ look the field position up once and track initialized positions in a bitset.
 | Lazy struct field defaults | 1680 us |
 | Interned integer binary fast path | 1642 us |
 | Single-pass plain name lists | 1588 us |
+| Reused local field values | 1481 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -141,6 +142,11 @@ forty-round minima were 1644 us, 1631 us, and 1653 us before, and 1584 us,
 1591 us, and 1590 us after. Repeated tuple identifier runs also compare
 against the previous name before consulting the resolution map; three
 hundred-round alternating pairs measured about one percent lower medians.
-Together the 8623 us baseline is now 5.43x faster. The remaining profile is
-spread across the field-increment statements, the constructor arguments, and
-intern-pool setup.
+
+Field references on local variables already resolve the field value while
+validating the access. Compound assignments now reuse that value instead of
+walking the reference path a second time, while still freezing the snapshot
+path. The previous build measured 1584 us, 1579 us, and 1589 us; the current
+build measured 1481 us, 1482 us, and 1479 us. Together the 8623 us baseline
+is now 5.83x faster. The remaining profile is spread across the field
+increment statements, the constructor arguments, and intern-pool setup.

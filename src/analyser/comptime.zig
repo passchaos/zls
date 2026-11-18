@@ -4577,6 +4577,37 @@ pub const Interpreter = struct {
         return self.isLocalReferenceExpression(handle, base, depth + 1);
     }
 
+    const FieldReference = struct {
+        target: *Value.Reference,
+        value: Type,
+    };
+
+    /// Resolve a field access on a local variable cell. The value obtained
+    /// while validating the field is returned so compound assignments do not
+    /// resolve the same path twice.
+    fn localFieldReference(
+        self: *Interpreter,
+        handle: *Handle,
+        node: Ast.Node.Index,
+    ) Error!?FieldReference {
+        const tree = &handle.tree;
+        if (tree.nodeTag(node) != .field_access) return null;
+        const base, const field_token = tree.nodeData(node).node_and_token;
+        if (tree.nodeTag(base) != .identifier) return null;
+        const storage = try self.cell(handle, base) orelse return null;
+        const stored = storage.value;
+        if (stored.data == .comptime_value and stored.data.comptime_value.data == .reference) return null;
+        const aggregate_type = try stored.typeOf(self.analyser);
+        if (aggregate_type.isTupleType(self.analyser)) return null;
+        const field_name = try self.analyser.identifierTokenName(tree, field_token) orelse return null;
+        const value = try self.analyser.resolveFieldAccess(stored, field_name) orelse return null;
+        const path = try self.analyser.arena.alloc(Value.Reference.Access, 1);
+        path[0] = .{ .field = field_name };
+        const target = try self.analyser.arena.create(Value.Reference);
+        target.* = .{ .storage = storage, .path = path };
+        return .{ .target = target, .value = value };
+    }
+
     fn referenceForNode(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?*Value.Reference {
         if (try self.cell(handle, node)) |storage| {
             const result = try self.analyser.arena.create(Value.Reference);
@@ -4632,24 +4663,7 @@ pub const Interpreter = struct {
                 // A local variable base is already a stable cell. Build the
                 // field reference directly instead of creating and borrowing
                 // an intermediate root reference.
-                if (tree.nodeTag(base) == .identifier) {
-                    if (try self.cell(handle, base)) |storage| {
-                        const stored = storage.value;
-                        const is_reference_value = stored.data == .comptime_value and
-                            stored.data.comptime_value.data == .reference;
-                        if (!is_reference_value) {
-                            const aggregate_type = try stored.typeOf(self.analyser);
-                            if (!aggregate_type.isTupleType(self.analyser)) {
-                                if (try self.analyser.resolveFieldAccess(stored, field_name) == null) return null;
-                                const path = try self.analyser.arena.alloc(Value.Reference.Access, 1);
-                                path[0] = .{ .field = field_name };
-                                const result = try self.analyser.arena.create(Value.Reference);
-                                result.* = .{ .storage = storage, .path = path };
-                                return result;
-                            }
-                        }
-                    }
-                }
+                if (try self.localFieldReference(handle, node)) |pair| return pair.target;
                 const parent = try self.aggregateReference(handle, base) orelse return null;
                 const current = try self.borrowReference(parent) orelse return null;
                 const aggregate_type = try current.typeOf(self.analyser);
@@ -6823,8 +6837,16 @@ pub const Interpreter = struct {
                     .assign_sub_sat => .sub_sat,
                     else => unreachable,
                 };
-                const target = try self.referenceForNode(handle, lhs) orelse return .unknown;
-                const lhs_value = try self.readReference(target) orelse return .unknown;
+                const target, const lhs_value = blk: {
+                    if (try self.localFieldReference(handle, lhs)) |pair| {
+                        // Match readReference: detach the snapshot path before
+                        // the value can escape into the binary operation.
+                        pair.target.storage.freezePath(pair.target.path);
+                        break :blk .{ pair.target, pair.value };
+                    }
+                    const target = try self.referenceForNode(handle, lhs) orelse return .unknown;
+                    break :blk .{ target, try self.readReference(target) orelse return .unknown };
+                };
                 const destination = try lhs_value.typeOf(analyser);
                 const operand_type = try self.compoundOperandType(destination, operation_tag);
                 const rhs_value = if (operand_type) |ty| blk: {
