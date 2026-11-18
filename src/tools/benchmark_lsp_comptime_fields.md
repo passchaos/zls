@@ -7,8 +7,7 @@ latency is accepted. It shares the JSON-RPC measurement helper with the comptime
 array benchmark.
 
 ```sh
-zig build -Doptimize=ReleaseSafe
-python3 src/tools/benchmark_lsp_comptime_fields.py zig-out/bin/zls --field-count 512 --access write
+zig build bench-lsp-comptime-fields -Doptimize=ReleaseSafe -- --field-count 512 --access write
 python3 src/tools/benchmark_lsp_comptime_fields.py /path/to/baseline/zls --field-count 512 --access write
 ```
 
