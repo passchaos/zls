@@ -2267,18 +2267,22 @@ pub const Interpreter = struct {
         } else null;
         var initialized: std.StringHashMapUnmanaged(void) = .empty;
         defer initialized.deinit(analyser.gpa);
-        for (field_nodes, fields[0..field_nodes.len]) |field_node, *field| {
+        // When the literal fields appear in declaration order the resulting
+        // aggregate can share the generated container's field index.
+        var declaration_order = generated_fields != null;
+        for (field_nodes, fields[0..field_nodes.len], 0..) |field_node, *field, index| {
             const name_token = tree.firstToken(field_node) - 2;
             const name = try analyser.identifierTokenName(tree, name_token) orelse return null;
             var position: ?usize = null;
             if (generated_fields) |generated| {
                 position = FieldIndex.lookup(generated_field_index, generated, name);
                 if (position) |p| {
+                    if (p != index) declaration_order = false;
                     const bits = initialized_positions.?;
                     const mask = @as(u64, 1) << @intCast(p % 64);
                     if (bits[p / 64] & mask != 0) return destination.instanceTypeVal(analyser);
                     bits[p / 64] |= mask;
-                }
+                } else declaration_order = false;
             }
             if (position == null) {
                 const entry = try initialized.getOrPut(analyser.gpa, name);
@@ -2348,6 +2352,9 @@ pub const Interpreter = struct {
                 };
                 next += 1;
             }
+        }
+        if (declaration_order) {
+            return @as(?Type, try Value.createSharingIndex(analyser, destination, .{ .fields = fields }, generated_field_index));
         }
         return @as(?Type, try Value.create(analyser, destination, .{ .fields = fields }));
     }

@@ -99,6 +99,7 @@ look the field position up once and track initialized positions in a bitset.
 | Reused local field values | 1481 us |
 | Shared tuple element type pointers | 1401 us |
 | Known field positions for writes | 1378 us |
+| Shared aggregate field index | 1297 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -163,6 +164,13 @@ reference now carries the materialized field position, used for freezing and
 for the in-place write; the generated field metadata is still looked up by
 name because a literal's field order can differ from the declaration order.
 The previous build measured 1453 us, 1430 us, and 1426 us; the current build
-measured 1370 us, 1370 us, and 1393 us. Together the 8623 us baseline is now
-6.26x faster. The remaining profile is spread across the field increment
-statements, the constructor arguments, and intern-pool setup.
+measured 1370 us, 1370 us, and 1393 us.
+
+A struct literal whose fields appear in declaration order produces an
+aggregate whose field order matches the generated container. It now shares
+the container's name-to-position index instead of building a second
+2048-entry index. The previous build measured 1356 us, 1346 us, and 1355 us;
+the current build measured 1293 us, 1301 us, and 1296 us. Together the
+8623 us baseline is now 6.65x faster. The remaining profile is spread across
+the aggregate field array allocation, the constructor arguments, and
+intern-pool setup.
