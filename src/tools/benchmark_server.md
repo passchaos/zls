@@ -30,3 +30,6 @@ attempt that cached the zeroed `alignments`, `defaults`, and
 (9179 us versus 8998 us). The call graph attributes the remaining `memset`
 to `Value.create` and intern-pool/string-pool setup, so the next step is to
 measure those callers separately before changing the constructor path.
+Initializing `Value` fields in place instead of a whole-struct assignment
+also stayed within noise (8857 us versus 8998 us), so the remaining cost is
+spread across type resolution and intern-pool setup rather than one copy.
