@@ -43,3 +43,11 @@ Validation: the analysis suite, including the `@Struct`/`@Union`/`@Enum`
 constructor cases in `tests/analysis/builtins.zig`, passes with the final
 candidate. The existing comptime array, field, and storage benchmarks are
 unchanged by this path.
+
+## Profiling notes
+
+Sampling the 2048-field constructor benchmark shows the server mostly waiting
+for the next request while the Python client decodes responses. Server-side
+samples that do land are dominated by `memset` during startup and large
+allocation setup rather than by name matching. Further server-side gains need
+a client-independent harness that drives the analyser directly.
