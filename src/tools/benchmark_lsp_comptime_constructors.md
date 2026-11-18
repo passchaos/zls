@@ -63,8 +63,10 @@ the remaining end-to-end time is JSON encoding and client decoding of the
 
 Later server-side changes bring the in-process harness to 1184.9 us (mean of
 three 40-round ABBA medians), a further 1.13x on the same workload. The
-end-to-end rerun was blocked by unrelated host build-slot contention; the
-in-process number is the server-side comparison.
+end-to-end rerun then measured 4595.88 us median (min 4336.83 us), unchanged
+from the earlier 4603.67 us, which confirms that the remaining end-to-end
+time is response encoding and client decoding of the 2048 completion items
+rather than server analysis.
 
 ## Profiling notes
 
