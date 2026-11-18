@@ -137,6 +137,23 @@ write, with one name lookup kept for the comptime-default check. The previous
 build measured 1740 us, 1742 us, and 1737 us; the current build measured
 958 us, 964 us, and 957 us, a 1.81x improvement on this workload.
 
+## Cached comptime-field presence
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The in-process
+harness (`bench-server`) ran the 512-field `write` source with four access
+iterations at the completion position, forty rounds per run, alternating
+old/new/new/old.
+
+Each field write still checked whether the destination declares the written
+field as `comptime`, which resolved the field declaration and its AST node on
+every write even though most wide structs declare no comptime fields at all.
+The interpreter now caches, per container, whether any field is declared
+`comptime`; containers without them skip the per-write default lookup. The
+previous build measured 957.2 us and 955.1 us; the current build measured
+865.1 us and 862.0 us, a 1.11x improvement on this workload. The 2048-field
+generated-struct workload stayed within run-to-run variation (about 1107 us),
+as expected since generated fields already carry their comptime metadata.
+
 ## Profiling notes
 
 Sampling the 2048-field benchmark shows the server mostly waiting for the next
