@@ -227,3 +227,11 @@ plain names and `@name` builtins and keeps the decoding path only for escaped
 and 865.8 us before and 834.8 us and 849.9 us after; the 2048-field generated
 `@Struct` workload measured 1143.1 us and 1150.4 us before and 1124.0 us and
 1125.6 us after.
+
+Wide generated bodies apply the same integer update to every field, so the
+binary operation repeats with identical interned operands in a row. The
+analyser now keeps the last integer binary result next to the existing result
+map and answers consecutive repeats with three index comparisons instead of a
+hash lookup. The 512-field workload measured 749.9 us and 747.0 us before and
+725.7 us and 713.8 us after; the 2048-field generated `@Struct` workload
+measured 1082.3 us and 1097.5 us before and 1064.1 us and 1076.4 us after.
