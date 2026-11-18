@@ -7337,6 +7337,59 @@ pub fn resolveComptimeFieldTypeValue(
     return try result.typeOf(analyser);
 }
 
+/// Resolve a number literal without going through generic binding lookup.
+/// Used directly by the comptime interpreter for literal operands.
+pub fn resolveNumberLiteralValue(
+    analyser: *Analyser,
+    handle: *DocumentStore.Handle,
+    node: Ast.Node.Index,
+) Error!?Type {
+    const tree = &handle.tree;
+    const bytes = offsets.tokenToSlice(tree, tree.nodeMainToken(node));
+    const result = std.zig.parseNumberLiteral(bytes);
+    const ty: InternPool.Index = switch (result) {
+        .int,
+        .big_int,
+        => .comptime_int_type,
+        .float => .comptime_float_type,
+        .failure => return null,
+    };
+    if (!analyser.resolve_number_literal_values) {
+        return Type.fromIP(analyser, ty, null);
+    }
+    const value: ?InternPool.Index = switch (result) {
+        .float => blk: {
+            break :blk try analyser.ip.get(
+                .{ .float_comptime_value = std.fmt.parseFloat(f128, bytes) catch break :blk null },
+            );
+        },
+        .int => blk: {
+            break :blk if (bytes[0] == '-')
+                try analyser.ip.get(
+                    .{ .int_i64_value = .{ .ty = ty, .int = std.fmt.parseInt(i64, bytes, 0) catch break :blk null } },
+                )
+            else
+                try analyser.ip.get(
+                    .{ .int_u64_value = .{ .ty = ty, .int = std.fmt.parseInt(u64, bytes, 0) catch break :blk null } },
+                );
+        },
+        .big_int => |base| blk: {
+            var big_int: std.math.big.int.Managed = try .init(analyser.gpa);
+            defer big_int.deinit();
+            const prefix_length: usize = if (base != .decimal) 2 else 0;
+            big_int.setString(@intFromEnum(base), bytes[prefix_length..]) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => break :blk null,
+            };
+            std.debug.assert(ty == .comptime_int_type);
+            break :blk try analyser.ip.getBigInt(ty, big_int.toConst());
+        },
+        .failure => unreachable, // checked above
+    };
+
+    return if (value) |v| Type.fromIP(analyser, ty, v) else Type.fromIP(analyser, ty, null);
+}
+
 fn resolveIntegerLiteral(analyser: *Analyser, comptime T: type, options: ResolveOptions) Error!?T {
     const ip_index = try analyser.resolveInternPoolValue(options) orelse return null;
     return analyser.ip.toInt(ip_index, T);
@@ -18291,51 +18344,7 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
             return Type.fromIP(analyser, .comptime_int_type, index);
         },
 
-        .number_literal => {
-            const bytes = offsets.tokenToSlice(tree, tree.nodeMainToken(node));
-            const result = std.zig.parseNumberLiteral(bytes);
-            const ty: InternPool.Index = switch (result) {
-                .int,
-                .big_int,
-                => .comptime_int_type,
-                .float => .comptime_float_type,
-                .failure => return null,
-            };
-            if (!analyser.resolve_number_literal_values) {
-                return Type.fromIP(analyser, ty, null);
-            }
-            const value: ?InternPool.Index = switch (result) {
-                .float => blk: {
-                    break :blk try analyser.ip.get(
-                        .{ .float_comptime_value = std.fmt.parseFloat(f128, bytes) catch break :blk null },
-                    );
-                },
-                .int => blk: {
-                    break :blk if (bytes[0] == '-')
-                        try analyser.ip.get(
-                            .{ .int_i64_value = .{ .ty = ty, .int = std.fmt.parseInt(i64, bytes, 0) catch break :blk null } },
-                        )
-                    else
-                        try analyser.ip.get(
-                            .{ .int_u64_value = .{ .ty = ty, .int = std.fmt.parseInt(u64, bytes, 0) catch break :blk null } },
-                        );
-                },
-                .big_int => |base| blk: {
-                    var big_int: std.math.big.int.Managed = try .init(analyser.gpa);
-                    defer big_int.deinit();
-                    const prefix_length: usize = if (base != .decimal) 2 else 0;
-                    big_int.setString(@intFromEnum(base), bytes[prefix_length..]) catch |err| switch (err) {
-                        error.OutOfMemory => return error.OutOfMemory,
-                        else => break :blk null,
-                    };
-                    std.debug.assert(ty == .comptime_int_type);
-                    break :blk try analyser.ip.getBigInt(ty, big_int.toConst());
-                },
-                .failure => unreachable, // checked above
-            };
-
-            return if (value) |v| Type.fromIP(analyser, ty, v) else Type.fromIP(analyser, ty, null);
-        },
+        .number_literal => return analyser.resolveNumberLiteralValue(handle, node),
 
         .enum_literal => {
             const source_token = tree.tokenStart(tree.nodeMainToken(node));

@@ -83,8 +83,11 @@ look the field position up once and track initialized positions in a bitset.
 | Scalar integer coercion cache | 4479 us |
 | Integer binary result cache | 4058 us |
 | Generated field position bitset | 3696 us |
+| Literal number evaluation | 3510 us |
 
-Repeated runs after the last change measured 3696 us and 3750 us (min 3646
-us) against an 8623 us baseline on the same machine state, a 2.33x
-improvement. The remaining profile is spread across the field-increment
-statements, the struct literal writes, and intern-pool setup.
+Literal operands now resolve their number token directly from the
+interpreter instead of going through generic binding lookup. Repeated runs
+after the last change measured 3519 us and 3510 us (min 3451 us) against an
+8623 us baseline on the same machine state, a 2.46x improvement. The
+remaining profile is spread across the field-increment statements, the
+struct literal writes, and intern-pool setup.

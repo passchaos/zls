@@ -2440,6 +2440,9 @@ pub const Interpreter = struct {
         if (self.analyser.typeof_comptime_values) |values| {
             if (values.get(.of(node, handle))) |cached| return cached;
         }
+        if (handle.tree.nodeTag(node) == .number_literal) {
+            return self.analyser.resolveNumberLiteralValue(handle, node);
+        }
         var block_buffer: [2]Ast.Node.Index = undefined;
         if (handle.tree.blockStatements(&block_buffer, node) != null) {
             const result = self.expressionResult(try self.block(handle, node, .none, false)) orelse return null;
