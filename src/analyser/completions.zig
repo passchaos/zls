@@ -6,6 +6,18 @@ const InternPool = @import("InternPool.zig");
 const types = @import("lsp").types;
 const Completions = @import("../features/completions.zig").Completions;
 
+/// Copy a field name once and reuse it for the label and detail. Only names
+/// that are not valid identifiers need the escaping formatter.
+fn fieldNameStrings(
+    arena: std.mem.Allocator,
+    ip: *InternPool,
+    name: InternPool.String,
+) error{OutOfMemory}!struct { label: []const u8, raw: []const u8 } {
+    const raw = try ip.string_pool.stringToSliceAlloc(ip.io, arena, name);
+    const label = if (std.zig.isValidId(raw)) raw else try std.fmt.allocPrint(arena, "{f}", .{ip.fmtId(name)});
+    return .{ .label = label, .raw = raw };
+}
+
 /// generates a list of dot completions for the given typed-value in `index`
 /// the given `index` must belong to the given InternPool
 pub fn dotCompletions(
@@ -121,11 +133,12 @@ pub fn dotCompletions(
             const struct_info = ip.getStruct(struct_index);
             try completions.ensureUnusedCapacity(arena, struct_info.fields.count());
             for (struct_info.fields.keys(), struct_info.fields.values()) |name, field| {
+                const strings = try fieldNameStrings(arena, ip, name);
                 completions.appendAssumeCapacity(.{
-                    .label = try std.fmt.allocPrint(arena, "{f}", .{ip.fmtId(name)}),
+                    .label = strings.label,
                     .kind = .Field,
-                    .detail = try std.fmt.allocPrint(arena, "{f}: {f}", .{
-                        name.fmt(ip.io, &ip.string_pool),
+                    .detail = try std.fmt.allocPrint(arena, "{s}: {f}", .{
+                        strings.raw,
                         fmtFieldDetail(ip, field),
                     }),
                 });
@@ -142,8 +155,9 @@ pub fn dotCompletions(
             const enum_info = ip.getEnum(enum_index);
             try completions.ensureUnusedCapacity(arena, enum_info.fields.count());
             for (enum_info.fields.keys(), enum_info.values.keys()) |name, field_value| {
+                const strings = try fieldNameStrings(arena, ip, name);
                 completions.appendAssumeCapacity(.{
-                    .label = try std.fmt.allocPrint(arena, "{f}", .{ip.fmtId(name)}),
+                    .label = strings.label,
                     .kind = .Field,
                     .detail = try std.fmt.allocPrint(arena, "{f}", .{field_value.fmt(ip)}),
                 });
@@ -153,13 +167,14 @@ pub fn dotCompletions(
             const union_info = ip.getUnion(union_index);
             try completions.ensureUnusedCapacity(arena, union_info.fields.count());
             for (union_info.fields.keys(), union_info.fields.values()) |name, field| {
+                const strings = try fieldNameStrings(arena, ip, name);
                 completions.appendAssumeCapacity(.{
-                    .label = try std.fmt.allocPrint(arena, "{f}", .{ip.fmtId(name)}),
+                    .label = strings.label,
                     .kind = .Field,
                     .detail = if (field.alignment != 0)
-                        try std.fmt.allocPrint(arena, "{f}: align({d}) {f}", .{ ip.fmtId(name), field.alignment, field.ty.fmt(ip) })
+                        try std.fmt.allocPrint(arena, "{s}: align({d}) {f}", .{ strings.label, field.alignment, field.ty.fmt(ip) })
                     else
-                        try std.fmt.allocPrint(arena, "{f}: {f}", .{ ip.fmtId(name), field.ty.fmt(ip) }),
+                        try std.fmt.allocPrint(arena, "{s}: {f}", .{ strings.label, field.ty.fmt(ip) }),
                 });
             }
         },
