@@ -826,6 +826,7 @@ pub const Interpreter = struct {
     /// Whether a container declares any `comptime` fields. Most wide structs
     /// have none, which lets field writes skip the per-field default lookup.
     container_comptime_fields: std.HashMapUnmanaged(ComptimeContainerKey, bool, ComptimeContainerKey.Context, 80) = .empty,
+    last_comptime_fields: ?struct { key: ComptimeContainerKey, value: bool } = null,
     budget: *Budget,
     return_type: ?Type = null,
     interpreting_function: bool = false,
@@ -2448,7 +2449,15 @@ pub const Interpreter = struct {
             .{ .scope = destination.data.container.scope_handle }
         else
             return true;
-        if (self.container_comptime_fields.get(key)) |cached| return cached;
+        // Writes to one aggregate arrive consecutively, so the last answer
+        // usually applies without hashing the container key again.
+        if (self.last_comptime_fields) |last| {
+            if (ComptimeContainerKey.Context.eql(.{}, last.key, key)) return last.value;
+        }
+        if (self.container_comptime_fields.get(key)) |cached| {
+            self.last_comptime_fields = .{ .key = key, .value = cached };
+            return cached;
+        }
         const result: bool = blk: {
             if (destination.ipIndex()) |index| {
                 if (self.analyser.generated_struct_fields.get(index)) |fields| {
@@ -2476,6 +2485,7 @@ pub const Interpreter = struct {
             break :blk false;
         };
         try self.container_comptime_fields.put(self.analyser.arena, key, result);
+        self.last_comptime_fields = .{ .key = key, .value = result };
         return result;
     }
 
