@@ -762,6 +762,37 @@ pub fn resolveErrorFromIntValue(analyser: *Analyser, value: Type) Error!?Type {
     return anyerror_type.instanceTypeVal(analyser);
 }
 
+/// A container is identified either by its interned type or by the source
+/// declaration that produced a non-interned container type.
+const ComptimeContainerKey = union(enum) {
+    ip: InternPool.Index,
+    scope: Analyser.ScopeWithHandle,
+
+    const Context = struct {
+        pub fn hash(_: Context, key: ComptimeContainerKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            switch (key) {
+                .ip => |index| std.hash.autoHash(&hasher, index),
+                .scope => |scope| scope.hashWithHasher(&hasher),
+            }
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: ComptimeContainerKey, b: ComptimeContainerKey) bool {
+            return switch (a) {
+                .ip => |index| switch (b) {
+                    .ip => |other| index == other,
+                    .scope => false,
+                },
+                .scope => |scope| switch (b) {
+                    .ip => false,
+                    .scope => |other| scope.eql(other),
+                },
+            };
+        }
+    };
+};
+
 const CellDeclarationKey = struct {
     handle: *Handle,
     scope: Analyser.Scope.Index,
@@ -792,6 +823,9 @@ pub const Interpreter = struct {
     /// variable in a wide generated body. The enclosing scope disambiguates
     /// shadowing, so the result is stable for the interpreter's lifetime.
     cell_declarations: std.HashMapUnmanaged(CellDeclarationKey, ?Analyser.DeclWithHandle, CellDeclarationKey.Context, 80) = .empty,
+    /// Whether a container declares any `comptime` fields. Most wide structs
+    /// have none, which lets field writes skip the per-field default lookup.
+    container_comptime_fields: std.HashMapUnmanaged(ComptimeContainerKey, bool, ComptimeContainerKey.Context, 80) = .empty,
     budget: *Budget,
     return_type: ?Type = null,
     interpreting_function: bool = false,
@@ -2317,7 +2351,10 @@ pub const Interpreter = struct {
             const comptime_default: ?Type = if (position) |p| blk: {
                 const generated = generated_fields.?[p];
                 break :blk if (generated.is_comptime) generated.defaultValue() else null;
-            } else try self.comptimeFieldDefault(destination, name);
+            } else if (try self.containerHasComptimeFields(destination))
+                try self.comptimeFieldDefault(destination, name)
+            else
+                null;
             if (comptime_default) |default| {
                 const value = try self.evaluateTypedExpression(handle, field_node, field_type) orelse return destination.instanceTypeVal(analyser);
                 if (!value.eql(default)) return destination.instanceTypeVal(analyser);
@@ -2400,6 +2437,46 @@ pub const Interpreter = struct {
         const field = declaration.handle.tree.fullContainerField(node) orelse return null;
         if (field.comptime_token == null) return null;
         return evaluateFieldDefault(self.analyser, declaration);
+    }
+
+    /// Whether the container declares any `comptime` fields. Answers are
+    /// cached per container because wide generated bodies write every field.
+    fn containerHasComptimeFields(self: *Interpreter, destination: Type) Error!bool {
+        const key: ComptimeContainerKey = if (destination.ipIndex()) |index|
+            .{ .ip = index }
+        else if (destination.data == .container)
+            .{ .scope = destination.data.container.scope_handle }
+        else
+            return true;
+        if (self.container_comptime_fields.get(key)) |cached| return cached;
+        const result: bool = blk: {
+            if (destination.ipIndex()) |index| {
+                if (self.analyser.generated_struct_fields.get(index)) |fields| {
+                    for (fields) |field| if (field.is_comptime) break :blk true;
+                    break :blk false;
+                }
+                switch (self.analyser.ip.indexToKey(index)) {
+                    .struct_type => |struct_index| {
+                        for (self.analyser.ip.getStruct(struct_index).fields.values()) |field| {
+                            if (field.is_comptime) break :blk true;
+                        }
+                        break :blk false;
+                    },
+                    else => break :blk true,
+                }
+            }
+            const scope_handle = destination.data.container.scope_handle;
+            const tree = &scope_handle.handle.tree;
+            var buffer: [2]Ast.Node.Index = undefined;
+            const declaration = tree.fullContainerDecl(&buffer, scope_handle.toNode()) orelse break :blk true;
+            for (declaration.ast.members) |member| {
+                const field = tree.fullContainerField(member) orelse continue;
+                if (field.comptime_token != null) break :blk true;
+            }
+            break :blk false;
+        };
+        try self.container_comptime_fields.put(self.analyser.arena, key, result);
+        return result;
     }
 
     pub fn evaluateAs(self: *Interpreter, handle: *Handle, params: []const Ast.Node.Index) Error!?Type {
@@ -5367,8 +5444,10 @@ pub const Interpreter = struct {
         } else {
             // Source-declared structs still need the comptime-field check, but
             // the position is enough for the write itself.
-            if (try self.comptimeFieldDefault(destination, field_name)) |default| {
-                return value.eql(default);
+            if (try self.containerHasComptimeFields(destination)) {
+                if (try self.comptimeFieldDefault(destination, field_name)) |default| {
+                    return value.eql(default);
+                }
             }
         }
         if (try target.storage.writePathIndex(self.analyser, position, value)) return true;
