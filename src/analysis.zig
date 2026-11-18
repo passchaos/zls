@@ -98,6 +98,8 @@ source_container_capture_tokens: std.AutoHashMapUnmanaged(NodeWithHandle, ?[]con
 /// handle of the doc where the request originated
 root_handle: ?*DocumentStore.Handle,
 max_conditional_combos: usize = 200,
+/// Bounds recursive runtime-type expansion of conditional comptime values.
+conditional_expansion_depth: u8 = 0,
 
 pub const GeneratedField = struct {
     name: []const u8,
@@ -19744,6 +19746,21 @@ pub const Type = struct {
             return true;
         }
         const arena = analyser.arena;
+        // Aggregate comptime values carry their conditional element types in
+        // the runtime type, so expand that instead of the value itself.
+        // Bound the recursion because aggregate values may refer back to
+        // themselves through pointers or nested fields.
+        if (ty.data == .comptime_value and analyser.conditional_expansion_depth < 64) {
+            const runtime_type = ty.runtimeTypeValue(analyser);
+            switch (runtime_type.data) {
+                .tuple, .container, .array, .optional, .error_union => if (runtime_type.isConditional()) {
+                    analyser.conditional_expansion_depth += 1;
+                    defer analyser.conditional_expansion_depth -= 1;
+                    return runtime_type.getAllTypesWithHandlesArraySet(analyser, all_types);
+                },
+                else => {},
+            }
+        }
         if (!ty.isConditional()) {
             try all_types.put(arena, ty, {});
             return false;
