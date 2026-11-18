@@ -12,4 +12,6 @@ This directory contains support modules for the analysis backend in
   `string_pool.zig`, `callsite_names.zig`, `member_names.zig`: supporting
   indexes and helpers.
 
-The main resolver and LSP-facing analysis still live in `src/analysis.zig`.
+The main resolver and LSP-facing analysis still live in `src/analysis.zig`. It
+lazily evaluates typed const struct initializers for comptime field reads, and
+`src/tools/benchmark_server.zig` measures requests without a JSON-RPC client.
