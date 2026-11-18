@@ -3729,19 +3729,7 @@ pub const Interpreter = struct {
     /// float type. Returns null for other expressions so callers keep the
     /// general result-location path.
     fn literalValueWithType(self: *Interpreter, handle: *Handle, node: Ast.Node.Index, destination: Type) Error!?Type {
-        const analyser = self.analyser;
-        if (handle.tree.nodeTag(node) != .number_literal) return null;
-        const destination_index = destination.ipIndex() orelse return null;
-        switch (analyser.ip.zigTypeTag(destination_index) orelse return null) {
-            .int, .float => {},
-            else => return null,
-        }
-        const old_numbers = analyser.resolve_number_literal_values;
-        analyser.resolve_number_literal_values = true;
-        defer analyser.resolve_number_literal_values = old_numbers;
-        const literal = try analyser.resolveNumberLiteralValue(handle, node) orelse return null;
-        const coerced = try analyser.coerceComptimeIPValue(destination_index, literal) orelse return null;
-        return Type.fromIP(analyser, destination_index, coerced);
+        return self.analyser.resolveLiteralWithType(handle, node, destination);
     }
 
     fn floatUnaryKind(name: []const u8) ?Analyser.ComptimeFloatUnaryKind {

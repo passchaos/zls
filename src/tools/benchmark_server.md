@@ -100,6 +100,7 @@ look the field position up once and track initialized positions in a bitset.
 | Shared tuple element type pointers | 1401 us |
 | Known field positions for writes | 1378 us |
 | Shared aggregate field index | 1297 us |
+| Literal value type cache | 1192 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -170,7 +171,13 @@ A struct literal whose fields appear in declaration order produces an
 aggregate whose field order matches the generated container. It now shares
 the container's name-to-position index instead of building a second
 2048-entry index. The previous build measured 1356 us, 1346 us, and 1355 us;
-the current build measured 1293 us, 1301 us, and 1296 us. Together the
-8623 us baseline is now 6.65x faster. The remaining profile is spread across
+the current build measured 1293 us, 1301 us, and 1296 us.
+
+Literal operands with a known destination type previously walked the type
+tag check, the literal value cache, and the coercion cache on every use. A
+combined (destination type, literal text) cache now returns the coerced
+value directly. The previous build measured 1313 us, 1312 us, and 1302 us;
+the current build measured 1190 us, 1189 us, and 1196 us. Together the
+8623 us baseline is now 7.23x faster. The remaining profile is spread across
 the aggregate field array allocation, the constructor arguments, and
 intern-pool setup.

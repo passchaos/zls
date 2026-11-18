@@ -53,6 +53,8 @@ comptime_int_coercions: std.AutoHashMapUnmanaged(u64, ?InternPool.Index) = .empt
 /// Evaluated number literals keyed by token text. The result depends only on
 /// the literal bytes while value evaluation is enabled.
 number_literal_values: std.StringHashMapUnmanaged(Type) = .empty,
+/// Literal values already coerced to a destination type.
+literal_type_values: std.HashMapUnmanaged(LiteralTypeKey, Type, LiteralTypeKey.Context, 80) = .empty,
 /// Narrow integer arithmetic repeats when wide generated code applies the
 /// same update to every field.
 integer_binary_results: std.AutoHashMapUnmanaged(IntegerBinaryKey, ?Type) = .empty,
@@ -269,6 +271,7 @@ pub fn deinit(self: *Analyser) void {
     self.comptime_type_call_results.deinit(self.gpa);
     self.comptime_int_coercions.deinit(self.gpa);
     self.number_literal_values.deinit(self.gpa);
+    self.literal_type_values.deinit(self.gpa);
     self.integer_binary_results.deinit(self.gpa);
     self.resolved_enum_literals.deinit(self.gpa);
     self.comptime_interpreter_needed.deinit(self.gpa);
@@ -7375,6 +7378,52 @@ pub fn resolveComptimeFieldTypeValue(
 
 /// Resolve a number literal without going through generic binding lookup.
 /// Used directly by the comptime interpreter for literal operands.
+const LiteralTypeKey = struct {
+    destination: InternPool.Index,
+    text: []const u8,
+
+    const Context = struct {
+        pub fn hash(_: Context, key: LiteralTypeKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, key.destination);
+            hasher.update(key.text);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: LiteralTypeKey, b: LiteralTypeKey) bool {
+            return a.destination == b.destination and std.mem.eql(u8, a.text, b.text);
+        }
+    };
+};
+
+/// Resolve a plain number literal directly in a destination integer or float
+/// type, reusing an earlier result for the same literal text and type.
+pub fn resolveLiteralWithType(
+    analyser: *Analyser,
+    handle: *DocumentStore.Handle,
+    node: Ast.Node.Index,
+    destination: Type,
+) Error!?Type {
+    const tree = &handle.tree;
+    if (tree.nodeTag(node) != .number_literal) return null;
+    const destination_index = destination.ipIndex() orelse return null;
+    switch (analyser.ip.zigTypeTag(destination_index) orelse return null) {
+        .int, .float => {},
+        else => return null,
+    }
+    const text = offsets.tokenToSlice(tree, tree.nodeMainToken(node));
+    const key: LiteralTypeKey = .{ .destination = destination_index, .text = text };
+    if (analyser.literal_type_values.get(key)) |cached| return cached;
+    const old_numbers = analyser.resolve_number_literal_values;
+    analyser.resolve_number_literal_values = true;
+    defer analyser.resolve_number_literal_values = old_numbers;
+    const literal = try analyser.resolveNumberLiteralValue(handle, node) orelse return null;
+    const coerced = try analyser.coerceComptimeIPValue(destination_index, literal) orelse return null;
+    const result = Type.fromIP(analyser, destination_index, coerced);
+    try analyser.literal_type_values.put(analyser.gpa, key, result);
+    return result;
+}
+
 pub fn resolveNumberLiteralValue(
     analyser: *Analyser,
     handle: *DocumentStore.Handle,
