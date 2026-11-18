@@ -5359,11 +5359,17 @@ pub const Interpreter = struct {
     ) Error!bool {
         const stored = target.storage.value;
         const destination = try stored.typeOf(self.analyser);
-        const info = self.generatedFieldInfoAt(destination, stored, field_name, position) orelse
-            return self.writeReferenceAlreadyTyped(handle, target, value, null);
-        if (info.is_comptime) {
-            const default = info.default_value orelse return false;
-            return value.eql(default);
+        if (self.generatedFieldInfoAt(destination, stored, field_name, position)) |info| {
+            if (info.is_comptime) {
+                const default = info.default_value orelse return false;
+                return value.eql(default);
+            }
+        } else {
+            // Source-declared structs still need the comptime-field check, but
+            // the position is enough for the write itself.
+            if (try self.comptimeFieldDefault(destination, field_name)) |default| {
+                return value.eql(default);
+            }
         }
         if (try target.storage.writePathIndex(self.analyser, position, value)) return true;
         return self.writeReferenceAlreadyTyped(handle, target, value, null);

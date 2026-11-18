@@ -122,6 +122,21 @@ addition to dynamic names, pointer bases, temporary bases, nested fields,
 aggregate snapshots, and name expressions with side effects. This protects the
 evaluation-order and copy-on-write boundary that enables the speedup.
 
+## Position-based source struct writes
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The in-process
+harness (`bench-server`) ran the 512-field `write` source with four access
+iterations at the completion position, forty rounds per run, three
+alternating pairs.
+
+Compound assignments to fields of a source-declared struct previously walked
+the general reference writer for every field: it resolved the field type,
+checked the comptime default, and hashed the name again to locate the field
+slot. The materialized field position from the reference is now used for the
+write, with one name lookup kept for the comptime-default check. The previous
+build measured 1740 us, 1742 us, and 1737 us; the current build measured
+958 us, 964 us, and 957 us, a 1.81x improvement on this workload.
+
 ## Profiling notes
 
 Sampling the 2048-field benchmark shows the server mostly waiting for the next
