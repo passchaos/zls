@@ -84,10 +84,14 @@ look the field position up once and track initialized positions in a bitset.
 | Integer binary result cache | 4058 us |
 | Generated field position bitset | 3696 us |
 | Literal number evaluation | 3510 us |
+| Indexed write type/default lookup and same-type coercion | 3333 us |
 
 Literal operands now resolve their number token directly from the
-interpreter instead of going through generic binding lookup. Repeated runs
-after the last change measured 3519 us and 3510 us (min 3451 us) against an
-8623 us baseline on the same machine state, a 2.46x improvement. The
-remaining profile is spread across the field-increment statements, the
-struct literal writes, and intern-pool setup.
+interpreter instead of going through generic binding lookup. Result-location
+writes also look up a generated field's type and comptime default in one
+indexed query, and skip the coercion walk when a known value already has the
+destination type. Repeated runs after the last change measured 3332 us,
+3333 us, and 3348 us (min 3257 us) against an 8623 us baseline on the same
+machine state, a 2.59x improvement. The remaining profile is spread across
+the field-increment statements, the struct literal writes, and intern-pool
+setup.

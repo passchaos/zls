@@ -7297,6 +7297,27 @@ fn resolveTypeNamespaceDeclValue(analyser: *Analyser, decl: DeclWithHandle) Erro
     });
 }
 
+pub const GeneratedFieldInfo = struct {
+    ty: Type,
+    default_value: ?Type,
+    is_comptime: bool,
+};
+
+/// One indexed lookup for callers that need both the field type and its
+/// comptime default, such as result-location writes.
+pub fn generatedFieldInfo(
+    analyser: *Analyser,
+    container_type: Type,
+    name: []const u8,
+) ?GeneratedFieldInfo {
+    const type_index = container_type.ipIndex() orelse return null;
+    const fields = analyser.generated_struct_fields.get(type_index) orelse return null;
+    const field_index = analyser.generated_field_indexes.get(type_index) orelse null;
+    const position = FieldIndex.lookup(field_index, fields, name) orelse return null;
+    const field = fields[position];
+    return .{ .ty = field.ty, .default_value = field.default_value, .is_comptime = field.is_comptime };
+}
+
 fn internPoolFieldType(analyser: *Analyser, container_type: Type, name: []const u8) ?Type {
     if (!container_type.is_type_val) return null;
     const type_index = container_type.ipIndex() orelse return null;

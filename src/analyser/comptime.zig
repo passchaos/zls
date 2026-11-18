@@ -4947,6 +4947,13 @@ pub const Interpreter = struct {
             analyser.ip.isUndefined(index) or analyser.ip.isUnknown(index)
         else
             false;
+        // Result-location writes frequently assign a value that already has the
+        // destination type. Skip the full coercion walk for known values.
+        if (!source_is_unknown and value.ipIndex() != null and
+            destination.eql(try value.typeOf(analyser)))
+        {
+            return value;
+        }
         if (self.errorUnionTypes(destination)) |types| {
             if (source_is_unknown) return self.coerce(destination, value);
             if (try self.errorUnionValue(value)) |error_union| {
@@ -5211,6 +5218,19 @@ pub const Interpreter = struct {
         var comptime_field: ?struct { default: Type, ty: Type, path: []const Value.Reference.Access } = null;
         for (target.path, 0..) |access, index| {
             if (access == .field) {
+                if (self.analyser.generatedFieldInfo(leaf_type, access.field)) |info| {
+                    if (comptime_field == null and info.is_comptime) {
+                        if (info.default_value) |default| {
+                            comptime_field = .{
+                                .default = default,
+                                .ty = info.ty,
+                                .path = target.path[index + 1 ..],
+                            };
+                        }
+                    }
+                    leaf_type = info.ty;
+                    continue;
+                }
                 if (comptime_field == null) {
                     if (try self.comptimeFieldDefault(leaf_type, access.field)) |default| {
                         comptime_field = .{
