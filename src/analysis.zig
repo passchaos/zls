@@ -9229,17 +9229,26 @@ test "generated container names reject duplicates across both scan paths" {
     try std.testing.expect(!try resolveComptimeNames(&analyser, large, large_names));
 }
 
+const StringListLiteral = struct {
+    names: []const []const u8,
+    /// Evaluated sequence value when the comptime value path produced one.
+    /// Callers that also need the value reuse it instead of re-evaluating
+    /// the same expression.
+    value: ?Type = null,
+};
+
 fn resolveStringListLiteral(
     analyser: *Analyser,
     options: ResolveOptions,
-) Error!?[]const []const u8 {
-    if (try analyser.resolveComptimeValue(options)) |value| {
-        if (try comptime_eval.Value.sequenceAlloc(analyser, value)) |sequence| {
+) Error!?StringListLiteral {
+    const value = try analyser.resolveComptimeValue(options);
+    if (value) |resolved| {
+        if (try comptime_eval.Value.sequenceAlloc(analyser, resolved)) |sequence| {
             if (!sequence.elements_valid) return null;
             const items = sequence.backing[sequence.offset..][0..sequence.len];
             const strings = try analyser.arena.alloc([]const u8, items.len);
             if (!try resolveComptimeNames(analyser, items, strings)) return null;
-            return strings;
+            return .{ .names = strings, .value = resolved };
         }
     }
     const literal_options = try analyser.resolveConstInitializer(options) orelse return null;
@@ -9266,7 +9275,7 @@ fn resolveStringListLiteral(
             if (seen.getOrPutAssumeCapacity(string.*).found_existing) return null;
         }
     }
-    return strings;
+    return .{ .names = strings, .value = value };
 }
 
 fn resolveContainerLayout(
@@ -9451,15 +9460,55 @@ fn resolveStructFieldAttributesValue(
     return .{ .alignments = alignments, .defaults = defaults, .comptime_fields = comptime_fields };
 }
 
+fn zeroStructFieldAttributes(
+    analyser: *Analyser,
+    field_count: usize,
+) Error!ResolvedStructFieldAttributes {
+    const alignments = try analyser.arena.alloc(u16, field_count);
+    @memset(alignments, 0);
+    const defaults = try analyser.arena.alloc(?Type, field_count);
+    @memset(defaults, null);
+    const comptime_fields = try analyser.arena.alloc(bool, field_count);
+    @memset(comptime_fields, false);
+    return .{ .alignments = alignments, .defaults = defaults, .comptime_fields = comptime_fields };
+}
+
+/// An anonymous sequence whose elements are all empty struct literals has no
+/// field attributes. Resolve that shape syntactically: evaluating thousands
+/// of empty literals through the comptime value path costs much more than the
+/// zero-initialized arrays the caller consumes.
+fn structFieldAttributesAreAllEmpty(
+    tree: *const Ast,
+    elements: []const Ast.Node.Index,
+) bool {
+    for (elements) |element| {
+        var buffer: [2]Ast.Node.Index = undefined;
+        const literal = tree.fullStructInit(&buffer, element) orelse return false;
+        if (literal.ast.type_expr.unwrap() != null or literal.ast.fields.len != 0) return false;
+    }
+    return true;
+}
+
 fn resolveStructFieldAttributes(
     analyser: *Analyser,
     options: ResolveOptions,
     resolved_types: []const Type,
 ) Error!?ResolvedStructFieldAttributes {
+    const initializer_options = try analyser.resolveConstInitializer(options);
+    if (initializer_options) |literal_options| {
+        var literal_buffer: [2]Ast.Node.Index = undefined;
+        if (anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer)) |elements| {
+            if (elements.len == resolved_types.len and
+                structFieldAttributesAreAllEmpty(&literal_options.node_handle.handle.tree, elements))
+            {
+                return try zeroStructFieldAttributes(analyser, resolved_types.len);
+            }
+        }
+    }
     if (try analyser.resolveComptimeValue(options)) |value| {
         if (try analyser.resolveStructFieldAttributesValue(value, resolved_types)) |attributes| return attributes;
     }
-    const literal_options = try analyser.resolveConstInitializer(options) orelse return null;
+    const literal_options = initializer_options orelse return null;
     const handle = literal_options.node_handle.handle;
     const tree = &handle.tree;
     var literal_buffer: [2]Ast.Node.Index = undefined;
@@ -9540,10 +9589,11 @@ fn resolveStructTypeConstructor(
         return null;
     if (layout != .@"packed" and backing_type != .none) return null;
 
-    const names = try analyser.resolveStringListLiteral(.{
+    const names_literal = try analyser.resolveStringListLiteral(.{
         .node_handle = .of(params[2], handle),
         .container_type = container_type,
     }) orelse return null;
+    const names = names_literal.names;
     const field_tuple = try analyser.resolveTupleTypeConstructor(.{
         .node_handle = .of(params[3], handle),
         .container_type = container_type,
@@ -9568,10 +9618,10 @@ fn resolveStructTypeConstructor(
     }, resolved_types) orelse return null;
     const field_types = try analyser.arena.alloc(InternPool.Index, resolved_types.len);
     for (field_types, resolved_types) |*index, ty| index.* = ty.ipIndex() orelse .unknown_type;
-    const name_sequence = if (try analyser.resolveComptimeValue(.{
-        .node_handle = .of(params[2], handle),
-        .container_type = container_type,
-    })) |value| try comptime_eval.Value.sequenceAlloc(analyser, value) else null;
+    const name_sequence = if (names_literal.value) |value|
+        try comptime_eval.Value.sequenceAlloc(analyser, value)
+    else
+        null;
     const name_values = if (name_sequence) |sequence|
         if (sequence.elements_valid) sequence.backing[sequence.offset..][0..sequence.len] else null
     else
@@ -9826,10 +9876,11 @@ fn resolveUnionTypeConstructor(
     } else .none;
     if (layout == .@"extern" and has_argument_type) return null;
 
-    const names = try analyser.resolveStringListLiteral(.{
+    const names_literal = try analyser.resolveStringListLiteral(.{
         .node_handle = .of(params[2], handle),
         .container_type = container_type,
     }) orelse return null;
+    const names = names_literal.names;
     const field_tuple = try analyser.resolveTupleTypeConstructor(.{
         .node_handle = .of(params[3], handle),
         .container_type = container_type,
@@ -9840,10 +9891,10 @@ fn resolveUnionTypeConstructor(
         .node_handle = .of(params[4], handle),
         .container_type = container_type,
     }, names.len) orelse return null;
-    const name_sequence = if (try analyser.resolveComptimeValue(.{
-        .node_handle = .of(params[2], handle),
-        .container_type = container_type,
-    })) |value| try comptime_eval.Value.sequenceAlloc(analyser, value) else null;
+    const name_sequence = if (names_literal.value) |value|
+        try comptime_eval.Value.sequenceAlloc(analyser, value)
+    else
+        null;
     const name_values = if (name_sequence) |sequence|
         if (sequence.elements_valid) sequence.backing[sequence.offset..][0..sequence.len] else null
     else
@@ -10098,10 +10149,11 @@ fn resolveEnumTypeConstructor(
     if (analyser.ip.zigTypeTag(tag_type_index) != .int) return null;
     const mode = try analyser.resolveEnumMode(.of(params[1], handle)) orelse return null;
 
-    const names = try analyser.resolveStringListLiteral(.{
+    const names_literal = try analyser.resolveStringListLiteral(.{
         .node_handle = .of(params[2], handle),
         .container_type = container_type,
     }) orelse return null;
+    const names = names_literal.names;
     const raw_values = try analyser.resolveIntegerValueList(tag_type_index, .{
         .node_handle = .of(params[3], handle),
         .container_type = container_type,

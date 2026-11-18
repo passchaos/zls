@@ -36,3 +36,28 @@ spread across type resolution and intern-pool setup rather than one copy.
 Caching empty aggregate values for repeated attribute literals regressed
 (10242 us versus 8998 us); the cache hash cost exceeds the saved
 allocations.
+
+## Constructor argument fast paths
+
+Sampling the same workload with symbols showed two constructor argument
+costs rather than generic `memset`:
+
+- `resolveStructFieldAttributes` first evaluated the whole attributes array
+  through the comptime value path. For an anonymous sequence of empty struct
+  literals this walks every element through full node resolution even though
+  the result is three zero-initialized arrays. Resolving that shape from the
+  AST instead removed the dominant cost.
+- `@Struct` and `@Union` resolved the names expression twice: once through
+  `resolveStringListLiteral` and again for the `name_values` used by field
+  source metadata. `resolveStringListLiteral` now returns the evaluated
+  sequence value so the constructors reuse it.
+
+| 2048-field generated `@Struct` | Median |
+| --- | ---: |
+| Before | 8623 us |
+| After | 6435 us |
+
+Repeated runs after the change measured 6435 us and 6464 us (min 6309 us)
+against an 8623 us baseline on the same machine state, a 1.34x improvement.
+The remaining profile is spread across the 2048-field literal initialization,
+the field-increment statements, and intern-pool setup.
