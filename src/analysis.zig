@@ -9237,24 +9237,26 @@ const StringListLiteral = struct {
     value: ?Type = null,
 };
 
-fn resolveStringListLiteral(
-    analyser: *Analyser,
-    options: ResolveOptions,
-) Error!?StringListLiteral {
-    const value = try analyser.resolveComptimeValue(options);
-    if (value) |resolved| {
-        if (try comptime_eval.Value.sequenceAlloc(analyser, resolved)) |sequence| {
-            if (!sequence.elements_valid) return null;
-            const items = sequence.backing[sequence.offset..][0..sequence.len];
-            const strings = try analyser.arena.alloc([]const u8, items.len);
-            if (!try resolveComptimeNames(analyser, items, strings)) return null;
-            return .{ .names = strings, .value = resolved };
-        }
+/// Plain string tokens need no comptime computation, but escaped literals
+/// must keep the decoder in the comptime value path.
+fn stringLiteralElementsAreSimple(
+    tree: *const Ast,
+    elements: []const Ast.Node.Index,
+) bool {
+    for (elements) |element| {
+        if (tree.nodeTag(element) != .string_literal) return false;
+        const token = tree.tokenSlice(tree.nodeMainToken(element));
+        if (std.mem.indexOfScalar(u8, token, '\\') != null) return false;
     }
-    const literal_options = try analyser.resolveConstInitializer(options) orelse return null;
+    return true;
+}
+
+fn resolveSyntacticStringList(
+    analyser: *Analyser,
+    literal_options: ResolveOptions,
+    elements: []const Ast.Node.Index,
+) Error!?StringListLiteral {
     const handle = literal_options.node_handle.handle;
-    var literal_buffer: [2]Ast.Node.Index = undefined;
-    const elements = anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer) orelse return null;
     const strings = try analyser.arena.alloc([]const u8, elements.len);
     if (elements.len < duplicate_name_linear_limit) {
         for (elements, strings, 0..) |element, *string, index| {
@@ -9275,7 +9277,36 @@ fn resolveStringListLiteral(
             if (seen.getOrPutAssumeCapacity(string.*).found_existing) return null;
         }
     }
-    return .{ .names = strings, .value = value };
+    return .{ .names = strings };
+}
+
+fn resolveStringListLiteral(
+    analyser: *Analyser,
+    options: ResolveOptions,
+) Error!?StringListLiteral {
+    const initializer_options = try analyser.resolveConstInitializer(options);
+    if (initializer_options) |literal_options| {
+        var literal_buffer: [2]Ast.Node.Index = undefined;
+        if (anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer)) |elements| {
+            if (stringLiteralElementsAreSimple(&literal_options.node_handle.handle.tree, elements)) {
+                return resolveSyntacticStringList(analyser, literal_options, elements);
+            }
+        }
+    }
+    const value = try analyser.resolveComptimeValue(options);
+    if (value) |resolved| {
+        if (try comptime_eval.Value.sequenceAlloc(analyser, resolved)) |sequence| {
+            if (!sequence.elements_valid) return null;
+            const items = sequence.backing[sequence.offset..][0..sequence.len];
+            const strings = try analyser.arena.alloc([]const u8, items.len);
+            if (!try resolveComptimeNames(analyser, items, strings)) return null;
+            return .{ .names = strings, .value = resolved };
+        }
+    }
+    const literal_options = initializer_options orelse return null;
+    var literal_buffer: [2]Ast.Node.Index = undefined;
+    const elements = anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer) orelse return null;
+    return resolveSyntacticStringList(analyser, literal_options, elements);
 }
 
 fn resolveContainerLayout(
