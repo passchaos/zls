@@ -70,6 +70,7 @@ pub fn writePath(self: *Cell, analyser: *Analyser, path: []const Access, value: 
 /// repeated name lookup.
 pub fn freezeFieldPath(self: *Cell, position: usize) void {
     const node = self.owned orelse return;
+    if (node.children.count() == 0) return;
     _ = node.children.remove(position);
 }
 
@@ -83,7 +84,7 @@ pub fn writePathIndex(self: *Cell, analyser: *Analyser, position: usize, value: 
         break :blk copy;
     };
     if (node.data != .fields or position >= node.data.fields.len) return false;
-    _ = node.children.remove(position);
+    if (node.children.count() != 0) _ = node.children.remove(position);
     node.data.fields[position].value = value;
     return true;
 }
