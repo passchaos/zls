@@ -154,6 +154,25 @@ previous build measured 957.2 us and 955.1 us; the current build measured
 generated-struct workload stayed within run-to-run variation (about 1107 us),
 as expected since generated fields already carry their comptime metadata.
 
+## Direct primitive field types
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The in-process
+harness (`bench-server`) ran the 512-field `write` source with four access
+iterations at the completion position, forty rounds per run, alternating
+old/new/new/old.
+
+Initializing the literal resolved every field's declared type through the
+general declaration path, which cached bindings per type-expression node. Wide
+structs repeat the same primitive type text on every field, so each node paid
+the full binding machinery even though identifier bindings resolve primitive
+names before any scope lookup. Field type resolution now recognizes a bare
+primitive type expression and returns the primitive type directly, keeping the
+escaped-identifier and non-primitive cases on the existing path. The previous
+build measured 833.7 us and 831.7 us; the current build measured 730.9 us and
+743.2 us, a 1.13x improvement on this workload. The 2048-field generated
+`@Struct` workload stayed within run-to-run variation (about 1070 us), as
+generated fields already resolve through the intern pool.
+
 ## Profiling notes
 
 Sampling the 2048-field benchmark shows the server mostly waiting for the next
