@@ -103,6 +103,7 @@ look the field position up once and track initialized positions in a bitset.
 | Literal value type cache | 1192 us |
 | Early integer binary cache check | 1137 us |
 | Scoped identifier declaration cache | 1129 us |
+| Shared-index field metadata lookup | 1119 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -199,8 +200,14 @@ Local identifier cells also repeated the scope walk and declaration lookup
 for every use. The interpreter now caches the declaration by handle,
 enclosing scope, and name; the scope key keeps shadowing correct. The
 previous build measured 1148 us, 1148 us, and 1133 us; the current build
-measured 1129 us, 1132 us, and 1125 us. Together the 8623 us baseline is
-about 7.6x faster.
+measured 1129 us, 1132 us, and 1125 us.
+
+When an aggregate shares the generated container's field index, its field
+order matches the declaration order, so a write can take the field metadata
+directly from the position instead of hashing the name again. The previous
+build measured 1137 us, 1137 us, and 1149 us; the current build measured
+1128 us, 1114 us, and 1115 us. Together the 8623 us baseline is about 7.7x
+faster.
 
 Adopting the aggregate value in place on its first write was attempted to
 avoid the one-time field array copy. The storage snapshot tests caught a
