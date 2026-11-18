@@ -91,6 +91,7 @@ look the field position up once and track initialized positions in a bitset.
 | Direct tuple element resolution | 2202 us |
 | Known-type compound-assignment writes | 2075 us |
 | Tuple identifier resolution cache | 1976 us |
+| Direct local field references | 1931 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -105,9 +106,12 @@ text, `@Struct`/`@Union` resolve tuple element types directly instead of
 interning and unpacking an intermediate tuple, and repeated identifier texts
 inside one tuple literal share their resolved type.
 
-The last comparison ran while unrelated builds were using the host, so it
-used three alternating pairs of forty-round runs. The previous build's run
-medians were 2050 us, 2034 us, and 2047 us; the current build's were 1973
-us, 1965 us, and 1989 us, a 1.03x improvement (4.36x cumulative from the
-8623 us baseline). The remaining profile is spread across the field-increment
-statements, the constructor arguments, and intern-pool setup.
+The last two comparisons ran while unrelated builds were using the host, so
+they used three alternating pairs of forty-round runs. For the tuple
+identifier cache the previous build's run medians were 2050 us, 2034 us, and
+2047 us; the cached build's were 1973 us, 1965 us, and 1989 us. For direct
+local field references the previous build measured 1977 us, 1977 us, and
+1975 us; the current build measured 1925 us, 1935 us, and 1933 us. Together
+the 8623 us baseline is now 4.47x faster. The remaining profile is spread
+across the field-increment statements, the constructor arguments, and
+intern-pool setup.

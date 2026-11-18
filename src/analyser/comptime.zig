@@ -4628,9 +4628,30 @@ pub const Interpreter = struct {
             },
             .field_access => {
                 const base, const field_token = tree.nodeData(node).node_and_token;
+                const field_name = try self.analyser.identifierTokenName(tree, field_token) orelse return null;
+                // A local variable base is already a stable cell. Build the
+                // field reference directly instead of creating and borrowing
+                // an intermediate root reference.
+                if (tree.nodeTag(base) == .identifier) {
+                    if (try self.cell(handle, base)) |storage| {
+                        const stored = storage.value;
+                        const is_reference_value = stored.data == .comptime_value and
+                            stored.data.comptime_value.data == .reference;
+                        if (!is_reference_value) {
+                            const aggregate_type = try stored.typeOf(self.analyser);
+                            if (!aggregate_type.isTupleType(self.analyser)) {
+                                if (try self.analyser.resolveFieldAccess(stored, field_name) == null) return null;
+                                const path = try self.analyser.arena.alloc(Value.Reference.Access, 1);
+                                path[0] = .{ .field = field_name };
+                                const result = try self.analyser.arena.create(Value.Reference);
+                                result.* = .{ .storage = storage, .path = path };
+                                return result;
+                            }
+                        }
+                    }
+                }
                 const parent = try self.aggregateReference(handle, base) orelse return null;
                 const current = try self.borrowReference(parent) orelse return null;
-                const field_name = try self.analyser.identifierTokenName(tree, field_token) orelse return null;
                 const aggregate_type = try current.typeOf(self.analyser);
                 if (aggregate_type.isTupleType(self.analyser)) {
                     const index = std.fmt.parseUnsigned(usize, field_name, 10) catch return null;
