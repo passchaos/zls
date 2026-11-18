@@ -9190,8 +9190,28 @@ fn resolveSyntacticTupleElements(
     elements: []const Ast.Node.Index,
 ) Error!?[]Type {
     const handle = literal_options.node_handle.handle;
+    const tree = &handle.tree;
     const element_types = try analyser.arena.alloc(Type, elements.len);
+    // Sibling elements share one lexical scope, so repeated identifier texts
+    // resolve to the same declaration. Wide generated type lists repeat the
+    // same primitive name thousands of times.
+    var resolved_identifiers: std.StringHashMapUnmanaged(Type) = .empty;
+    defer resolved_identifiers.deinit(analyser.gpa);
     for (elements, element_types) |element_node, *element_type| {
+        if (tree.nodeTag(element_node) == .identifier) {
+            const name = tree.tokenSlice(tree.nodeMainToken(element_node));
+            if (resolved_identifiers.get(name)) |cached| {
+                element_type.* = cached;
+                continue;
+            }
+            element_type.* = try analyser.resolveTypeOfNodeInternal(.{
+                .node_handle = .of(element_node, handle),
+                .container_type = literal_options.container_type,
+            }) orelse return null;
+            if (!element_type.is_type_val) return null;
+            try resolved_identifiers.put(analyser.gpa, name, element_type.*);
+            continue;
+        }
         element_type.* = try analyser.resolveTypeOfNodeInternal(.{
             .node_handle = .of(element_node, handle),
             .container_type = literal_options.container_type,

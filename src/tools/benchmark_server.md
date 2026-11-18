@@ -90,6 +90,7 @@ look the field position up once and track initialized positions in a bitset.
 | Number literal value cache | 2271 us |
 | Direct tuple element resolution | 2202 us |
 | Known-type compound-assignment writes | 2075 us |
+| Tuple identifier resolution cache | 1976 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -100,9 +101,13 @@ directly in the operand type and write the binary result without re-coercing
 it. A struct initializer whose fields are all literal initializers cannot
 observe earlier field stores, so it builds the aggregate directly and writes
 the result location once. Evaluated number literals are memoized by token
-text, and `@Struct`/`@Union` resolve tuple element types directly instead of
-interning and unpacking an intermediate tuple. Repeated runs after the last
-change measured 2111 us, 2075 us, and 2089 us (min 2023 us) against an
-8623 us baseline on the same machine state, a 4.16x improvement. The
-remaining profile is spread across the field-increment statements, the
-constructor arguments, and intern-pool setup.
+text, `@Struct`/`@Union` resolve tuple element types directly instead of
+interning and unpacking an intermediate tuple, and repeated identifier texts
+inside one tuple literal share their resolved type.
+
+The last comparison ran while unrelated builds were using the host, so it
+used three alternating pairs of forty-round runs. The previous build's run
+medians were 2050 us, 2034 us, and 2047 us; the current build's were 1973
+us, 1965 us, and 1989 us, a 1.03x improvement (4.36x cumulative from the
+8623 us baseline). The remaining profile is spread across the field-increment
+statements, the constructor arguments, and intern-pool setup.
