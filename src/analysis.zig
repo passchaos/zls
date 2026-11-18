@@ -50,6 +50,9 @@ comptime_type_call_results: specialization_cache.Map(Type) = .{},
 /// Scalar integer coercions repeat across wide generated containers.
 /// Keyed by destination type and source value, both immutable pool indexes.
 comptime_int_coercions: std.AutoHashMapUnmanaged(u64, ?InternPool.Index) = .empty,
+/// Narrow integer arithmetic repeats when wide generated code applies the
+/// same update to every field.
+integer_binary_results: std.AutoHashMapUnmanaged(IntegerBinaryKey, ?Type) = .empty,
 resolved_enum_literals: std.HashMapUnmanaged(EnumLiteralCacheKey, ?DeclWithHandle, EnumLiteralCacheKey.Context, std.hash_map.default_max_load_percentage) = .empty,
 comptime_interpreter_needed: std.HashMapUnmanaged(NodeWithUri, bool, NodeWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
 /// Source-level signature dependencies survive callsite specialization.
@@ -251,6 +254,7 @@ pub fn deinit(self: *Analyser) void {
     self.generated_container_identities.deinit(self.gpa);
     self.comptime_type_call_results.deinit(self.gpa);
     self.comptime_int_coercions.deinit(self.gpa);
+    self.integer_binary_results.deinit(self.gpa);
     self.resolved_enum_literals.deinit(self.gpa);
     self.comptime_interpreter_needed.deinit(self.gpa);
     self.function_type_dependencies.deinit(self.gpa);
@@ -7694,6 +7698,12 @@ fn resolveAllOnesRightShiftValue(
     return analyser.intValueWithType(payload.type, -1);
 }
 
+const IntegerBinaryKey = struct {
+    tag: Ast.Node.Tag,
+    lhs: InternPool.Index,
+    rhs: InternPool.Index,
+};
+
 fn resolveIntegerBinaryValue(
     analyser: *Analyser,
     tag: Ast.Node.Tag,
@@ -7720,7 +7730,22 @@ fn resolveIntegerBinaryValue(
     }
     const lhs_index = lhs_payload.index orelse return null;
     const rhs_index = rhs_payload.index orelse return null;
-    const result_type = try analyser.resolvePeerTypesIP(lhs_payload.type, rhs_payload.type) orelse return null;
+    const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_index, .rhs = rhs_index };
+    if (analyser.integer_binary_results.get(key)) |cached| return cached;
+    const result = try resolveIntegerBinaryOperands(analyser, tag, lhs_payload.type, lhs_index, rhs_payload.type, rhs_index);
+    try analyser.integer_binary_results.put(analyser.gpa, key, result);
+    return result;
+}
+
+fn resolveIntegerBinaryOperands(
+    analyser: *Analyser,
+    tag: Ast.Node.Tag,
+    lhs_type: InternPool.Index,
+    lhs_index: InternPool.Index,
+    rhs_type: InternPool.Index,
+    rhs_index: InternPool.Index,
+) error{OutOfMemory}!?Type {
+    const result_type = try analyser.resolvePeerTypesIP(lhs_type, rhs_type) orelse return null;
     const lhs_value = analyser.ip.toInt(lhs_index, i256);
     const rhs_value = analyser.ip.toInt(rhs_index, i256);
     const supports_big_integer = switch (tag) {
@@ -7745,9 +7770,9 @@ fn resolveIntegerBinaryValue(
             .bit_xor => try result.bitXor(&lhs_big, &rhs_big),
             .shl, .shr => {
                 const shift = analyser.ip.toInt(rhs_index, u16) orelse return null;
-                const lhs_type_tag = analyser.ip.zigTypeTag(lhs_payload.type) orelse return null;
+                const lhs_type_tag = analyser.ip.zigTypeTag(lhs_type) orelse return null;
                 if (lhs_type_tag == .int) {
-                    const info = analyser.ip.intInfo(lhs_payload.type, builtin.target);
+                    const info = analyser.ip.intInfo(lhs_type, builtin.target);
                     if (info.bits == 0 or shift >= info.bits) return null;
                     if (tag == .shl) {
                         try result.shiftLeft(&lhs_big, shift);

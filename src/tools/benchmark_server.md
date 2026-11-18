@@ -66,7 +66,9 @@ type, falling back to the comptime value path when an element is not a type.
 A third profile showed scalar integer coercions dominating the literal
 initialization: every field coerces the same comptime integer to the same
 field type. The analyser now memoizes the int-to-int branch of
-`coerceComptimeIPValue` by destination type and source pool index.
+`coerceComptimeIPValue` by destination type and source pool index. Narrow
+integer binary operations get the same treatment: wide generated code
+applies the same update to every field, so the arithmetic result is shared.
 
 | 2048-field generated `@Struct` | Median |
 | --- | ---: |
@@ -75,8 +77,9 @@ field type. The analyser now memoizes the int-to-int branch of
 | Plain string token fast path | 5926 us |
 | Token slicing and syntactic field types | 5019 us |
 | Scalar integer coercion cache | 4479 us |
+| Integer binary result cache | 4058 us |
 
-Repeated runs after the last change measured 4627 us, 4485 us, and 4479 us
-(min 4379 us) against an 8623 us baseline on the same machine state, a 1.92x
+Repeated runs after the last change measured 4159 us and 4058 us (min 3954
+us) against an 8623 us baseline on the same machine state, a 2.12x
 improvement. The remaining profile is spread across the 2048-field literal
 initialization, the field-increment statements, and intern-pool setup.
