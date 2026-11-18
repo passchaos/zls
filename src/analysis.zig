@@ -7391,6 +7391,17 @@ fn primitiveContainerFieldType(analyser: *Analyser, field: DeclWithHandle) Error
     return Type.fromIP(analyser, .type_type, primitive);
 }
 
+/// Allocate an array whose elements are overwritten before any read. The
+/// standard allocator poisons fresh memory with `undefined` in safe modes,
+/// which is wasted work for large arrays that a following loop initializes in
+/// full.
+pub fn allocUninitialized(comptime T: type, allocator: std.mem.Allocator, n: usize) error{OutOfMemory}![]T {
+    if (n == 0) return &.{};
+    const bytes = allocator.rawAlloc(n * @sizeOf(T), .fromByteUnits(@alignOf(T)), @returnAddress()) orelse
+        return error.OutOfMemory;
+    return @as([*]T, @ptrCast(@alignCast(bytes)))[0..n];
+}
+
 pub fn resolveComptimeFieldTypeValue(
     analyser: *Analyser,
     container_type: Type,
@@ -17260,13 +17271,19 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
                 const container_decl = tree.fullContainerDecl(&buffer, node).?;
                 if (container_decl.ast.members.len == 0) break :not_a_tuple; // technically a tuple
                 if (tree.tokenTag(container_decl.ast.main_token) != .keyword_struct) break :not_a_tuple;
-                const elem_ty_slice = try analyser.arena.alloc(Type, container_decl.ast.members.len);
-
-                var has_unresolved_fields = false;
-                for (elem_ty_slice, container_decl.ast.members) |*elem_ty, member_node| {
+                // Validate the tuple shape before allocating: named structs are
+                // common, and the element array would be allocated and poisoned
+                // only to be discarded.
+                for (container_decl.ast.members) |member_node| {
                     const container_field = tree.fullContainerField(member_node) orelse break :not_a_tuple;
                     if (!container_field.ast.tuple_like) break :not_a_tuple;
                     if (container_field.comptime_token != null or container_field.ast.align_expr != .none) break :not_a_tuple;
+                }
+                const elem_ty_slice = try allocUninitialized(Type, analyser.arena, container_decl.ast.members.len);
+
+                var has_unresolved_fields = false;
+                for (elem_ty_slice, container_decl.ast.members) |*elem_ty, member_node| {
+                    const container_field = tree.fullContainerField(member_node).?;
                     const type_expr = container_field.ast.type_expr.unwrap().?;
                     elem_ty.* = try analyser.resolveTypeOfNodeInternal(.of(type_expr, handle)) orelse {
                         has_unresolved_fields = true;

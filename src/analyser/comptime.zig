@@ -2312,7 +2312,7 @@ pub const Interpreter = struct {
                 if (!try self.materializeAggregateReference(handle, .{ .target = reference, .ty = destination })) return null;
             }
         }
-        const fields = try analyser.arena.alloc(Value.Field, len);
+        const fields = try Analyser.allocUninitialized(Value.Field, analyser.arena, len);
         // Generated containers carry an indexed field list. Track initialized
         // positions in a bitset so wide literals avoid repeated name hashing.
         const generated_fields: ?[]const Analyser.GeneratedField =
@@ -2326,6 +2326,9 @@ pub const Interpreter = struct {
         } else null;
         var initialized: std.StringHashMapUnmanaged(void) = .empty;
         defer initialized.deinit(analyser.gpa);
+        // Source containers hash every literal field name. Reserve the final
+        // size up front so the map does not rehash repeatedly while growing.
+        if (generated_fields == null) try initialized.ensureTotalCapacity(analyser.gpa, @intCast(field_nodes.len));
         // When the literal fields appear in declaration order the resulting
         // aggregate can share the generated container's field index.
         var declaration_order = generated_fields != null;
