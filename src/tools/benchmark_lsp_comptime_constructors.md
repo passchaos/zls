@@ -6,8 +6,7 @@ attribute arrays. Every response must contain every expected field and type
 before its latency is accepted.
 
 ```sh
-zig build -Doptimize=ReleaseSafe
-python3 src/tools/benchmark_lsp_comptime_constructors.py zig-out/bin/zls --field-count 2048
+zig build bench-lsp-comptime-constructors -Doptimize=ReleaseSafe -- --field-count 2048
 python3 src/tools/benchmark_lsp_comptime_constructors.py /path/to/baseline/zls --field-count 2048
 ```
 
