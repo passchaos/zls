@@ -23489,7 +23489,18 @@ pub fn identifierTokenName(
     tree: *const Ast,
     token: Ast.TokenIndex,
 ) error{OutOfMemory}!?[]const u8 {
-    return analyser.identifierSourceName(tree.tokenSlice(token));
+    // `Ast.tokenSlice` re-runs the tokenizer for identifiers and builtins.
+    // Plain names and `@name` builtins are delimited by symbol characters, so
+    // a direct scan avoids the tokenizer for the common case.
+    switch (tree.tokenTag(token)) {
+        .identifier, .builtin => {},
+        else => return analyser.identifierSourceName(tree.tokenSlice(token)),
+    }
+    const start = tree.tokenStart(token);
+    if (tree.source[start] == '@' and tree.source[start + 1] == '"') {
+        return analyser.identifierSourceName(tree.tokenSlice(token));
+    }
+    return offsets.identifierTokenToNameSlice(tree, token);
 }
 
 fn identifierIndexName(
