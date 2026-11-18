@@ -235,3 +235,14 @@ map and answers consecutive repeats with three index comparisons instead of a
 hash lookup. The 512-field workload measured 749.9 us and 747.0 us before and
 725.7 us and 713.8 us after; the 2048-field generated `@Struct` workload
 measured 1082.3 us and 1097.5 us before and 1064.1 us and 1076.4 us after.
+
+In safe modes `Allocator.alloc` poisons every allocation with `undefined`, so
+a wide array costs a full buffer write before its first store. The tuple
+shape of an anonymous struct is now validated before its element array is
+allocated, and the struct-literal field array and tuple element array are
+allocated without the poison because a following loop fills them completely.
+Source struct literals also reserve the duplicate-name map up front instead of
+growing it field by field. The 512-field workload measured 629.5 us and
+629.7 us before and 607.9 us and 608.2 us after; the 2048-field generated
+`@Struct` workload measured 1037.0 us and 1043.0 us before and 970.6 us and
+964.2 us after.
