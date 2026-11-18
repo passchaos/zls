@@ -9184,11 +9184,11 @@ pub fn resolveComptimePointerTypeValue(
     return analyser.createComptimePointerType(flags, child, sentinel_value);
 }
 
-fn resolveSyntacticTupleType(
+fn resolveSyntacticTupleElements(
     analyser: *Analyser,
     literal_options: ResolveOptions,
     elements: []const Ast.Node.Index,
-) Error!?Type {
+) Error!?[]Type {
     const handle = literal_options.node_handle.handle;
     const element_types = try analyser.arena.alloc(Type, elements.len);
     for (elements, element_types) |element_node, *element_type| {
@@ -9198,7 +9198,33 @@ fn resolveSyntacticTupleType(
         }) orelse return null;
         if (!element_type.is_type_val) return null;
     }
+    return element_types;
+}
+
+fn resolveSyntacticTupleType(
+    analyser: *Analyser,
+    literal_options: ResolveOptions,
+    elements: []const Ast.Node.Index,
+) Error!?Type {
+    const element_types = try resolveSyntacticTupleElements(analyser, literal_options, elements) orelse return null;
     return try Type.createTupleType(analyser, element_types);
+}
+
+/// Resolve tuple constructor element types directly when the constructor is
+/// an anonymous sequence literal, avoiding an intermediate interned tuple.
+fn resolveTupleTypeElements(
+    analyser: *Analyser,
+    options: ResolveOptions,
+) Error!?[]const Type {
+    const initializer_options = try analyser.resolveConstInitializer(options);
+    if (initializer_options) |literal_options| {
+        var literal_buffer: [2]Ast.Node.Index = undefined;
+        if (anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer)) |elements| {
+            if (try resolveSyntacticTupleElements(analyser, literal_options, elements)) |element_types| return element_types;
+        }
+    }
+    const tuple_type = try resolveTupleTypeConstructor(analyser, options) orelse return null;
+    return comptimeTupleTypeElements(analyser, tuple_type);
 }
 
 fn resolveTupleTypeConstructor(
@@ -9774,23 +9800,10 @@ fn resolveStructTypeConstructor(
         .container_type = container_type,
     }) orelse return null;
     const names = names_literal.names;
-    const field_tuple = try analyser.resolveTupleTypeConstructor(.{
+    const resolved_types = try analyser.resolveTupleTypeElements(.{
         .node_handle = .of(params[3], handle),
         .container_type = container_type,
     }) orelse return null;
-    const resolved_types: []const Type = switch (field_tuple.data) {
-        .tuple => |types| types.types,
-        .ip_index => |payload| blk: {
-            const tuple = switch (analyser.ip.indexToKey(payload.index orelse return null)) {
-                .tuple_type => |tuple| tuple,
-                else => return null,
-            };
-            const types = try analyser.arena.alloc(Type, tuple.types.len);
-            for (types, 0..) |*ty, index| ty.* = Type.fromIP(analyser, .type_type, tuple.types.at(@intCast(index), analyser.ip));
-            break :blk types;
-        },
-        else => return null,
-    };
     if (names.len != resolved_types.len) return null;
     const attributes = try analyser.resolveStructFieldAttributes(.{
         .node_handle = .of(params[4], handle),
@@ -10061,11 +10074,10 @@ fn resolveUnionTypeConstructor(
         .container_type = container_type,
     }) orelse return null;
     const names = names_literal.names;
-    const field_tuple = try analyser.resolveTupleTypeConstructor(.{
+    const field_types = try analyser.resolveTupleTypeElements(.{
         .node_handle = .of(params[3], handle),
         .container_type = container_type,
     }) orelse return null;
-    const field_types = try analyser.comptimeTupleTypeElements(field_tuple) orelse return null;
     if (names.len != field_types.len) return null;
     const alignments = try analyser.resolveUnionFieldAlignments(.{
         .node_handle = .of(params[4], handle),
