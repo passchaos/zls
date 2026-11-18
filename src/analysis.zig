@@ -58,6 +58,10 @@ literal_type_values: std.HashMapUnmanaged(LiteralTypeKey, Type, LiteralTypeKey.C
 /// Narrow integer arithmetic repeats when wide generated code applies the
 /// same update to every field.
 integer_binary_results: std.AutoHashMapUnmanaged(IntegerBinaryKey, ?Type) = .empty,
+/// The last integer binary result. Wide generated code applies the same
+/// operation to every field of an aggregate, so consecutive queries repeat
+/// with identical operands.
+last_integer_binary_result: ?LastIntegerBinaryResult = null,
 resolved_enum_literals: std.HashMapUnmanaged(EnumLiteralCacheKey, ?DeclWithHandle, EnumLiteralCacheKey.Context, std.hash_map.default_max_load_percentage) = .empty,
 comptime_interpreter_needed: std.HashMapUnmanaged(NodeWithUri, bool, NodeWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
 /// Source-level signature dependencies survive callsite specialization.
@@ -7872,6 +7876,13 @@ const IntegerBinaryKey = struct {
     rhs: InternPool.Index,
 };
 
+const LastIntegerBinaryResult = struct {
+    tag: Ast.Node.Tag,
+    lhs: InternPool.Index,
+    rhs: InternPool.Index,
+    result: ?Type,
+};
+
 fn resolveIntegerBinaryValue(
     analyser: *Analyser,
     tag: Ast.Node.Tag,
@@ -7891,8 +7902,22 @@ fn resolveIntegerBinaryValue(
     const lhs_index = lhs_payload.index;
     const rhs_index = rhs_payload.index;
     if (lhs_index != null and rhs_index != null) {
-        const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_index.?, .rhs = rhs_index.? };
-        if (analyser.integer_binary_results.get(key)) |cached| return cached;
+        const lhs_value_index = lhs_index.?;
+        const rhs_value_index = rhs_index.?;
+        if (analyser.last_integer_binary_result) |last| {
+            if (last.tag == tag and last.lhs == lhs_value_index and last.rhs == rhs_value_index)
+                return last.result;
+        }
+        const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_value_index, .rhs = rhs_value_index };
+        if (analyser.integer_binary_results.get(key)) |cached| {
+            analyser.last_integer_binary_result = .{
+                .tag = tag,
+                .lhs = lhs_value_index,
+                .rhs = rhs_value_index,
+                .result = cached,
+            };
+            return cached;
+        }
     }
     if (try analyser.resolveIntegerAbsorbingBinaryValue(tag, lhs, rhs)) |value| return value;
     if (tag == .mod) {
@@ -7909,6 +7934,12 @@ fn resolveIntegerBinaryValue(
     const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_value_index, .rhs = rhs_value_index };
     const result = try resolveIntegerBinaryOperands(analyser, tag, lhs_payload.type, lhs_value_index, rhs_payload.type, rhs_value_index);
     try analyser.integer_binary_results.put(analyser.gpa, key, result);
+    analyser.last_integer_binary_result = .{
+        .tag = tag,
+        .lhs = lhs_value_index,
+        .rhs = rhs_value_index,
+        .result = result,
+    };
     return result;
 }
 
