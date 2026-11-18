@@ -12584,6 +12584,7 @@ fn trimSourceContainerBindings(analyser: *Analyser, value: Type) Error!Type {
         }
         if (info.display_params.get(key)) |display| try display_bindings.put(analyser.arena, key, display);
     }
+    if (info.display_bound_params.count() == 0) info.display_bound_params = info.bound_params;
     info.bound_params = bindings;
     info.display_params = display_bindings;
     var result = value;
@@ -18717,6 +18718,10 @@ pub const Type = struct {
             /// values are intentionally excluded from semantic substitution
             /// and container identity.
             display_params: TokenToNodeMap = .empty,
+            /// Type-valued arguments retained for presentation when no source
+            /// node exists. Unlike `bound_params`, these survive binding
+            /// trimming so unused generic arguments still render.
+            display_bound_params: TokenToTypeMap = .empty,
 
             pub fn root(handle: *DocumentStore.Handle) Container {
                 return .{
@@ -19351,6 +19356,20 @@ pub const Type = struct {
                     .container = .{
                         .scope_handle = info.scope_handle,
                         .display_params = info.display_params,
+                        .display_bound_params = blk: {
+                            if (info.display_bound_params.count() == 0) break :blk .empty;
+                            var new_params: TokenToTypeMap = .empty;
+                            try new_params.ensureTotalCapacity(analyser.arena, info.display_bound_params.count());
+                            for (info.display_bound_params.keys(), info.display_bound_params.values()) |k, v| {
+                                const bound = bound_params.get(k) orelse v;
+                                const t = if (bound.hasKnownValue(analyser))
+                                    bound
+                                else
+                                    try analyser.resolveGenericTypeInternal(v, bound_params, visiting);
+                                new_params.putAssumeCapacity(k, t);
+                            }
+                            break :blk new_params;
+                        },
                         .bound_params = blk: {
                             var new_params: TokenToTypeMap = .empty;
                             try new_params.ensureTotalCapacity(analyser.arena, info.bound_params.count());
@@ -21070,7 +21089,7 @@ pub const Type = struct {
                             while (it.next()) |param| {
                                 const param_name_token = param.name_token orelse continue;
                                 const token_handle: TokenWithHandle = .{ .token = param_name_token, .handle = handle };
-                                if (info.bound_params.get(token_handle)) |param_ty| {
+                                if (info.bound_params.get(token_handle) orelse info.display_bound_params.get(token_handle)) |param_ty| {
                                     if (!param_ty.is_type_val and !param_ty.hasKnownValue(analyser)) continue;
                                     if (param_ty.ipIndex()) |index| {
                                         if (analyser.ip.isNull(index)) continue;
