@@ -246,3 +246,18 @@ growing it field by field. The 512-field workload measured 629.5 us and
 629.7 us before and 607.9 us and 608.2 us after; the 2048-field generated
 `@Struct` workload measured 1037.0 us and 1043.0 us before and 970.6 us and
 964.2 us after.
+
+Asking a value for its type went through `fromIP`, whose release-safe
+validation reads the intern pool under its lock. Field writes ask for the same
+scalar type in a row, so the analyser now remembers the last interned value
+type and answers repeats without touching the pool. The 512-field workload
+measured 658.9 us and 662.7 us before and 629.4 us and 632.3 us after; the
+2048-field generated `@Struct` workload measured 1036.6 us and 1039.8 us
+before and 1002.9 us and 1054.8 us after.
+
+Copy-on-write cell clones used `Allocator.dupe`, which poisons the new array
+before the copy overwrites it. The clone now allocates without the poison pass
+and copies directly. The 512-field workload measured 599.5 us and 587.3 us
+before and 577.3 us and 567.1 us after; the 2048-field generated `@Struct`
+workload measured 952.6 us and 954.7 us before and 897.9 us and 862.4 us
+after.
