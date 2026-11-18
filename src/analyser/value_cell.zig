@@ -99,12 +99,12 @@ const Owned = struct {
         var copy = current.data.comptime_value.*;
         const data: @FieldType(Owned, "data") = switch (copy.data) {
             .array => |items| blk: {
-                const values = try analyser.arena.dupe(Type, items);
+                const values = try cloneSlice(Type, analyser, items);
                 copy.data = .{ .array = values };
                 break :blk .{ .array = values };
             },
             .fields => |fields| blk: {
-                const values = try analyser.arena.dupe(Value.Field, fields);
+                const values = try cloneSlice(Value.Field, analyser, fields);
                 copy.data = .{ .fields = values };
                 break :blk .{ .fields = values };
             },
@@ -117,6 +117,14 @@ const Owned = struct {
         const node = try analyser.arena.create(Owned);
         node.* = .{ .value = value, .data = data };
         return node;
+    }
+
+    /// Copy an array without the allocator's poison pass; every byte is
+    /// overwritten by the copy.
+    fn cloneSlice(comptime T: type, analyser: *Analyser, items: []const T) error{OutOfMemory}![]T {
+        const values = try Analyser.allocUninitialized(T, analyser.arena, items.len);
+        @memcpy(values, items);
+        return values;
     }
 
     fn asType(self: *Owned) Type {
