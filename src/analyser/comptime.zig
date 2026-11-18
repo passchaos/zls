@@ -4619,6 +4619,12 @@ pub const Interpreter = struct {
         position: ?usize = null,
     };
 
+    /// One allocation for a single-field reference and its path.
+    const FieldReferenceBundle = struct {
+        reference: Value.Reference,
+        path: [1]Value.Reference.Access,
+    };
+
     /// Resolve a field access on a local variable cell. The value obtained
     /// while validating the field is returned so compound assignments do not
     /// resolve the same path twice.
@@ -4644,11 +4650,10 @@ pub const Interpreter = struct {
             if (position) |p| value = stored.data.comptime_value.data.fields[p].value;
         }
         const field_value = value orelse try self.analyser.resolveFieldAccess(stored, field_name) orelse return null;
-        const path = try self.analyser.arena.alloc(Value.Reference.Access, 1);
-        path[0] = .{ .field = field_name };
-        const target = try self.analyser.arena.create(Value.Reference);
-        target.* = .{ .storage = storage, .path = path };
-        return .{ .target = target, .value = field_value, .name = field_name, .position = position };
+        const bundle = try self.analyser.arena.create(FieldReferenceBundle);
+        bundle.path[0] = .{ .field = field_name };
+        bundle.reference = .{ .storage = storage, .path = &bundle.path };
+        return .{ .target = &bundle.reference, .value = field_value, .name = field_name, .position = position };
     }
 
     fn referenceForNode(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?*Value.Reference {

@@ -209,6 +209,10 @@ build measured 1137 us, 1137 us, and 1149 us; the current build measured
 1128 us, 1114 us, and 1115 us. Together the 8623 us baseline is about 7.7x
 faster.
 
+A single-field reference and its path are now allocated together instead of
+in two arena allocations. Three hundred-round alternating pairs measured
+about one percent lower minima under host load.
+
 Adopting the aggregate value in place on its first write was attempted to
 avoid the one-time field array copy. The storage snapshot tests caught a
 missed escape path and the change was reverted, so copy-on-write stays. The
