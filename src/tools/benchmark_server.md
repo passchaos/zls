@@ -97,6 +97,7 @@ look the field position up once and track initialized positions in a bitset.
 | Interned integer binary fast path | 1642 us |
 | Single-pass plain name lists | 1588 us |
 | Reused local field values | 1481 us |
+| Shared tuple element type pointers | 1401 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -147,6 +148,13 @@ Field references on local variables already resolve the field value while
 validating the access. Compound assignments now reuse that value instead of
 walking the reference path a second time, while still freezing the snapshot
 path. The previous build measured 1584 us, 1579 us, and 1589 us; the current
-build measured 1481 us, 1482 us, and 1479 us. Together the 8623 us baseline
-is now 5.83x faster. The remaining profile is spread across the field
-increment statements, the constructor arguments, and intern-pool setup.
+build measured 1481 us, 1482 us, and 1479 us.
+
+The tuple element type array also stored a full 152-byte `Type` per field,
+about 311 KiB for 2048 fields. It now stores `*const Type` pointers and
+shares one value per distinct identifier, shrinking the array to about
+16 KiB. The previous build measured 1481 us, 1477 us, and 1496 us; the
+current build measured 1393 us, 1408 us, and 1403 us. Together the 8623 us
+baseline is now 6.16x faster. The remaining profile is spread across the
+field increment statements, the constructor arguments, and intern-pool
+setup.

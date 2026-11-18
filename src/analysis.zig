@@ -141,7 +141,7 @@ const GeneratedContainerIdentity = struct {
     backing: InternPool.Index = .none,
     tag: ?Type = null,
     names: []const []const u8,
-    types: []const Type = &.{},
+    types: []const *const Type = &.{},
     alignments: []const u16 = &.{},
     defaults: []const ?Type = &.{},
     comptime_fields: []const bool = &.{},
@@ -162,7 +162,7 @@ const GeneratedContainerIdentity = struct {
                 std.hash.autoHash(&hasher, name.len);
                 hasher.update(name);
             }
-            for (key.types) |ty| ty.hashWithHasher(&hasher);
+            for (key.types) |ty| ty.*.hashWithHasher(&hasher);
             for (key.alignments) |alignment| std.hash.autoHash(&hasher, alignment);
             for (key.defaults) |value| {
                 std.hash.autoHash(&hasher, value != null);
@@ -185,7 +185,7 @@ const GeneratedContainerIdentity = struct {
                 a.defaults.len != b.defaults.len or a.field_sources.len != b.field_sources.len) return false;
             if (a.tag) |tag| if (!tag.eql(b.tag.?)) return false;
             for (a.names, b.names) |left, right| if (!std.mem.eql(u8, left, right)) return false;
-            for (a.types, b.types) |left, right| if (!left.eql(right)) return false;
+            for (a.types, b.types) |left, right| if (!left.*.eql(right.*)) return false;
             if (!std.mem.eql(u16, a.alignments, b.alignments) or
                 !std.mem.eql(bool, a.comptime_fields, b.comptime_fields) or
                 !std.mem.eql(InternPool.Index, a.enum_values, b.enum_values)) return false;
@@ -9219,18 +9219,18 @@ fn resolveSyntacticTupleElements(
     analyser: *Analyser,
     literal_options: ResolveOptions,
     elements: []const Ast.Node.Index,
-) Error!?[]Type {
+) Error!?[]const *const Type {
     const handle = literal_options.node_handle.handle;
     const tree = &handle.tree;
-    const element_types = try analyser.arena.alloc(Type, elements.len);
+    const element_types = try analyser.arena.alloc(*const Type, elements.len);
     // Sibling elements share one lexical scope, so repeated identifier texts
     // resolve to the same declaration. Wide generated type lists repeat the
     // same primitive name thousands of times; check the previous name first
     // to avoid a hash lookup for each run of equal identifiers.
-    var resolved_identifiers: std.StringHashMapUnmanaged(Type) = .empty;
+    var resolved_identifiers: std.StringHashMapUnmanaged(*const Type) = .empty;
     defer resolved_identifiers.deinit(analyser.gpa);
     var last_name: []const u8 = &.{};
-    var last_type: ?Type = null;
+    var last_type: ?*const Type = null;
     for (elements, element_types) |element_node, *element_type| {
         if (tree.nodeTag(element_node) == .identifier) {
             const name = tree.tokenSlice(tree.nodeMainToken(element_node));
@@ -9246,21 +9246,27 @@ fn resolveSyntacticTupleElements(
                 last_type = cached;
                 continue;
             }
-            element_type.* = try analyser.resolveTypeOfNodeInternal(.{
+            const resolved = try analyser.resolveTypeOfNodeInternal(.{
                 .node_handle = .of(element_node, handle),
                 .container_type = literal_options.container_type,
             }) orelse return null;
-            if (!element_type.is_type_val) return null;
-            try resolved_identifiers.put(analyser.gpa, name, element_type.*);
+            if (!resolved.is_type_val) return null;
+            const stored = try analyser.arena.create(Type);
+            stored.* = resolved;
+            element_type.* = stored;
+            try resolved_identifiers.put(analyser.gpa, name, stored);
             last_name = name;
-            last_type = element_type.*;
+            last_type = stored;
             continue;
         }
-        element_type.* = try analyser.resolveTypeOfNodeInternal(.{
+        const resolved = try analyser.resolveTypeOfNodeInternal(.{
             .node_handle = .of(element_node, handle),
             .container_type = literal_options.container_type,
         }) orelse return null;
-        if (!element_type.is_type_val) return null;
+        if (!resolved.is_type_val) return null;
+        const stored = try analyser.arena.create(Type);
+        stored.* = resolved;
+        element_type.* = stored;
     }
     return element_types;
 }
@@ -9271,7 +9277,9 @@ fn resolveSyntacticTupleType(
     elements: []const Ast.Node.Index,
 ) Error!?Type {
     const element_types = try resolveSyntacticTupleElements(analyser, literal_options, elements) orelse return null;
-    return try Type.createTupleType(analyser, element_types);
+    const values = try analyser.arena.alloc(Type, element_types.len);
+    for (element_types, values) |element_type, *value| value.* = element_type.*;
+    return try Type.createTupleType(analyser, values);
 }
 
 /// Resolve tuple constructor element types directly when the constructor is
@@ -9279,7 +9287,7 @@ fn resolveSyntacticTupleType(
 fn resolveTupleTypeElements(
     analyser: *Analyser,
     options: ResolveOptions,
-) Error!?[]const Type {
+) Error!?[]const *const Type {
     const initializer_options = try analyser.resolveConstInitializer(options);
     if (initializer_options) |literal_options| {
         var literal_buffer: [2]Ast.Node.Index = undefined;
@@ -9288,7 +9296,10 @@ fn resolveTupleTypeElements(
         }
     }
     const tuple_type = try resolveTupleTypeConstructor(analyser, options) orelse return null;
-    return comptimeTupleTypeElements(analyser, tuple_type);
+    const element_types = try comptimeTupleTypeElements(analyser, tuple_type) orelse return null;
+    const pointers = try analyser.arena.alloc(*const Type, element_types.len);
+    for (element_types, pointers) |*element_type, *pointer| pointer.* = element_type;
+    return pointers;
 }
 
 fn resolveTupleTypeConstructor(
@@ -9690,7 +9701,7 @@ fn structFieldDefaultFromPointer(analyser: *Analyser, field_type: Type, pointer:
 fn resolveStructFieldAttributesValue(
     analyser: *Analyser,
     value: Type,
-    resolved_types: []const Type,
+    resolved_types: []const *const Type,
 ) Error!?ResolvedStructFieldAttributes {
     const items = try comptime_eval.Value.sequenceAlloc(analyser, value) orelse return null;
     if (!items.elements_valid or items.len != resolved_types.len) return null;
@@ -9710,13 +9721,13 @@ fn resolveStructFieldAttributesValue(
             switch (optionalComptimeValue(analyser, field_value) orelse return null) {
                 .absent => {},
                 .payload => |pointer| {
-                    const default_value = try analyser.structFieldDefaultFromPointer(field_type, pointer) orelse return null;
+                    const default_value = try analyser.structFieldDefaultFromPointer(field_type.*, pointer) orelse return null;
                     if (defaults == null) {
                         const values = try analyser.arena.alloc(?Type, attribute_items.len);
                         @memset(values, null);
                         defaults = values;
                     }
-                    defaults.?[index] = try analyser.coerceStructFieldDefault(field_type, default_value) orelse return null;
+                    defaults.?[index] = try analyser.coerceStructFieldDefault(field_type.*, default_value) orelse return null;
                 },
             }
         }
@@ -9763,7 +9774,7 @@ fn structFieldAttributesAreAllEmpty(
 fn resolveStructFieldAttributes(
     analyser: *Analyser,
     options: ResolveOptions,
-    resolved_types: []const Type,
+    resolved_types: []const *const Type,
 ) Error!?ResolvedStructFieldAttributes {
     const initializer_options = try analyser.resolveConstInitializer(options);
     if (initializer_options) |literal_options| {
@@ -9823,13 +9834,13 @@ fn resolveStructFieldAttributes(
                 switch (optionalComptimeValue(analyser, field_value) orelse return null) {
                     .absent => {},
                     .payload => |pointer| {
-                        const default_value = try analyser.structFieldDefaultFromPointer(field_type, pointer) orelse return null;
+                        const default_value = try analyser.structFieldDefaultFromPointer(field_type.*, pointer) orelse return null;
                         if (defaults == null) {
                             const values = try analyser.arena.alloc(?Type, resolved_types.len);
                             @memset(values, null);
                             defaults = values;
                         }
-                        defaults.?[index] = try analyser.coerceStructFieldDefault(field_type, default_value) orelse return null;
+                        defaults.?[index] = try analyser.coerceStructFieldDefault(field_type.*, default_value) orelse return null;
                     },
                 }
             } else {
@@ -9879,7 +9890,7 @@ fn resolveStructTypeConstructor(
         .container_type = container_type,
     }, resolved_types) orelse return null;
     const field_types = try analyser.arena.alloc(InternPool.Index, resolved_types.len);
-    for (field_types, resolved_types) |*index, ty| index.* = ty.ipIndex() orelse .unknown_type;
+    for (field_types, resolved_types) |*index, ty| index.* = ty.*.ipIndex() orelse .unknown_type;
     const name_sequence = if (names_literal.value) |value|
         try comptime_eval.Value.sequenceAlloc(analyser, value)
     else
@@ -9908,7 +9919,7 @@ fn createComptimeStructType(
     layout: std.builtin.Type.ContainerLayout,
     initial_backing_type: InternPool.Index,
     names: []const []const u8,
-    resolved_types: []const Type,
+    resolved_types: []const *const Type,
     field_types: []const InternPool.Index,
     alignments: []const u16,
     defaults: ?[]const ?Type,
@@ -9985,7 +9996,7 @@ fn createComptimeStructType(
     const generated_fields = try analyser.arena.alloc(GeneratedField, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
-        .ty = &resolved_types[index],
+        .ty = resolved_types[index],
         .alignment = alignments[index],
         .default_value = if (defaults) |values| if (values[index]) |*value| value else null else null,
         .is_comptime = comptime_fields[index],
@@ -10052,11 +10063,12 @@ pub fn resolveComptimeStructTypeValue(
     const field_types_sequence = try comptime_eval.Value.sequenceAlloc(analyser, field_types_value) orelse return null;
     if (!field_types_sequence.elements_valid or field_types_sequence.len != names.len) return null;
     const field_type_items = field_types_sequence.backing[field_types_sequence.offset..][0..field_types_sequence.len];
-    const resolved_types = try analyser.arena.dupe(Type, field_type_items);
+    const resolved_types = try analyser.arena.alloc(*const Type, field_type_items.len);
+    for (resolved_types, field_type_items) |*pointer, *item| pointer.* = item;
     const field_types = try analyser.arena.alloc(InternPool.Index, resolved_types.len);
     for (field_types, resolved_types) |*index, ty| {
-        if (!ty.is_type_val) return null;
-        index.* = ty.ipIndex() orelse .unknown_type;
+        if (!ty.*.is_type_val) return null;
+        index.* = ty.*.ipIndex() orelse .unknown_type;
     }
 
     const attributes = try analyser.resolveStructFieldAttributesValue(attributes_value, resolved_types) orelse return null;
@@ -10171,7 +10183,7 @@ fn createComptimeUnionType(
     original_tag: ?Type,
     initial_backing_int_ty: InternPool.Index,
     names: []const []const u8,
-    field_types: []const Type,
+    field_types: []const *const Type,
     alignments: []const u16,
     name_values: ?[]const Type,
 ) Error!?Type {
@@ -10199,9 +10211,9 @@ fn createComptimeUnionType(
     var backing_int_ty = initial_backing_int_ty;
     if (layout == .@"packed") {
         if (field_types.len == 0) return null;
-        const field_bits = analyser.resolveTypeBitSize(field_types[0]) orelse return null;
+        const field_bits = analyser.resolveTypeBitSize(field_types[0].*) orelse return null;
         for (field_types, alignments) |field_type, alignment| {
-            if (alignment != 0 or analyser.resolveTypeBitSize(field_type) != field_bits) {
+            if (alignment != 0 or analyser.resolveTypeBitSize(field_type.*) != field_bits) {
                 return null;
             }
         }
@@ -10246,7 +10258,7 @@ fn createComptimeUnionType(
     const generated_fields = try analyser.arena.alloc(GeneratedField, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
-        .ty = &field_types[index],
+        .ty = field_types[index],
         .alignment = alignments[index],
         .source = if (name_values) |values| values[index].data.string_value.source else null,
     };
@@ -10338,8 +10350,9 @@ pub fn resolveComptimeUnionTypeValue(
     const field_types_sequence = try comptime_eval.Value.sequenceAlloc(analyser, field_types_value) orelse return null;
     if (!field_types_sequence.elements_valid or field_types_sequence.len != names.len) return null;
     const field_type_items = field_types_sequence.backing[field_types_sequence.offset..][0..field_types_sequence.len];
-    const field_types = try analyser.arena.dupe(Type, field_type_items);
-    for (field_types) |ty| if (!ty.is_type_val) return null;
+    const field_types = try analyser.arena.alloc(*const Type, field_type_items.len);
+    for (field_types, field_type_items) |*pointer, *item| pointer.* = item;
+    for (field_types) |ty| if (!ty.*.is_type_val) return null;
 
     const attributes_sequence = try comptime_eval.Value.sequenceAlloc(analyser, attributes_value) orelse return null;
     if (!attributes_sequence.elements_valid or attributes_sequence.len != names.len) return null;
