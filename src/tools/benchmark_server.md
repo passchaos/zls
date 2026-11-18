@@ -89,19 +89,20 @@ look the field position up once and track initialized positions in a bitset.
 | Literal-only struct initializers | 2460 us |
 | Number literal value cache | 2271 us |
 | Direct tuple element resolution | 2202 us |
+| Known-type compound-assignment writes | 2075 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
 writes also look up a generated field's type and comptime default in one
 indexed query, and skip the coercion walk when a known value already has the
 destination type. Compound assignments evaluate a literal right operand
-directly in the operand type. A struct initializer whose fields are all
-literal initializers cannot observe earlier field stores, so it builds the
-aggregate directly and writes the result location once. Evaluated number
-literals are memoized by token text, and `@Struct`/`@Union` resolve tuple
-element types directly instead of interning and unpacking an intermediate
-tuple. Repeated runs after the last change measured 2202 us, 2208 us, and
-2307 us (min 2135 us) against an 8623 us baseline on the same machine state,
-a 3.92x improvement. The remaining profile is spread across the
-field-increment statements, the constructor arguments, and intern-pool
-setup.
+directly in the operand type and write the binary result without re-coercing
+it. A struct initializer whose fields are all literal initializers cannot
+observe earlier field stores, so it builds the aggregate directly and writes
+the result location once. Evaluated number literals are memoized by token
+text, and `@Struct`/`@Union` resolve tuple element types directly instead of
+interning and unpacking an intermediate tuple. Repeated runs after the last
+change measured 2111 us, 2075 us, and 2089 us (min 2023 us) against an
+8623 us baseline on the same machine state, a 4.16x improvement. The
+remaining profile is spread across the field-increment statements, the
+constructor arguments, and intern-pool setup.

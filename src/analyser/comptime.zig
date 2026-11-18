@@ -5248,6 +5248,29 @@ pub const Interpreter = struct {
         value: Type,
         source_node: ?Ast.Node.Index,
     ) Error!bool {
+        return self.writeReferenceInner(handle, target, value, source_node, false);
+    }
+
+    /// The caller guarantees `value` already has the destination leaf type,
+    /// as compound assignments do for the result of their binary operation.
+    fn writeReferenceAlreadyTyped(
+        self: *Interpreter,
+        handle: *Handle,
+        target: *Value.Reference,
+        value: Type,
+        source_node: ?Ast.Node.Index,
+    ) Error!bool {
+        return self.writeReferenceInner(handle, target, value, source_node, true);
+    }
+
+    fn writeReferenceInner(
+        self: *Interpreter,
+        handle: *Handle,
+        target: *Value.Reference,
+        value: Type,
+        source_node: ?Ast.Node.Index,
+        already_typed: bool,
+    ) Error!bool {
         const destination = try target.storage.value.typeOf(self.analyser);
         var leaf_type = destination;
         var comptime_field: ?struct { default: Type, ty: Type, path: []const Value.Reference.Access } = null;
@@ -5278,7 +5301,10 @@ pub const Interpreter = struct {
             }
             leaf_type = try self.assignmentChildType(leaf_type, access) orelse return false;
         }
-        const coerced = try self.coerceAssignmentFromSource(handle, leaf_type, value, source_node, null) orelse return false;
+        const coerced = if (already_typed)
+            value
+        else
+            try self.coerceAssignmentFromSource(handle, leaf_type, value, source_node, null) orelse return false;
         if (comptime_field) |field| {
             const updated = try self.replaceReferenceValue(field.default, field.ty, field.path, coerced) orelse return false;
             return updated.eql(field.default);
@@ -6794,7 +6820,7 @@ pub const Interpreter = struct {
                     try self.internVectorOperand(rhs_value) orelse return .unknown,
                     .{},
                 ) orelse return .unknown;
-                if (!try self.writeReference(handle, target, value, null)) return .unknown;
+                if (!try self.writeReferenceAlreadyTyped(handle, target, value, null)) return .unknown;
                 return .next;
             },
             .call, .call_comma, .call_one, .call_one_comma => return self.call(handle, node),
