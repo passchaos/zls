@@ -9105,6 +9105,68 @@ fn anonymousSequenceLiteralElements(
     return literal.ast.fields;
 }
 
+/// Generated containers can declare thousands of fields. Keep the
+/// allocation-free pairwise scan for small lists and switch to a set before
+/// the check becomes quadratic.
+const duplicate_name_linear_limit = 32;
+
+fn resolveComptimeNames(
+    analyser: *Analyser,
+    items: []const Type,
+    names: [][]const u8,
+) Error!bool {
+    if (items.len < duplicate_name_linear_limit) {
+        for (items, names, 0..) |item, *name, index| {
+            if (item.data != .string_value) return false;
+            name.* = item.data.string_value.bytes;
+            for (names[0..index]) |previous| if (std.mem.eql(u8, previous, name.*)) return false;
+        }
+        return true;
+    }
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    try seen.ensureTotalCapacity(analyser.arena, @intCast(items.len));
+    for (items, names) |item, *name| {
+        if (item.data != .string_value) return false;
+        name.* = item.data.string_value.bytes;
+        if (seen.getOrPutAssumeCapacity(name.*).found_existing) return false;
+    }
+    return true;
+}
+
+test "generated container names reject duplicates across both scan paths" {
+    const allocator = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    var analyser: Analyser = undefined;
+    analyser.arena = arena_state.allocator();
+
+    var string_type: Type = .{ .is_type_val = true, .data = .{ .ip_index = .{ .type = .type_type, .index = .u8_type } } };
+    const make = struct {
+        fn item(ty: *Type, bytes: []const u8) Type {
+            return .{ .is_type_val = false, .data = .{ .string_value = .{ .string_type = ty, .bytes = bytes } } };
+        }
+    };
+
+    const small = [_]Type{
+        make.item(&string_type, "first"),
+        make.item(&string_type, "second"),
+        make.item(&string_type, "first"),
+    };
+    const small_names = try analyser.arena.alloc([]const u8, small.len);
+    try std.testing.expect(!try resolveComptimeNames(&analyser, &small, small_names));
+    try std.testing.expectEqualStrings("first", small_names[0]);
+    try std.testing.expectEqualStrings("second", small_names[1]);
+
+    const large = try analyser.arena.alloc(Type, duplicate_name_linear_limit);
+    for (large, 0..) |*item, index| {
+        item.* = make.item(&string_type, try std.fmt.allocPrint(analyser.arena, "field_{d}", .{index}));
+    }
+    const large_names = try analyser.arena.alloc([]const u8, large.len);
+    try std.testing.expect(try resolveComptimeNames(&analyser, large, large_names));
+    large[large.len - 1] = make.item(&string_type, "field_0");
+    try std.testing.expect(!try resolveComptimeNames(&analyser, large, large_names));
+}
+
 fn resolveStringListLiteral(
     analyser: *Analyser,
     options: ResolveOptions,
@@ -9114,11 +9176,7 @@ fn resolveStringListLiteral(
             if (!sequence.elements_valid) return null;
             const items = sequence.backing[sequence.offset..][0..sequence.len];
             const strings = try analyser.arena.alloc([]const u8, items.len);
-            for (strings, items, 0..) |*string, item, index| {
-                if (item.data != .string_value) return null;
-                string.* = item.data.string_value.bytes;
-                for (strings[0..index]) |previous| if (std.mem.eql(u8, previous, string.*)) return null;
-            }
+            if (!try resolveComptimeNames(analyser, items, strings)) return null;
             return strings;
         }
     }
@@ -9127,13 +9185,23 @@ fn resolveStringListLiteral(
     var literal_buffer: [2]Ast.Node.Index = undefined;
     const elements = anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer) orelse return null;
     const strings = try analyser.arena.alloc([]const u8, elements.len);
-    for (elements, strings, 0..) |element, *string, i| {
-        string.* = try analyser.resolveStringLiteral(.{
-            .node_handle = .of(element, handle),
-            .container_type = literal_options.container_type,
-        }) orelse return null;
-        for (strings[0..i]) |previous| {
-            if (std.mem.eql(u8, previous, string.*)) return null;
+    if (elements.len < duplicate_name_linear_limit) {
+        for (elements, strings, 0..) |element, *string, index| {
+            string.* = try analyser.resolveStringLiteral(.{
+                .node_handle = .of(element, handle),
+                .container_type = literal_options.container_type,
+            }) orelse return null;
+            for (strings[0..index]) |previous| if (std.mem.eql(u8, previous, string.*)) return null;
+        }
+    } else {
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        try seen.ensureTotalCapacity(analyser.arena, @intCast(elements.len));
+        for (elements, strings) |element, *string| {
+            string.* = try analyser.resolveStringLiteral(.{
+                .node_handle = .of(element, handle),
+                .container_type = literal_options.container_type,
+            }) orelse return null;
+            if (seen.getOrPutAssumeCapacity(string.*).found_existing) return null;
         }
     }
     return strings;
@@ -9604,11 +9672,7 @@ pub fn resolveComptimeStructTypeValue(
     if (!names_sequence.elements_valid) return null;
     const name_items = names_sequence.backing[names_sequence.offset..][0..names_sequence.len];
     const names = try analyser.arena.alloc([]const u8, name_items.len);
-    for (name_items, names, 0..) |item, *name, index| {
-        if (item.data != .string_value) return null;
-        name.* = item.data.string_value.bytes;
-        for (names[0..index]) |previous| if (std.mem.eql(u8, previous, name.*)) return null;
-    }
+    if (!try resolveComptimeNames(analyser, name_items, names)) return null;
 
     const field_types_sequence = try comptime_eval.Value.sequenceAlloc(analyser, field_types_value) orelse return null;
     if (!field_types_sequence.elements_valid or field_types_sequence.len != names.len) return null;
@@ -9893,11 +9957,7 @@ pub fn resolveComptimeUnionTypeValue(
     if (!names_sequence.elements_valid) return null;
     const name_items = names_sequence.backing[names_sequence.offset..][0..names_sequence.len];
     const names = try analyser.arena.alloc([]const u8, name_items.len);
-    for (name_items, names, 0..) |item, *name, index| {
-        if (item.data != .string_value) return null;
-        name.* = item.data.string_value.bytes;
-        for (names[0..index]) |previous| if (std.mem.eql(u8, previous, name.*)) return null;
-    }
+    if (!try resolveComptimeNames(analyser, name_items, names)) return null;
 
     const field_types_sequence = try comptime_eval.Value.sequenceAlloc(analyser, field_types_value) orelse return null;
     if (!field_types_sequence.elements_valid or field_types_sequence.len != names.len) return null;
@@ -10059,11 +10119,7 @@ pub fn resolveComptimeEnumTypeValue(
     if (!names_sequence.elements_valid) return null;
     const name_items = names_sequence.backing[names_sequence.offset..][0..names_sequence.len];
     const names = try analyser.arena.alloc([]const u8, name_items.len);
-    for (name_items, names, 0..) |item, *name, index| {
-        if (item.data != .string_value) return null;
-        name.* = item.data.string_value.bytes;
-        for (names[0..index]) |previous| if (std.mem.eql(u8, previous, name.*)) return null;
-    }
+    if (!try resolveComptimeNames(analyser, name_items, names)) return null;
 
     const values_sequence = try comptime_eval.Value.sequenceAlloc(analyser, values_value) orelse return null;
     if (!values_sequence.elements_valid or values_sequence.len != names.len) return null;
