@@ -218,3 +218,12 @@ avoid the one-time field array copy. The storage snapshot tests caught a
 missed escape path and the change was reverted, so copy-on-write stays. The
 remaining profile is spread across the aggregate field array copy, the
 constructor arguments, and intern-pool setup.
+
+Identifier names previously went through `Ast.tokenSlice`, which re-runs the
+tokenizer for identifiers and builtins because their length is not implied by
+the tag. `identifierTokenName` now scans the symbol characters directly for
+plain names and `@name` builtins and keeps the decoding path only for escaped
+`@"..."` identifiers. The 512-field source-struct workload measured 867.1 us
+and 865.8 us before and 834.8 us and 849.9 us after; the 2048-field generated
+`@Struct` workload measured 1143.1 us and 1150.4 us before and 1124.0 us and
+1125.6 us after.
