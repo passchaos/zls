@@ -33,3 +33,6 @@ measure those callers separately before changing the constructor path.
 Initializing `Value` fields in place instead of a whole-struct assignment
 also stayed within noise (8857 us versus 8998 us), so the remaining cost is
 spread across type resolution and intern-pool setup rather than one copy.
+Caching empty aggregate values for repeated attribute literals regressed
+(10242 us versus 8998 us); the cache hash cost exceeds the saved
+allocations.
