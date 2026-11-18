@@ -2308,10 +2308,10 @@ pub const Interpreter = struct {
     fn comptimeFieldDefault(self: *Interpreter, destination: Type, name: []const u8) Error!?Type {
         if (destination.ipIndex()) |index| {
             const fields = self.analyser.generated_struct_fields.get(index) orelse return null;
-            for (fields) |field| {
-                if (field.is_comptime and std.mem.eql(u8, field.name, name)) return field.default_value;
-            }
-            return null;
+            const field_index = self.analyser.generated_field_indexes.get(index) orelse null;
+            const position = FieldIndex.lookup(field_index, fields, name) orelse return null;
+            const field = fields[position];
+            return if (field.is_comptime) field.default_value else null;
         }
         const instance = try destination.instanceTypeVal(self.analyser) orelse return null;
         const declaration = try self.analyser.lookupSymbolContainer(instance, name, .field) orelse return null;

@@ -40,6 +40,22 @@ medians.
 
 Process peak resident memory remained about 30 MiB for these workloads.
 
+## Generated field default lookup
+
+2026-11-18, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The baseline is
+`fb1ec2df` (indexed field lookup). The same ABBA procedure and request counts
+were used.
+
+Initializer coercion asks for every field's comptime default. The generated
+field lookup scanned all fields for each initializer, so a 1024-field struct
+paid O(n^2) name comparisons. The shared name index now returns the field
+position directly, and non-comptime fields exit without a scan.
+
+| Fields | Baseline (us) | Indexed defaults (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 512 | 5131.42 | 2263.23 | 2.27x |
+| 1024 | 15519.77 | 4510.85 | 3.44x |
+
 Validation: the full suite remains at 1172 pass / 3 known failures, and the
 existing comptime field, array, and storage benchmarks are unchanged by this
 path.
