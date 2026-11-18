@@ -87,6 +87,7 @@ look the field position up once and track initialized positions in a bitset.
 | Indexed write type/default lookup and same-type coercion | 3333 us |
 | Literal compound-assignment operands | 2936 us |
 | Literal-only struct initializers | 2460 us |
+| Number literal value cache | 2271 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -95,8 +96,9 @@ indexed query, and skip the coercion walk when a known value already has the
 destination type. Compound assignments evaluate a literal right operand
 directly in the operand type. A struct initializer whose fields are all
 literal initializers cannot observe earlier field stores, so it builds the
-aggregate directly and writes the result location once. Repeated runs after
-the last change measured 2486 us, 2460 us, and 2487 us (min 2389 us) against
-an 8623 us baseline on the same machine state, a 3.51x improvement. The
-remaining profile is spread across the field-increment statements, the
-constructor arguments, and intern-pool setup.
+aggregate directly and writes the result location once. Evaluated number
+literals are memoized by token text. Repeated runs after the last change
+measured 2368 us, 2349 us, and 2271 us (min 2227 us) against an 8623 us
+baseline on the same machine state, a 3.80x improvement. The remaining
+profile is spread across the field-increment statements, the constructor
+arguments, and intern-pool setup.

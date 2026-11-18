@@ -50,6 +50,9 @@ comptime_type_call_results: specialization_cache.Map(Type) = .{},
 /// Scalar integer coercions repeat across wide generated containers.
 /// Keyed by destination type and source value, both immutable pool indexes.
 comptime_int_coercions: std.AutoHashMapUnmanaged(u64, ?InternPool.Index) = .empty,
+/// Evaluated number literals keyed by token text. The result depends only on
+/// the literal bytes while value evaluation is enabled.
+number_literal_values: std.StringHashMapUnmanaged(Type) = .empty,
 /// Narrow integer arithmetic repeats when wide generated code applies the
 /// same update to every field.
 integer_binary_results: std.AutoHashMapUnmanaged(IntegerBinaryKey, ?Type) = .empty,
@@ -254,6 +257,7 @@ pub fn deinit(self: *Analyser) void {
     self.generated_container_identities.deinit(self.gpa);
     self.comptime_type_call_results.deinit(self.gpa);
     self.comptime_int_coercions.deinit(self.gpa);
+    self.number_literal_values.deinit(self.gpa);
     self.integer_binary_results.deinit(self.gpa);
     self.resolved_enum_literals.deinit(self.gpa);
     self.comptime_interpreter_needed.deinit(self.gpa);
@@ -7367,6 +7371,9 @@ pub fn resolveNumberLiteralValue(
 ) Error!?Type {
     const tree = &handle.tree;
     const bytes = offsets.tokenToSlice(tree, tree.nodeMainToken(node));
+    if (analyser.resolve_number_literal_values) {
+        if (analyser.number_literal_values.get(bytes)) |cached| return cached;
+    }
     const result = std.zig.parseNumberLiteral(bytes);
     const ty: InternPool.Index = switch (result) {
         .int,
@@ -7408,7 +7415,9 @@ pub fn resolveNumberLiteralValue(
         .failure => unreachable, // checked above
     };
 
-    return if (value) |v| Type.fromIP(analyser, ty, v) else Type.fromIP(analyser, ty, null);
+    const result_value = if (value) |v| Type.fromIP(analyser, ty, v) else Type.fromIP(analyser, ty, null);
+    try analyser.number_literal_values.put(analyser.gpa, bytes, result_value);
+    return result_value;
 }
 
 fn resolveIntegerLiteral(analyser: *Analyser, comptime T: type, options: ResolveOptions) Error!?T {
