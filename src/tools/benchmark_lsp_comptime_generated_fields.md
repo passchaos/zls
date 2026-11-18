@@ -7,8 +7,7 @@ length. Every response must contain `items: [2]u8` before its latency is
 accepted.
 
 ```sh
-zig build -Doptimize=ReleaseSafe
-python3 src/tools/benchmark_lsp_comptime_generated_fields.py zig-out/bin/zls --field-count 1024
+zig build bench-lsp-comptime-generated-fields -Doptimize=ReleaseSafe -- --field-count 1024
 python3 src/tools/benchmark_lsp_comptime_generated_fields.py /path/to/baseline/zls --field-count 1024
 ```
 
