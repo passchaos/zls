@@ -55,6 +55,10 @@ position directly, and non-comptime fields exit without a scan.
 | 512 | 5131.42 | 2263.23 | 2.27x |
 | 1024 | 15519.77 | 4510.85 | 3.44x |
 
-Validation: the full suite remains at 1172 pass / 3 known failures, and the
+Across both comparisons, the 1024-field case drops from 19143.72 us to
+4510.85 us (4.24x) and the 512-field case from 5920.19 us to 2263.23 us
+(2.62x).
+
+Validation: the full suite remains at 1173 pass / 3 known failures, and the
 existing comptime field, array, and storage benchmarks are unchanged by this
 path.
