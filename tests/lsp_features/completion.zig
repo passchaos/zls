@@ -29514,6 +29514,17 @@ fn testCompletionTextEdit(
     try std.testing.expectEqualStrings(expected_replace_text, actual_replace_text);
 }
 
+test "comptime condition reads untyped anonymous struct field" {
+    try testCompletion(
+        \\const model = .{ .ok = true };
+        \\fn Select() type {
+        \\    return if (model.ok) struct { matched: u8 } else struct { fallback: u8 };
+        \\}
+        \\const selected: Select() = undefined;
+        \\const field = selected.<cursor>
+    , &.{.{ .label = "matched", .kind = .Field, .detail = "u8" }});
+}
+
 fn searchCompletionItemWithLabel(completion_list: types.completion.List, label: []const u8) !types.completion.Item {
     for (completion_list.items) |item| {
         if (std.mem.eql(u8, item.label, label)) return item;

@@ -16207,7 +16207,9 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
             }
 
             if (var_decl.ast.init_node.unwrap()) |init_node| blk: {
-                const ty = try analyser.resolveTypeOfNodeInternal(.of(init_node, handle)) orelse break :blk;
+                var init_options: ResolveOptions = .of(init_node, handle);
+                init_options.allow_anonymous_struct_value = true;
+                const ty = try analyser.resolveTypeOfNodeInternal(init_options) orelse break :blk;
                 if (mut_token_tag == .keyword_var)
                     return ty.withoutIPIndex(analyser);
                 return ty;
@@ -18323,11 +18325,9 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
                 };
                 has_type_value = has_type_value or field.value.is_type_val;
             }
-            // Outside the interpreter, ordinary result-location struct literals
-            // are resolved from their expected type. Only synthesize an
-            // anonymous comptime value here when the literal itself carries a
-            // type value, as in a generic configuration tuple.
-            if (analyser.comptime_interpreter == null and !has_type_value) return null;
+            // Standalone literals have no result location. Result-located
+            // literals still coerce this anonymous value at the caller.
+            if (analyser.comptime_interpreter == null and !has_type_value and !options.allow_anonymous_struct_value) return null;
             var ip_fields: std.array_hash_map.Auto(InternPool.String, InternPool.Struct.Field) = .empty;
             errdefer ip_fields.deinit(analyser.gpa);
             const generated_fields = try analyser.arena.alloc(GeneratedField, fields.len);
@@ -18562,6 +18562,9 @@ fn resolveBindingOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Er
 pub const ResolveOptions = struct {
     node_handle: NodeWithHandle,
     container_type: ?Type,
+    /// Allow an untyped dot literal to synthesize an anonymous comptime
+    /// value when no result location supplies its type.
+    allow_anonymous_struct_value: bool = false,
 
     pub fn of(node: Ast.Node.Index, handle: *DocumentStore.Handle) ResolveOptions {
         return .{
