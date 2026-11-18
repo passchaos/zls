@@ -80,16 +80,17 @@ attribute defaults lazily, checks cached integer binary results before
 pointer handling, reuses the field value resolved by local references,
 shares tuple element type values through pointers, carries materialized
 field positions into compound-assignment writes, shares the generated
-field index with declaration-order struct literals, and caches literal
-values by destination type.
+field index with declaration-order struct literals, caches literal values by
+destination type, and checks the integer binary result cache before its
+special cases.
 
 | Fields | Previous candidate (us) | Current (us) | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1024 | 4510.85 | 640.14 | 7.05x |
+| 1024 | 4510.85 | 633.26 | 7.12x |
 
-The current value is the mean of two run medians (632.42 us and 647.85 us,
-best min 626.63 us, best p90 641.58 us). Against the original `a4b4b06d`
-baseline of 19143.72 us, the 1024-field case is now 29.91x faster. Process
+The current value is the mean of two run medians (625.96 us and 640.56 us,
+best min 608.17 us, best p90 664.38 us). Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 30.23x faster. Process
 peak resident memory remained about 31 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
