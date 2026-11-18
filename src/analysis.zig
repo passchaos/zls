@@ -56,6 +56,8 @@ sequential_enum_sources: std.AutoHashMapUnmanaged(InternPool.Index, []const Sequ
 /// Active specialized resolutions form a strict call stack. A short linear
 /// scan avoids allocating and hashing a separate set on every request.
 resolving_specialized_nodes: std.ArrayList(NodeWithUri) = .empty,
+/// Active lazy evaluations of typed const struct initializers.
+resolving_comptime_values: std.ArrayList(NodeWithHandle) = .empty,
 collect_callsite_references: bool,
 callsite_reference_depth: u8,
 /// avoid unnecessarily parsing number literals
@@ -251,6 +253,7 @@ pub fn deinit(self: *Analyser) void {
     self.sequential_enum_types.deinit(self.gpa);
     self.sequential_enum_sources.deinit(self.gpa);
     self.resolving_specialized_nodes.deinit(self.gpa);
+    self.resolving_comptime_values.deinit(self.gpa);
     self.generated_struct_fields.deinit(self.gpa);
     self.generated_union_fields.deinit(self.gpa);
     self.generated_field_indexes.deinit(self.gpa);
@@ -7193,6 +7196,45 @@ pub fn resolveComptimeMemberPresenceValue(
             try analyser.lookupSymbolContainer(container_type, name, .other) != null,
     };
     return Type.fromIP(analyser, .bool_type, if (found) .bool_true else .bool_false);
+}
+
+fn resolveConstInitializerValue(
+    analyser: *Analyser,
+    options: ResolveOptions,
+    expected: Type,
+) Error!?Type {
+    const tree = &options.node_handle.handle.tree;
+    const node = options.node_handle.node;
+    if (tree.nodeTag(node) != .identifier) return null;
+    const name_token = ast.identifierTokenFromIdentifierNode(tree, node) orelse return null;
+    const name = try analyser.identifierTokenName(tree, name_token) orelse return null;
+    const decl = try analyser.lookupSymbolGlobal(options.node_handle.handle, name, tree.tokenStart(name_token)) orelse return null;
+    const decl_node = switch (decl.decl) {
+        .ast_node => |value| value,
+        else => return null,
+    };
+    const var_decl = decl.handle.tree.fullVarDecl(decl_node) orelse return null;
+    if (decl.handle.tree.tokenTag(var_decl.ast.mut_token) != .keyword_const) return null;
+    const initializer = var_decl.ast.init_node.unwrap() orelse return null;
+    switch (decl.handle.tree.nodeTag(initializer)) {
+        .struct_init,
+        .struct_init_comma,
+        .struct_init_one,
+        .struct_init_one_comma,
+        .struct_init_dot,
+        .struct_init_dot_comma,
+        .struct_init_dot_two,
+        .struct_init_dot_two_comma,
+        => {},
+        else => return null,
+    }
+    const key: NodeWithHandle = .of(initializer, decl.handle);
+    for (analyser.resolving_comptime_values.items) |active| {
+        if (active.eql(key)) return null;
+    }
+    try analyser.resolving_comptime_values.append(analyser.gpa, key);
+    defer _ = analyser.resolving_comptime_values.pop();
+    return comptime_eval.Interpreter.evaluateTyped(analyser, decl.handle, initializer, expected);
 }
 
 pub fn resolveComptimeFieldValue(
@@ -18500,6 +18542,14 @@ fn resolveBindingOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Er
                         .type = try analyser.enumValue(lhs.type, symbol),
                         .is_const = true,
                     };
+                }
+            }
+            if (analyser.evaluate_comptime_values and lhs.type.is_type_val) {
+                if (try analyser.resolveConstInitializerValue(.{
+                    .node_handle = .of(lhs_node, handle),
+                    .container_type = options.container_type,
+                }, lhs.type)) |value| {
+                    lhs.type = value;
                 }
             }
             const should_resolve_comptime_field = lhs.type.data == .comptime_value or
