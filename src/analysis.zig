@@ -9067,21 +9067,12 @@ pub fn resolveComptimePointerTypeValue(
     return analyser.createComptimePointerType(flags, child, sentinel_value);
 }
 
-fn resolveTupleTypeConstructor(
+fn resolveSyntacticTupleType(
     analyser: *Analyser,
-    options: ResolveOptions,
+    literal_options: ResolveOptions,
+    elements: []const Ast.Node.Index,
 ) Error!?Type {
-    if (try analyser.resolveComptimeValue(options)) |value| {
-        if (try analyser.resolveComptimeTupleTypeValue(value)) |tuple_type| return tuple_type;
-    }
-    if (try analyser.resolveTypeOfNodeInternal(options)) |fields| {
-        if (try analyser.resolveComptimeTupleTypeValue(fields)) |tuple_type| return tuple_type;
-    }
-
-    const literal_options = try analyser.resolveConstInitializer(options) orelse return null;
     const handle = literal_options.node_handle.handle;
-    var literal_buffer: [2]Ast.Node.Index = undefined;
-    const elements = anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer) orelse return null;
     const element_types = try analyser.arena.alloc(Type, elements.len);
     for (elements, element_types) |element_node, *element_type| {
         element_type.* = try analyser.resolveTypeOfNodeInternal(.{
@@ -9091,6 +9082,32 @@ fn resolveTupleTypeConstructor(
         if (!element_type.is_type_val) return null;
     }
     return try Type.createTupleType(analyser, element_types);
+}
+
+fn resolveTupleTypeConstructor(
+    analyser: *Analyser,
+    options: ResolveOptions,
+) Error!?Type {
+    const initializer_options = try analyser.resolveConstInitializer(options);
+    if (initializer_options) |literal_options| {
+        var literal_buffer: [2]Ast.Node.Index = undefined;
+        if (anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer)) |elements| {
+            // Type elements resolve directly; skip building a comptime
+            // aggregate value when the syntactic form is enough.
+            if (try resolveSyntacticTupleType(analyser, literal_options, elements)) |tuple_type| return tuple_type;
+        }
+    }
+    if (try analyser.resolveComptimeValue(options)) |value| {
+        if (try analyser.resolveComptimeTupleTypeValue(value)) |tuple_type| return tuple_type;
+    }
+    if (try analyser.resolveTypeOfNodeInternal(options)) |fields| {
+        if (try analyser.resolveComptimeTupleTypeValue(fields)) |tuple_type| return tuple_type;
+    }
+
+    const literal_options = initializer_options orelse return null;
+    var literal_buffer: [2]Ast.Node.Index = undefined;
+    const elements = anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer) orelse return null;
+    return resolveSyntacticTupleType(analyser, literal_options, elements);
 }
 
 pub fn resolveComptimeTupleTypeValue(analyser: *Analyser, fields: Type) error{OutOfMemory}!?Type {
@@ -9257,27 +9274,42 @@ fn resolveSyntacticStringList(
     elements: []const Ast.Node.Index,
 ) Error!?StringListLiteral {
     const handle = literal_options.node_handle.handle;
+    const tree = &handle.tree;
     const strings = try analyser.arena.alloc([]const u8, elements.len);
-    if (elements.len < duplicate_name_linear_limit) {
-        for (elements, strings, 0..) |element, *string, index| {
-            string.* = try analyser.resolveStringLiteral(.{
-                .node_handle = .of(element, handle),
-                .container_type = literal_options.container_type,
-            }) orelse return null;
-            for (strings[0..index]) |previous| if (std.mem.eql(u8, previous, string.*)) return null;
+    if (stringLiteralElementsAreSimple(tree, elements)) {
+        // The token between the quotes is already the resolved name.
+        for (elements, strings) |element, *string| {
+            const token = tree.tokenSlice(tree.nodeMainToken(element));
+            string.* = token[1 .. token.len - 1];
         }
     } else {
-        var seen: std.StringHashMapUnmanaged(void) = .empty;
-        try seen.ensureTotalCapacity(analyser.arena, @intCast(elements.len));
         for (elements, strings) |element, *string| {
             string.* = try analyser.resolveStringLiteral(.{
                 .node_handle = .of(element, handle),
                 .container_type = literal_options.container_type,
             }) orelse return null;
-            if (seen.getOrPutAssumeCapacity(string.*).found_existing) return null;
         }
     }
+    if (!try resolveSyntacticNames(analyser, strings)) return null;
     return .{ .names = strings };
+}
+
+fn resolveSyntacticNames(
+    analyser: *Analyser,
+    names: []const []const u8,
+) Error!bool {
+    if (names.len < duplicate_name_linear_limit) {
+        for (names, 0..) |name, index| {
+            for (names[0..index]) |previous| if (std.mem.eql(u8, previous, name)) return false;
+        }
+        return true;
+    }
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    try seen.ensureTotalCapacity(analyser.arena, @intCast(names.len));
+    for (names) |name| {
+        if (seen.getOrPutAssumeCapacity(name).found_existing) return false;
+    }
+    return true;
 }
 
 fn resolveStringListLiteral(

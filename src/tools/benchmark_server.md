@@ -55,15 +55,22 @@ costs rather than generic `memset`:
 A second profile showed the names array still costing about a tenth of the
 request. `resolveStringListLiteral` now recognizes a sequence of plain string
 tokens and resolves the tokens directly instead of first building a comptime
-aggregate value. Literals containing escapes keep the decoder path.
+aggregate value. Literals containing escapes keep the decoder path. The same
+shape then resolves each name from its token slice; `resolveStringLiteral`
+only remains for aliases and escaped literals.
+
+The field type array had the same aggregate-first cost. A literal sequence of
+type expressions now resolves each element directly and builds the tuple
+type, falling back to the comptime value path when an element is not a type.
 
 | 2048-field generated `@Struct` | Median |
 | --- | ---: |
 | Before | 8623 us |
 | Empty attribute fast path | 6435 us |
 | Plain string token fast path | 5926 us |
+| Token slicing and syntactic field types | 5019 us |
 
-Repeated runs after the second change measured 5892 us, 5926 us, and 5926 us
-(min 5767 us) against an 8623 us baseline on the same machine state, a 1.46x
+Repeated runs after the last change measured 5049 us and 5019 us (min 4965
+us) against an 8623 us baseline on the same machine state, a 1.72x
 improvement. The remaining profile is spread across the 2048-field literal
 initialization, the field-increment statements, and intern-pool setup.
