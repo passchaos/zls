@@ -82,16 +82,17 @@ shares tuple element type values through pointers, carries materialized
 field positions into compound-assignment writes, shares the generated
 field index with declaration-order struct literals, caches literal values by
 destination type, checks the integer binary result cache before its special
-cases, reuses interned names in generated container constructors, and caches
-local identifier declarations by enclosing scope.
+cases, reuses interned names in generated container constructors, caches
+local identifier declarations by enclosing scope, and reads shared-index
+field metadata by position.
 
 | Fields | Previous candidate (us) | Current (us) | Speedup |
 | ---: | ---: | ---: | ---: |
-| 1024 | 4510.85 | 621.11 | 7.26x |
+| 1024 | 4510.85 | 596.35 | 7.56x |
 
-The current value is the mean of two run medians (627.46 us and 614.77 us;
-best min 602.42 us, best p90 627.83 us). Against the original `a4b4b06d`
-baseline of 19143.72 us, the 1024-field case is now 30.82x faster. Process
+The current value is the mean of two run medians (594.23 us and 598.48 us;
+best min 583.29 us, best p90 609.17 us). Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 32.10x faster. Process
 peak resident memory remained about 31 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
