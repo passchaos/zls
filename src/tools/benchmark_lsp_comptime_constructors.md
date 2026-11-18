@@ -44,6 +44,23 @@ constructor cases in `tests/analysis/builtins.zig`, passes with the final
 candidate. The existing comptime array, field, and storage benchmarks are
 unchanged by this path.
 
+## Constructor argument and completion fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The baseline is the
+indexed-names candidate above (10336.15 us at 2048 fields). The constructor
+argument, literal, generated field, and completion-adjacent fast paths from
+the generated-field benchmark apply to this workload as well.
+
+| Fields | Previous candidate (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 2048 | 10336.15 | 4603.67 | 2.25x |
+
+The current value is a single run median (min 4352.13 us, p90 4997.75 us)
+measured while unrelated host builds were running. Driving the same source
+through the in-process harness measures 1333.63 us, so most of the remaining
+end-to-end time is JSON encoding and client decoding of the 2048 completion
+items rather than server analysis.
+
 ## Profiling notes
 
 Sampling the 2048-field constructor benchmark shows the server mostly waiting
