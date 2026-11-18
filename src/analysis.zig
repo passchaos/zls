@@ -7363,6 +7363,30 @@ fn internPoolFieldType(analyser: *Analyser, container_type: Type, name: []const 
     };
 }
 
+/// Resolve a container field whose declared type is a bare primitive name
+/// such as `usize`. Identifier bindings resolve primitives before any scope
+/// lookup, so this skips the declared-type machinery without changing which
+/// declaration wins.
+fn primitiveContainerFieldType(analyser: *Analyser, field: DeclWithHandle) Error!?Type {
+    const node = switch (field.decl) {
+        .ast_node => |node| node,
+        else => return null,
+    };
+    const tree = &field.handle.tree;
+    switch (tree.nodeTag(node)) {
+        .container_field, .container_field_init, .container_field_align => {},
+        else => return null,
+    }
+    const container_field = tree.fullContainerField(node) orelse return null;
+    const type_node = container_field.ast.type_expr.unwrap() orelse return null;
+    if (tree.nodeTag(type_node) != .identifier) return null;
+    const name_token = ast.identifierTokenFromIdentifierNode(tree, type_node) orelse return null;
+    if (tree.source[tree.tokenStart(name_token)] == '@') return null;
+    const name = try analyser.identifierTokenName(tree, name_token) orelse return null;
+    const primitive = try analyser.resolvePrimitive(name) orelse return null;
+    return Type.fromIP(analyser, .type_type, primitive);
+}
+
 pub fn resolveComptimeFieldTypeValue(
     analyser: *Analyser,
     container_type: Type,
@@ -7372,6 +7396,7 @@ pub fn resolveComptimeFieldTypeValue(
     if (analyser.internPoolFieldType(container_type, field_name)) |field_type| return field_type;
     const instance = try container_type.instanceTypeVal(analyser) orelse return null;
     const field = try instance.lookupSymbol(analyser, field_name) orelse return null;
+    if (try primitiveContainerFieldType(analyser, field)) |primitive| return primitive;
     const result = try field.resolveType(analyser) orelse return null;
     return try result.typeOf(analyser);
 }
