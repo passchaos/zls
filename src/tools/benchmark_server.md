@@ -185,6 +185,13 @@ absorbing, remainder, and shift special cases. A cached entry only exists
 for operands those cases did not resolve, so the cache is now checked first
 when both operand indexes are known. The previous build measured 1183 us,
 1185 us, and 1187 us; the current build measured 1137 us, 1134 us, and
-1142 us. Together the 8623 us baseline is now 7.58x faster. The remaining
-profile is spread across the aggregate field array allocation, the
-constructor arguments, and intern-pool setup.
+1142 us.
+
+Plain name lists now intern their names while resolving tokens and detect
+duplicates by interned index. `@Struct`, `@Union`, and `@Enum` reuse those
+interned names, and the struct constructor derives field type indexes
+directly instead of materializing a separate index array. Three
+hundred-round alternating pairs measured about half a percent lower minima,
+within host noise. Together the 8623 us baseline is about 7.6x faster. The
+remaining profile is spread across the aggregate field array allocation,
+the constructor arguments, and intern-pool setup.

@@ -9526,6 +9526,9 @@ const StringListLiteral = struct {
     /// Callers that also need the value reuse it instead of re-evaluating
     /// the same expression.
     value: ?Type = null,
+    /// Interned names when the plain-token path resolved them. Generated
+    /// container constructors reuse these instead of interning again.
+    interned: ?[]const InternPool.String = null,
 };
 
 /// Resolve a sequence of plain string tokens in one pass. Returns null when
@@ -9538,15 +9541,30 @@ fn tryResolveSimpleStringList(
 ) Error!?StringListLiteral {
     const tree = &literal_options.node_handle.handle.tree;
     const strings = try analyser.arena.alloc([]const u8, elements.len);
-    for (elements, strings) |element, *string| {
+    const interned = try analyser.arena.alloc(InternPool.String, elements.len);
+    for (elements, strings, interned) |element, *string, *name_index| {
         if (tree.nodeTag(element) != .string_literal) return null;
         const token = tree.tokenSlice(tree.nodeMainToken(element));
         if (std.mem.indexOfScalar(u8, token, '\\') != null) return null;
         // The token between the quotes is already the resolved name.
         string.* = token[1 .. token.len - 1];
+        name_index.* = try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, string.*);
     }
-    if (!try resolveSyntacticNames(analyser, strings)) return null;
-    return .{ .names = strings };
+    // Duplicate detection compares interned indexes, which also lets the
+    // container constructors skip their own string interning pass.
+    if (elements.len < duplicate_name_linear_limit) {
+        for (interned, 0..) |name_index, index| {
+            for (interned[0..index]) |previous| if (previous == name_index) return null;
+        }
+    } else {
+        var seen: std.AutoHashMapUnmanaged(InternPool.String, void) = .empty;
+        defer seen.deinit(analyser.gpa);
+        try seen.ensureTotalCapacity(analyser.gpa, @intCast(interned.len));
+        for (interned) |name_index| {
+            if (seen.getOrPutAssumeCapacity(name_index).found_existing) return null;
+        }
+    }
+    return .{ .names = strings, .interned = interned };
 }
 
 fn resolveGeneralStringList(
@@ -9945,8 +9963,6 @@ fn resolveStructTypeConstructor(
         .node_handle = .of(params[4], handle),
         .container_type = container_type,
     }, resolved_types) orelse return null;
-    const field_types = try analyser.arena.alloc(InternPool.Index, resolved_types.len);
-    for (field_types, resolved_types) |*index, ty| index.* = ty.*.ipIndex() orelse .unknown_type;
     const name_sequence = if (names_literal.value) |value|
         try comptime_eval.Value.sequenceAlloc(analyser, value)
     else
@@ -9961,11 +9977,11 @@ fn resolveStructTypeConstructor(
         backing_type,
         names,
         resolved_types,
-        field_types,
         attributes.alignments,
         attributes.defaults,
         attributes.comptime_fields,
         name_values,
+        names_literal.interned,
     );
 }
 
@@ -9976,15 +9992,16 @@ fn createComptimeStructType(
     initial_backing_type: InternPool.Index,
     names: []const []const u8,
     resolved_types: []const *const Type,
-    field_types: []const InternPool.Index,
     alignments: []const u16,
     defaults: ?[]const ?Type,
     comptime_fields: []const bool,
     name_values: ?[]const Type,
+    interned_names: ?[]const InternPool.String,
 ) Error!?Type {
-    if (names.len != resolved_types.len or names.len != field_types.len or names.len != alignments.len) return null;
+    if (names.len != resolved_types.len or names.len != alignments.len) return null;
     if (comptime_fields.len != names.len) return null;
     if (defaults) |values| if (values.len != names.len) return null;
+    if (interned_names) |indices| if (indices.len != names.len) return null;
     for (comptime_fields, 0..) |is_comptime, index| {
         if (!is_comptime) continue;
         if (layout != .auto) return null;
@@ -10011,9 +10028,9 @@ fn createComptimeStructType(
     var backing_type = initial_backing_type;
     if (layout == .@"packed") {
         var total_bits: u64 = 0;
-        for (field_types, alignments) |field_type, alignment| {
+        for (resolved_types, alignments) |field_type, alignment| {
             if (alignment != 0) return null;
-            const field_bits = analyser.resolveTypeBitSize(Type.fromIP(analyser, .type_type, field_type)) orelse return null;
+            const field_bits = analyser.resolveTypeBitSize(field_type.*) orelse return null;
             total_bits = std.math.add(u64, total_bits, field_bits) catch return null;
         }
         const total_bits_u16 = std.math.cast(u16, total_bits) orelse return null;
@@ -10030,10 +10047,10 @@ fn createComptimeStructType(
     var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Struct.Field) = .empty;
     errdefer fields.deinit(analyser.gpa);
     try fields.ensureTotalCapacity(analyser.gpa, names.len);
-    for (names, field_types, alignments, 0..) |name, field_type, alignment, index| {
-        const name_index = try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
+    for (names, alignments, 0..) |name, alignment, index| {
+        const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
         fields.putAssumeCapacityNoClobber(name_index, .{
-            .ty = field_type,
+            .ty = resolved_types[index].*.ipIndex() orelse .unknown_type,
             .alignment = alignment,
             .default_value = if (defaults) |values| if (values[index]) |value| value.ipIndex() orelse .none else .none else .none,
             .is_comptime = comptime_fields[index],
@@ -10121,11 +10138,7 @@ pub fn resolveComptimeStructTypeValue(
     const field_type_items = field_types_sequence.backing[field_types_sequence.offset..][0..field_types_sequence.len];
     const resolved_types = try analyser.arena.alloc(*const Type, field_type_items.len);
     for (resolved_types, field_type_items) |*pointer, *item| pointer.* = item;
-    const field_types = try analyser.arena.alloc(InternPool.Index, resolved_types.len);
-    for (field_types, resolved_types) |*index, ty| {
-        if (!ty.*.is_type_val) return null;
-        index.* = ty.*.ipIndex() orelse .unknown_type;
-    }
+    for (resolved_types) |ty| if (!ty.*.is_type_val) return null;
 
     const attributes = try analyser.resolveStructFieldAttributesValue(attributes_value, resolved_types) orelse return null;
 
@@ -10135,11 +10148,11 @@ pub fn resolveComptimeStructTypeValue(
         backing_type,
         names,
         resolved_types,
-        field_types,
         attributes.alignments,
         attributes.defaults,
         attributes.comptime_fields,
         name_items,
+        null,
     );
 }
 
@@ -10228,7 +10241,7 @@ fn resolveUnionTypeConstructor(
         if (sequence.elements_valid) sequence.backing[sequence.offset..][0..sequence.len] else null
     else
         null;
-    return analyser.createComptimeUnionType(source, layout, tag_type, null, backing_int_ty, names, field_types, alignments, name_values);
+    return analyser.createComptimeUnionType(source, layout, tag_type, null, backing_int_ty, names, field_types, alignments, name_values, names_literal.interned);
 }
 
 fn createComptimeUnionType(
@@ -10242,8 +10255,10 @@ fn createComptimeUnionType(
     field_types: []const *const Type,
     alignments: []const u16,
     name_values: ?[]const Type,
+    interned_names: ?[]const InternPool.String,
 ) Error!?Type {
     if (names.len != field_types.len or names.len != alignments.len) return null;
+    if (interned_names) |indices| if (indices.len != names.len) return null;
     const identity: GeneratedContainerIdentity = .{
         .source = source,
         .layout = layout,
@@ -10295,10 +10310,10 @@ fn createComptimeUnionType(
     var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Union.Field) = .empty;
     errdefer fields.deinit(analyser.gpa);
     try fields.ensureTotalCapacity(analyser.gpa, names.len);
-    for (names, field_types, alignments) |name, field_type, alignment| {
-        const name_index = try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
-        if (!field_type.is_type_val) return null;
-        fields.putAssumeCapacityNoClobber(name_index, .{ .ty = field_type.ipIndex() orelse .unknown_type, .alignment = alignment });
+    for (names, field_types, alignments, 0..) |name, field_type, alignment, index| {
+        const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
+        if (!field_type.*.is_type_val) return null;
+        fields.putAssumeCapacityNoClobber(name_index, .{ .ty = field_type.*.ipIndex() orelse .unknown_type, .alignment = alignment });
     }
 
     const union_index = try analyser.ip.createUnion(.{
@@ -10388,7 +10403,7 @@ pub fn resolveComptimeUnionTypeValue(
             if (std.mem.eql(u8, offsets.tokenToSlice(&info.handle.tree, field.ast.main_token), "_"))
                 break .nonexhaustive;
         } else .exhaustive;
-        break :blk (try analyser.createComptimeEnumType(null, tag_integer, mode, names, values) orelse return null).ipIndex().?;
+        break :blk (try analyser.createComptimeEnumType(null, tag_integer, mode, names, values, null) orelse return null).ipIndex().?;
     } else .none;
     const backing_int_ty: InternPool.Index = if (layout == .@"packed" and argument_type != null) blk: {
         const index = argument_type.?.ipIndex() orelse return null;
@@ -10437,6 +10452,7 @@ pub fn resolveComptimeUnionTypeValue(
         field_types,
         alignments,
         name_items,
+        null,
     ) orelse return null;
     if (layout == .auto and argument_type != null and argument_type.?.ipIndex() == null)
         try analyser.generated_union_tags.put(analyser.gpa, union_type.ipIndex().?, argument_type.?);
@@ -10489,7 +10505,7 @@ fn resolveEnumTypeConstructor(
         .container_type = container_type,
     }) orelse return null;
     if (names.len != raw_values.len) return null;
-    return analyser.createComptimeEnumType(source, tag_type_index, mode, names, raw_values);
+    return analyser.createComptimeEnumType(source, tag_type_index, mode, names, raw_values, names_literal.interned);
 }
 
 fn createComptimeEnumType(
@@ -10499,8 +10515,10 @@ fn createComptimeEnumType(
     mode: std.builtin.Type.Enum.Mode,
     names: []const []const u8,
     raw_values: []const InternPool.Index,
+    interned_names: ?[]const InternPool.String,
 ) Error!?Type {
     if (names.len != raw_values.len) return null;
+    if (interned_names) |indices| if (indices.len != names.len) return null;
     const identity: ?GeneratedContainerIdentity = if (source) |node_handle| .{
         .source = node_handle,
         .backing = tag_type,
@@ -10515,9 +10533,9 @@ fn createComptimeEnumType(
     errdefer values.deinit(analyser.gpa);
     try fields.ensureTotalCapacity(analyser.gpa, names.len);
     try values.ensureTotalCapacity(analyser.gpa, names.len);
-    for (names, raw_values) |name, value| {
+    for (names, raw_values, 0..) |name, value, index| {
         if (values.contains(value)) return null;
-        const name_index = try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
+        const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
         fields.putAssumeCapacityNoClobber(name_index, {});
         values.putAssumeCapacityNoClobber(value, {});
     }
@@ -10575,7 +10593,7 @@ pub fn resolveComptimeEnumTypeValue(
         value.* = try analyser.coerceComptimeIPValue(tag_type_index, item) orelse return null;
     }
 
-    return analyser.createComptimeEnumType(source, tag_type_index, mode, names, raw_values);
+    return analyser.createComptimeEnumType(source, tag_type_index, mode, names, raw_values, null);
 }
 
 fn resolveFnParameterAttributes(
