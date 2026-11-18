@@ -93,6 +93,7 @@ look the field position up once and track initialized positions in a bitset.
 | Tuple identifier resolution cache | 1976 us |
 | Direct local field references | 1931 us |
 | Compact generated field records | 1774 us |
+| Lazy struct field defaults | 1680 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -117,8 +118,13 @@ local field references the previous build measured 1977 us, 1977 us, and
 `GeneratedField` was 360 bytes, so a 2048-field container wrote about 737 KiB
 of field records. The field type and default value now point into the
 container's existing arena arrays, shrinking the record to 64 bytes and the
-array to about 128 KiB.
-The previous build measured 1952 us, 1944 us, and 1955 us; the compact build
-measured 1783 us, 1769 us, and 1770 us. Together the 8623 us baseline is now
-4.86x faster. The remaining profile is spread across the field-increment
-statements, the constructor arguments, and intern-pool setup.
+array to about 128 KiB. The previous build measured 1952 us, 1944 us, and
+1955 us; the compact build measured 1783 us, 1769 us, and 1770 us.
+
+Struct field attributes also allocated and zeroed a 2048-element `?Type`
+default array, about 327 KiB, even when no field had a default. The default
+array is now null unless a default is actually declared. The previous build
+measured 1765 us, 1768 us, and 1775 us; the current build measured 1672 us,
+1685 us, and 1683 us. Together the 8623 us baseline is now 5.13x faster.
+The remaining profile is spread across the field-increment statements, the
+constructor arguments, and intern-pool setup.

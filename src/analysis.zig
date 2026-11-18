@@ -9618,7 +9618,9 @@ fn isEmptyStructAttributeList(
 
 const ResolvedStructFieldAttributes = struct {
     alignments: []const u16,
-    defaults: []const ?Type,
+    /// Null when no field declares a default value. Wide generated
+    /// containers otherwise pay for a large zeroed optional-Type array.
+    defaults: ?[]const ?Type,
     comptime_fields: []const bool,
 };
 
@@ -9665,11 +9667,10 @@ fn resolveStructFieldAttributesValue(
     const attribute_items = items.backing[items.offset..][0..items.len];
     const alignments = try analyser.arena.alloc(u16, attribute_items.len);
     @memset(alignments, 0);
-    const defaults = try analyser.arena.alloc(?Type, attribute_items.len);
-    @memset(defaults, null);
+    var defaults: ?[]?Type = null;
     const comptime_fields = try analyser.arena.alloc(bool, attribute_items.len);
     @memset(comptime_fields, false);
-    for (attribute_items, alignments, defaults, comptime_fields, resolved_types) |attributes, *alignment, *default, *is_comptime, field_type| {
+    for (attribute_items, alignments, comptime_fields, resolved_types, 0..) |attributes, *alignment, *is_comptime, field_type, index| {
         // A type-only attribute is unknown; missing members cannot mean defaults.
         if (comptime_eval.Value.fieldEntries(attributes) == null) return null;
         if (comptime_eval.Value.field(attributes, "comptime")) |field_value| {
@@ -9680,7 +9681,12 @@ fn resolveStructFieldAttributesValue(
                 .absent => {},
                 .payload => |pointer| {
                     const default_value = try analyser.structFieldDefaultFromPointer(field_type, pointer) orelse return null;
-                    default.* = try analyser.coerceStructFieldDefault(field_type, default_value) orelse return null;
+                    if (defaults == null) {
+                        const values = try analyser.arena.alloc(?Type, attribute_items.len);
+                        @memset(values, null);
+                        defaults = values;
+                    }
+                    defaults.?[index] = try analyser.coerceStructFieldDefault(field_type, default_value) orelse return null;
                 },
             }
         }
@@ -9694,7 +9700,7 @@ fn resolveStructFieldAttributesValue(
             }
         }
     }
-    return .{ .alignments = alignments, .defaults = defaults, .comptime_fields = comptime_fields };
+    return .{ .alignments = alignments, .defaults = if (defaults) |values| values else null, .comptime_fields = comptime_fields };
 }
 
 fn zeroStructFieldAttributes(
@@ -9703,11 +9709,9 @@ fn zeroStructFieldAttributes(
 ) Error!ResolvedStructFieldAttributes {
     const alignments = try analyser.arena.alloc(u16, field_count);
     @memset(alignments, 0);
-    const defaults = try analyser.arena.alloc(?Type, field_count);
-    @memset(defaults, null);
     const comptime_fields = try analyser.arena.alloc(bool, field_count);
     @memset(comptime_fields, false);
-    return .{ .alignments = alignments, .defaults = defaults, .comptime_fields = comptime_fields };
+    return .{ .alignments = alignments, .defaults = null, .comptime_fields = comptime_fields };
 }
 
 /// An anonymous sequence whose elements are all empty struct literals has no
@@ -9754,11 +9758,10 @@ fn resolveStructFieldAttributes(
 
     const alignments = try analyser.arena.alloc(u16, resolved_types.len);
     @memset(alignments, 0);
-    const defaults = try analyser.arena.alloc(?Type, resolved_types.len);
-    @memset(defaults, null);
+    var defaults: ?[]?Type = null;
     const comptime_fields = try analyser.arena.alloc(bool, resolved_types.len);
     @memset(comptime_fields, false);
-    for (elements, alignments, defaults, comptime_fields, resolved_types) |element, *alignment, *default, *is_comptime, field_type| {
+    for (elements, alignments, comptime_fields, resolved_types, 0..) |element, *alignment, *is_comptime, field_type, index| {
         var struct_buffer: [2]Ast.Node.Index = undefined;
         const attributes = tree.fullStructInit(&struct_buffer, element) orelse return null;
         if (attributes.ast.type_expr.unwrap() != null) return null;
@@ -9791,7 +9794,12 @@ fn resolveStructFieldAttributes(
                     .absent => {},
                     .payload => |pointer| {
                         const default_value = try analyser.structFieldDefaultFromPointer(field_type, pointer) orelse return null;
-                        default.* = try analyser.coerceStructFieldDefault(field_type, default_value) orelse return null;
+                        if (defaults == null) {
+                            const values = try analyser.arena.alloc(?Type, resolved_types.len);
+                            @memset(values, null);
+                            defaults = values;
+                        }
+                        defaults.?[index] = try analyser.coerceStructFieldDefault(field_type, default_value) orelse return null;
                     },
                 }
             } else {
@@ -9799,7 +9807,7 @@ fn resolveStructFieldAttributes(
             }
         }
     }
-    return .{ .alignments = alignments, .defaults = defaults, .comptime_fields = comptime_fields };
+    return .{ .alignments = alignments, .defaults = if (defaults) |values| values else null, .comptime_fields = comptime_fields };
 }
 
 fn resolveStructTypeConstructor(
