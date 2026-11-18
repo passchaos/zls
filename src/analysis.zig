@@ -9448,41 +9448,39 @@ const StringListLiteral = struct {
     value: ?Type = null,
 };
 
-/// Plain string tokens need no comptime computation, but escaped literals
-/// must keep the decoder in the comptime value path.
-fn stringLiteralElementsAreSimple(
-    tree: *const Ast,
+/// Resolve a sequence of plain string tokens in one pass. Returns null when
+/// an element needs the general path, such as an alias or an escaped token
+/// that must keep the decoder.
+fn tryResolveSimpleStringList(
+    analyser: *Analyser,
+    literal_options: ResolveOptions,
     elements: []const Ast.Node.Index,
-) bool {
-    for (elements) |element| {
-        if (tree.nodeTag(element) != .string_literal) return false;
+) Error!?StringListLiteral {
+    const tree = &literal_options.node_handle.handle.tree;
+    const strings = try analyser.arena.alloc([]const u8, elements.len);
+    for (elements, strings) |element, *string| {
+        if (tree.nodeTag(element) != .string_literal) return null;
         const token = tree.tokenSlice(tree.nodeMainToken(element));
-        if (std.mem.indexOfScalar(u8, token, '\\') != null) return false;
+        if (std.mem.indexOfScalar(u8, token, '\\') != null) return null;
+        // The token between the quotes is already the resolved name.
+        string.* = token[1 .. token.len - 1];
     }
-    return true;
+    if (!try resolveSyntacticNames(analyser, strings)) return null;
+    return .{ .names = strings };
 }
 
-fn resolveSyntacticStringList(
+fn resolveGeneralStringList(
     analyser: *Analyser,
     literal_options: ResolveOptions,
     elements: []const Ast.Node.Index,
 ) Error!?StringListLiteral {
     const handle = literal_options.node_handle.handle;
-    const tree = &handle.tree;
     const strings = try analyser.arena.alloc([]const u8, elements.len);
-    if (stringLiteralElementsAreSimple(tree, elements)) {
-        // The token between the quotes is already the resolved name.
-        for (elements, strings) |element, *string| {
-            const token = tree.tokenSlice(tree.nodeMainToken(element));
-            string.* = token[1 .. token.len - 1];
-        }
-    } else {
-        for (elements, strings) |element, *string| {
-            string.* = try analyser.resolveStringLiteral(.{
-                .node_handle = .of(element, handle),
-                .container_type = literal_options.container_type,
-            }) orelse return null;
-        }
+    for (elements, strings) |element, *string| {
+        string.* = try analyser.resolveStringLiteral(.{
+            .node_handle = .of(element, handle),
+            .container_type = literal_options.container_type,
+        }) orelse return null;
     }
     if (!try resolveSyntacticNames(analyser, strings)) return null;
     return .{ .names = strings };
@@ -9511,12 +9509,14 @@ fn resolveStringListLiteral(
     options: ResolveOptions,
 ) Error!?StringListLiteral {
     const initializer_options = try analyser.resolveConstInitializer(options);
-    if (initializer_options) |literal_options| {
+    var literal_options: ?ResolveOptions = null;
+    var literal_elements: ?[]const Ast.Node.Index = null;
+    if (initializer_options) |literal| {
         var literal_buffer: [2]Ast.Node.Index = undefined;
-        if (anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer)) |elements| {
-            if (stringLiteralElementsAreSimple(&literal_options.node_handle.handle.tree, elements)) {
-                return resolveSyntacticStringList(analyser, literal_options, elements);
-            }
+        if (anonymousSequenceLiteralElements(literal.node_handle, &literal_buffer)) |elements| {
+            if (try tryResolveSimpleStringList(analyser, literal, elements)) |list| return list;
+            literal_options = literal;
+            literal_elements = elements;
         }
     }
     const value = try analyser.resolveComptimeValue(options);
@@ -9529,10 +9529,7 @@ fn resolveStringListLiteral(
             return .{ .names = strings, .value = resolved };
         }
     }
-    const literal_options = initializer_options orelse return null;
-    var literal_buffer: [2]Ast.Node.Index = undefined;
-    const elements = anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer) orelse return null;
-    return resolveSyntacticStringList(analyser, literal_options, elements);
+    return resolveGeneralStringList(analyser, literal_options orelse return null, literal_elements orelse return null);
 }
 
 fn resolveContainerLayout(

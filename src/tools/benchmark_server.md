@@ -95,6 +95,7 @@ look the field position up once and track initialized positions in a bitset.
 | Compact generated field records | 1774 us |
 | Lazy struct field defaults | 1680 us |
 | Interned integer binary fast path | 1642 us |
+| Single-pass plain name lists | 1588 us |
 
 Literal operands now resolve their number token directly from the
 interpreter instead of going through generic binding lookup. Result-location
@@ -131,6 +132,12 @@ measured 1765 us, 1768 us, and 1775 us; the current build measured 1672 us,
 Binary operations on two interned integers now check their cached result
 before the pointer and vector checks. The previous build measured 1685 us,
 1679 us, and 1681 us; the current build measured 1639 us, 1643 us, and 1642
-us. Together the 8623 us baseline is now 5.25x faster. The remaining profile
-is spread across the field-increment statements, the constructor arguments,
-and intern-pool setup.
+us.
+
+Plain string name lists previously scanned every token three times: once to
+detect escapes, once to slice names, and once more inside the syntactic
+resolver. A single pass now checks and slices together. Under host load the
+forty-round minima were 1644 us, 1631 us, and 1653 us before, and 1584 us,
+1591 us, and 1590 us after. Together the 8623 us baseline is now 5.43x
+faster. The remaining profile is spread across the field-increment
+statements, the constructor arguments, and intern-pool setup.
