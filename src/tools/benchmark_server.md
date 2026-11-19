@@ -874,3 +874,13 @@ completion minima measured 43.6 us and 43.6 us before and 41.8 us and 41.8 us
 after; the union completion minima measured 57.1 us and 56.3 us before and
 55.8 us and 54.6 us after. The 512-field workload stayed within run-to-run
 variation.
+
+Wide field lists built every completion item from a literal, writing all
+464 bytes of `completion.Item` including the unused optional fields. Reserved
+unique-label slots are now zeroed in one memset and field items write only
+label, kind, and detail; a completion-suite test pins the zeroed bytes to the
+item defaults. The 2048-field constructor field completion minima measured
+41.1 us and 40.9 us before and 35.1 us and 33.9 us after; the union
+completion minima measured 54.9 us and 54.6 us before and 50.5 us and 51.3 us
+after. The global and 512-field workloads stayed within run-to-run variation.
+The completion suite is now at 727 pass / 2 known failures (729 total).
