@@ -229,7 +229,13 @@ const GeneratedContainerIdentity = struct {
             if (a.interned_names != null and b.interned_names != null) {
                 if (!std.mem.eql(InternPool.String, a.interned_names.?, b.interned_names.?)) return false;
             } else for (a.names, b.names) |left, right| if (!std.mem.eql(u8, left, right)) return false;
-            for (a.types, b.types) |left, right| if (!left.*.eql(right.*)) return false;
+            for (a.types, b.types) |left, right| {
+                if (left.data == .ip_index and right.data == .ip_index) {
+                    if (left.is_type_val != right.is_type_val or
+                        left.data.ip_index.type != right.data.ip_index.type or
+                        left.data.ip_index.index != right.data.ip_index.index) return false;
+                } else if (!left.*.eql(right.*)) return false;
+            }
             if (!std.mem.eql(u16, a.alignments, b.alignments) or
                 !std.mem.eql(bool, a.comptime_fields, b.comptime_fields) or
                 !std.mem.eql(InternPool.Index, a.enum_values, b.enum_values)) return false;
@@ -239,7 +245,13 @@ const GeneratedContainerIdentity = struct {
             }
             for (a.field_sources, b.field_sources) |left, right| {
                 if ((left == null) != (right == null)) return false;
-                if (left) |token| if (!token.eql(right.?)) return false;
+                if (left) |token| {
+                    const other = right.?;
+                    if (token.token != other.token) return false;
+                    // The same handle always has the same URI; skip the string
+                    // comparison for entries from one document.
+                    if (token.handle != other.handle and !token.handle.uri.eql(other.handle.uri)) return false;
+                }
             }
             return true;
         }
