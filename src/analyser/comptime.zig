@@ -2407,7 +2407,7 @@ pub const Interpreter = struct {
             const comptime_default: ?Type = if (position) |p| blk: {
                 const generated = generated_fields.?[p];
                 break :blk if (generated.is_comptime) generated.defaultValue() else null;
-            } else if (try self.containerHasComptimeFields(destination))
+            } else if (try self.containerHasComptimeFields(&destination))
                 try self.comptimeFieldDefault(destination, name)
             else
                 null;
@@ -2505,8 +2505,12 @@ pub const Interpreter = struct {
 
     /// Whether the container declares any `comptime` fields. Answers are
     /// cached per container because wide generated bodies write every field.
-    fn containerHasComptimeFields(self: *Interpreter, destination: Type) Error!bool {
-        const key: ComptimeContainerKey = if (destination.ipIndex()) |index|
+    fn containerHasComptimeFields(self: *Interpreter, destination: *const Type) Error!bool {
+        const ip_index = switch (destination.data) {
+            .ip_index => |payload| payload.index,
+            else => null,
+        };
+        const key: ComptimeContainerKey = if (ip_index) |index|
             .{ .ip = index }
         else if (destination.data == .container)
             .{ .scope = destination.data.container.scope_handle }
@@ -2522,7 +2526,7 @@ pub const Interpreter = struct {
             return cached;
         }
         const result: bool = blk: {
-            if (destination.ipIndex()) |index| {
+            if (ip_index) |index| {
                 if (self.analyser.generated_struct_fields.get(index)) |fields| {
                     for (fields) |field| if (field.is_comptime) break :blk true;
                     break :blk false;
@@ -5559,7 +5563,13 @@ pub const Interpreter = struct {
         value: Type,
     ) Error!bool {
         const stored = target.storage.value;
-        const destination = try stored.typeOf(self.analyser);
+        var destination_buffer: Type = undefined;
+        const destination: *const Type = if (stored.data == .comptime_value)
+            &stored.data.comptime_value.ty
+        else blk: {
+            destination_buffer = try stored.typeOf(self.analyser);
+            break :blk &destination_buffer;
+        };
         if (self.generatedFieldInfoAt(destination, stored, field_name, position)) |info| {
             if (info.is_comptime) {
                 const default = info.default_value orelse return false;
@@ -5569,7 +5579,7 @@ pub const Interpreter = struct {
             // Source-declared structs still need the comptime-field check, but
             // the position is enough for the write itself.
             if (try self.containerHasComptimeFields(destination)) {
-                if (try self.comptimeFieldDefault(destination, field_name)) |default| {
+                if (try self.comptimeFieldDefault(destination.*, field_name)) |default| {
                     return value.eql(default);
                 }
             }
@@ -5583,12 +5593,15 @@ pub const Interpreter = struct {
     /// identifies the field metadata.
     fn generatedFieldInfoAt(
         self: *Interpreter,
-        destination: Type,
+        destination: *const Type,
         stored: Type,
         field_name: []const u8,
         position: usize,
     ) ?Analyser.GeneratedFieldInfo {
-        const type_index = destination.ipIndex() orelse return null;
+        const type_index = switch (destination.data) {
+            .ip_index => |payload| payload.index orelse return null,
+            else => return null,
+        };
         // Without generated metadata the name lookup below would repeat this
         // same miss, which source structs hit on every write.
         const fields = self.analyser.generated_struct_fields.get(type_index) orelse return null;
@@ -5605,7 +5618,7 @@ pub const Interpreter = struct {
                 .is_comptime = field.is_comptime,
             };
         }
-        return self.analyser.generatedFieldInfo(destination, field_name);
+        return self.analyser.generatedFieldInfo(destination.*, field_name);
     }
 
     fn writeReferenceInner(
