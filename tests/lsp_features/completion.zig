@@ -29638,3 +29638,29 @@ fn searchCompletionItemWithLabel(completion_list: types.completion.List, label: 
 
     return error.MissingCompletionItem;
 }
+
+test "zeroed completion item matches default field values" {
+    // Wide field lists reserve zeroed item slots and write only label, kind,
+    // and detail. All-zero bytes must therefore decode as the field defaults.
+    var raw: types.completion.Item = undefined;
+    @memset(std.mem.sliceAsBytes(@as([*]types.completion.Item, @ptrCast(&raw))[0..1]), 0);
+    try std.testing.expectEqual(@as(usize, 0), raw.label.len);
+    try std.testing.expect(raw.labelDetails == null);
+    try std.testing.expect(raw.kind == null);
+    try std.testing.expect(raw.tags == null);
+    try std.testing.expect(raw.detail == null);
+    try std.testing.expect(raw.documentation == null);
+    try std.testing.expect(raw.deprecated == null);
+    try std.testing.expect(raw.preselect == null);
+    try std.testing.expect(raw.sortText == null);
+    try std.testing.expect(raw.filterText == null);
+    try std.testing.expect(raw.insertText == null);
+    try std.testing.expect(raw.insertTextFormat == null);
+    try std.testing.expect(raw.insertTextMode == null);
+    try std.testing.expect(raw.textEdit == null);
+    try std.testing.expect(raw.textEditText == null);
+    try std.testing.expect(raw.additionalTextEdits == null);
+    try std.testing.expect(raw.commitCharacters == null);
+    try std.testing.expect(raw.command == null);
+    try std.testing.expect(raw.data == null);
+}

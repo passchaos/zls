@@ -50,7 +50,12 @@ fn ensureFieldCapacity(completions: *Completions, arena: std.mem.Allocator, coun
 /// wide generated-field loops do not copy a large temporary item.
 fn appendFieldCompletion(completions: *Completions, unique: bool, label: []const u8, detail: ?[]const u8) void {
     if (unique) {
-        completions.addOneUniqueAssumeCapacity().* = .{ .label = label, .kind = .Field, .detail = detail };
+        // Unique field slots were zeroed when reserved; write only the fields
+        // this item uses instead of a full `Item` literal.
+        const slot = completions.addOneUniqueAssumeCapacity();
+        slot.label = label;
+        slot.kind = .Field;
+        slot.detail = detail;
     } else {
         completions.appendAssumeCapacity(.{ .label = label, .kind = .Field, .detail = detail });
     }

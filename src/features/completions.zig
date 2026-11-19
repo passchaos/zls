@@ -118,13 +118,17 @@ pub const Completions = struct {
 
     /// Reserve item slots for labels that are unique within the list. The
     /// label index stays untouched, so a wide unique list never allocates it;
-    /// queries rebuild the index on demand.
+    /// queries rebuild the index on demand. The reserved slots are zeroed so
+    /// field items can fill only their three used fields.
     pub fn ensureUnusedCapacityUnique(
         completions: *Completions,
         allocator: std.mem.Allocator,
         additional_count: usize,
     ) !void {
         try ensureItemCapacity(&completions.items_list, allocator, additional_count);
+        const list = &completions.items_list;
+        const start = list.items.len;
+        @memset(std.mem.sliceAsBytes(list.allocatedSlice()[start..][0..additional_count]), 0);
     }
 
     pub fn append(
