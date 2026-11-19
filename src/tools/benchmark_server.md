@@ -1015,3 +1015,9 @@ unit tests call with a hand-built handle whose store pointer is undefined;
 three `DocumentStore` tests segfaulted in the full suite. The bump now runs
 at the store-backed refresh call site, and a full `zig build test` passes
 with only the three known failures (1359/1362).
+
+The interpreter's literal fast path (a stack check for repeated number
+literals) is now inlined into the compound assignment statement. The
+512-field source-struct minima measured 196.9 us and 198.3 us before and
+195.8 us and 195.5 us after (medians 201.3/200.9 us to 198.5/197.6 us). The
+constructor, global, and union workloads stayed within run-to-run variation.
