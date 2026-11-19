@@ -17,6 +17,7 @@ pub const message_arena = @import("message_arena.zig");
 pub const offsets = @import("offsets.zig");
 pub const print_ast = @import("print_ast.zig");
 pub const response_buffer = @import("response_buffer.zig");
+pub const response_writer = @import("response_writer.zig");
 pub const Server = @import("Server.zig");
 pub const snippets = @import("snippets.zig");
 pub const testing = @import("testing.zig");

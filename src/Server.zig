@@ -17,6 +17,7 @@ const Analyser = @import("analysis.zig");
 const offsets = @import("offsets.zig");
 const message_arena = @import("message_arena.zig");
 const response_buffer = @import("response_buffer.zig");
+const response_writer = @import("response_writer.zig");
 const tracy = @import("tracy");
 const diff = @import("diff.zig");
 const Uri = @import("Uri.zig");
@@ -175,34 +176,34 @@ fn sendToClientResponse(server: *Server, id: lsp.JsonRPCMessage.ID, result: anyt
     // TODO validate result type
 
     if (@TypeOf(result) == ?types.completion.Result) {
-        if (try response_buffer.completionResponseStringify(server.allocator, id, result)) |message_stringified| {
+        if (try response_writer.completionResponseStringify(server.allocator, id, result)) |message_stringified| {
             return try sendSerializedToClient(server, message_stringified);
         }
     }
     if (@TypeOf(result) == ?types.workspace.Symbol.Result) {
-        if (try response_buffer.workspaceSymbolResponseStringify(server.allocator, id, result)) |message_stringified| {
+        if (try response_writer.workspaceSymbolResponseStringify(server.allocator, id, result)) |message_stringified| {
             return try sendSerializedToClient(server, message_stringified);
         }
     }
     if (@TypeOf(result) == ?[]types.TextEdit) {
-        const message_stringified = try response_buffer.textEditsResponseStringify(server.allocator, id, result);
+        const message_stringified = try response_writer.textEditsResponseStringify(server.allocator, id, result);
         return try sendSerializedToClient(server, message_stringified);
     }
     if (@TypeOf(result) == ?types.semantic_tokens.Result) {
-        const message_stringified = try response_buffer.semanticTokensResponseStringify(server.allocator, id, result);
+        const message_stringified = try response_writer.semanticTokensResponseStringify(server.allocator, id, result);
         return try sendSerializedToClient(server, message_stringified);
     }
     if (@TypeOf(result) == ?types.WorkspaceEdit) {
-        if (try response_buffer.workspaceEditResponseStringify(server.allocator, id, result)) |message_stringified| {
+        if (try response_writer.workspaceEditResponseStringify(server.allocator, id, result)) |message_stringified| {
             return try sendSerializedToClient(server, message_stringified);
         }
     }
     if (@TypeOf(result) == ?[]types.Location) {
-        const message_stringified = try response_buffer.locationResponseStringify(server.allocator, id, result);
+        const message_stringified = try response_writer.locationResponseStringify(server.allocator, id, result);
         return try sendSerializedToClient(server, message_stringified);
     }
     if (@TypeOf(result) == ?[]types.DocumentHighlight) {
-        const message_stringified = try response_buffer.highlightResponseStringify(server.allocator, id, result);
+        const message_stringified = try response_writer.highlightResponseStringify(server.allocator, id, result);
         return try sendSerializedToClient(server, message_stringified);
     }
 

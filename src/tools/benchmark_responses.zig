@@ -520,7 +520,7 @@ const WorkspaceSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.workspaceSymbolCapacityHint(response.result_or_error.result),
             ),
-            .manual => (try zls.response_buffer.workspaceSymbolResponseStringify(
+            .manual => (try zls.response_writer.workspaceSymbolResponseStringify(
                 allocator,
                 .{ .number = 1 },
                 response.result_or_error.result,
@@ -542,7 +542,7 @@ const LocationSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
-            .manual => try zls.response_buffer.locationResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
+            .manual => try zls.response_writer.locationResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };
@@ -560,7 +560,7 @@ const HighlightSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
-            .manual => try zls.response_buffer.highlightResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
+            .manual => try zls.response_writer.highlightResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };
@@ -578,7 +578,7 @@ const WorkspaceEditSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
-            .manual => (try zls.response_buffer.workspaceEditResponseStringify(
+            .manual => (try zls.response_writer.workspaceEditResponseStringify(
                 allocator,
                 .{ .number = 1 },
                 response.result_or_error.result,
@@ -600,7 +600,7 @@ const CompletionSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
-            .manual => (try zls.response_buffer.completionResponseStringify(
+            .manual => (try zls.response_writer.completionResponseStringify(
                 allocator,
                 .{ .number = 1 },
                 response.result_or_error.result,
@@ -617,7 +617,7 @@ const TextEditsSerialization = struct {
             .standard => try std.json.Stringify.valueAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
             .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
             .capacity_hint => unreachable,
-            .manual => try zls.response_buffer.textEditsResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
+            .manual => try zls.response_writer.textEditsResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };
@@ -630,7 +630,7 @@ const SemanticTokensSerialization = struct {
             .standard => try std.json.Stringify.valueAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
             .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
             .capacity_hint => unreachable,
-            .manual => try zls.response_buffer.semanticTokensResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
+            .manual => try zls.response_writer.semanticTokensResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };
@@ -643,7 +643,7 @@ const DiagnosticSerialization = struct {
             .standard => try std.json.Stringify.valueAlloc(allocator, notification, .{ .emit_null_optional_fields = false }),
             .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, notification, .{ .emit_null_optional_fields = false }),
             .capacity_hint => unreachable,
-            .manual => (try zls.response_buffer.diagnosticNotificationStringify(allocator, notification.params.?)) orelse unreachable,
+            .manual => (try zls.response_writer.diagnosticNotificationStringify(allocator, notification.params.?)) orelse unreachable,
         };
     }
 };

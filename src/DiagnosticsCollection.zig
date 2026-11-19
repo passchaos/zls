@@ -3,6 +3,7 @@ const lsp = @import("lsp");
 const tracy = @import("tracy");
 const offsets = @import("offsets.zig");
 const response_buffer = @import("response_buffer.zig");
+const response_writer = @import("response_writer.zig");
 const Uri = @import("Uri.zig");
 
 io: std.Io,
@@ -290,7 +291,7 @@ pub fn publishDiagnostics(collection: *DiagnosticsCollection) (std.mem.Allocator
                 .diagnostics = diagnostics.items,
             };
             // TODO make the diagnostics serializable without requiring the mutex to be locked
-            break :blk (try response_buffer.diagnosticNotificationStringify(collection.allocator, params)) orelse fallback: {
+            break :blk (try response_writer.diagnosticNotificationStringify(collection.allocator, params)) orelse fallback: {
                 const notification: lsp.TypedJsonRPCNotification(lsp.types.publish_diagnostics.Params) = .{
                     .method = "textDocument/publishDiagnostics",
                     .params = params,
