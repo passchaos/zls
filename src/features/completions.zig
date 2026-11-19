@@ -933,8 +933,14 @@ fn prepareFunctionCompletion(builder: *Builder) Analyser.Error!PrepareFunctionCo
         if (!try completionExpectsFunctionValue(builder)) format = .snippet;
     }
 
-    const insert_range = offsets.locToRange(source, insert_loc, builder.server.offset_encoding);
-    const replace_range = offsets.locToRange(source, replace_loc, builder.server.offset_encoding);
+    const insert_range = if (builder.orig_handle.line_starts) |line_starts|
+        offsets.locToRangeIndexed(line_starts, source, insert_loc, builder.server.offset_encoding)
+    else
+        offsets.locToRange(source, insert_loc, builder.server.offset_encoding);
+    const replace_range = if (builder.orig_handle.line_starts) |line_starts|
+        offsets.locToRangeIndexed(line_starts, source, replace_loc, builder.server.offset_encoding)
+    else
+        offsets.locToRange(source, replace_loc, builder.server.offset_encoding);
     const partial_call = if (builder.use_snippets and
         builder.server.config_manager.config.enable_argument_placeholders and
         format == .only_name and
@@ -1606,8 +1612,14 @@ fn completeFileSystemStringLiteral(builder: *Builder, pos_context: Analyser.Posi
     const insert_loc: offsets.Loc = .{ .start = after_separator_index, .end = builder.source_index };
     const replace_loc: offsets.Loc = .{ .start = after_separator_index, .end = next_separator_index orelse string_content_loc.end };
 
-    const insert_range = offsets.locToRange(source, insert_loc, builder.server.offset_encoding);
-    const replace_range = offsets.locToRange(source, replace_loc, builder.server.offset_encoding);
+    const insert_range = if (builder.orig_handle.line_starts) |line_starts|
+        offsets.locToRangeIndexed(line_starts, source, insert_loc, builder.server.offset_encoding)
+    else
+        offsets.locToRange(source, insert_loc, builder.server.offset_encoding);
+    const replace_range = if (builder.orig_handle.line_starts) |line_starts|
+        offsets.locToRangeIndexed(line_starts, source, replace_loc, builder.server.offset_encoding)
+    else
+        offsets.locToRange(source, replace_loc, builder.server.offset_encoding);
 
     if (pos_context == .import_string_literal) {
         try builder.completions.ensureUnusedCapacity(builder.arena, 2);
@@ -1882,8 +1894,12 @@ fn completionAtIndexInternal(
 
     const identifier_loc = prepareCompletionLoc(&handle.tree, source_index);
     // Both edits start at the identifier; convert the position once instead
-    // of scanning the document prefix twice.
-    const start_position = offsets.indexToPosition(source, identifier_loc.start, server.offset_encoding);
+    // of scanning the document prefix twice. Snapshot handles carry a line
+    // index so the conversion does not scan the document at all.
+    const start_position = if (handle.line_starts) |line_starts|
+        offsets.indexToPositionIndexed(line_starts, source, identifier_loc.start, server.offset_encoding)
+    else
+        offsets.indexToPosition(source, identifier_loc.start, server.offset_encoding);
     const insert_range: types.Range = .{
         .start = start_position,
         .end = offsets.advancePosition(source, start_position, identifier_loc.start, source_index, server.offset_encoding),
@@ -1931,12 +1947,13 @@ fn completionWithIdentifierSnapshot(
 
     var snapshot = DocumentStore.Handle.initAnalysisSnapshot(handle, cache.tree);
     snapshot.document_scope_override = &cache.scope;
+    snapshot.line_starts = cache.line_starts;
     defer snapshot.deinitAnalysisSnapshot(server.allocator);
     var analyser = server.initAnalyser(arena, &snapshot);
     defer analyser.deinit();
 
     const result = try completionAtIndexInternal(server, &analyser, arena, &snapshot, source_index + recovery.identifier_placeholder.len, true) orelse return null;
-    recovery.restoreIdentifierRanges(@constCast(result.items), offsets.indexToPosition(handle.tree.source, source_index, server.offset_encoding));
+    recovery.restoreIdentifierRanges(@constCast(result.items), offsets.indexToPositionIndexed(cache.line_starts, cache.source, source_index, server.offset_encoding));
     return result;
 }
 
@@ -1963,6 +1980,7 @@ fn cachedSnapshotTree(
         }
         cache.tree.deinit(server.allocator);
         server.allocator.free(cache.source);
+        server.allocator.free(cache.line_starts);
         cache.scope.deinit(server.allocator);
         cache_ptr.* = null;
     }
@@ -1977,12 +1995,18 @@ fn cachedSnapshotTree(
             break :blk try server.allocator.dupeZ(u8, built);
         },
     };
+    const line_starts = offsets.lineStarts(server.allocator, source) catch |err| {
+        server.allocator.free(source);
+        return err;
+    };
     var tree = Ast.parse(server.allocator, source, .zig) catch |err| {
+        server.allocator.free(line_starts);
         server.allocator.free(source);
         return err;
     };
     if (reject_errors and tree.errors.len != 0) {
         tree.deinit(server.allocator);
+        server.allocator.free(line_starts);
         server.allocator.free(source);
         return null;
     }
@@ -1992,6 +2016,7 @@ fn cachedSnapshotTree(
         .source_hash = source_hash,
         .source = source,
         .tree = tree,
+        .line_starts = line_starts,
     };
     return &cache_ptr.*.?;
 }
@@ -2009,6 +2034,7 @@ fn completionWithPrefixSnapshot(
 
     var prefix_handle = DocumentStore.Handle.initAnalysisSnapshot(handle, prefix_cache.tree);
     prefix_handle.document_scope_override = &prefix_cache.scope;
+    prefix_handle.line_starts = prefix_cache.line_starts;
     defer prefix_handle.deinitAnalysisSnapshot(server.allocator);
     var prefix_analyser = server.initAnalyser(arena, &prefix_handle);
     defer prefix_analyser.deinit();

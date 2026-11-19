@@ -266,6 +266,8 @@ pub const Handle = struct {
     /// When set, `getDocumentScope` uses this shared lazy instead of the
     /// handle-local one. Snapshot handles point at the cached tree's scope.
     document_scope_override: ?*DocumentScopeLazy = null,
+    /// Line index for `tree.source` when it is shared with a cached snapshot.
+    line_starts: ?[]const usize = null,
     trigram_store: Lazy(TrigramStore, TrigramStoreContext) = .unset,
 
     /// private field

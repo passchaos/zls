@@ -72,6 +72,8 @@ pub const CompletionSnapshotCache = struct {
     /// The recovery source owns the bytes `tree.source` points into.
     source: [:0]const u8,
     tree: std.zig.Ast,
+    /// Line index of `source`, shared by every request that reuses it.
+    line_starts: []const usize = &.{},
     /// Document scope of `tree`, shared by every request that reuses it.
     scope: DocumentStore.Handle.DocumentScopeLazy = .unset,
 };
@@ -1800,6 +1802,7 @@ pub fn destroy(server: *Server) void {
         if (cache_ptr.*) |*cache| {
             cache.tree.deinit(server.allocator);
             server.allocator.free(cache.source);
+            server.allocator.free(cache.line_starts);
             cache.scope.deinit(server.allocator);
         }
     }

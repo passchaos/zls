@@ -22,6 +22,38 @@ pub fn indexToPosition(text: []const u8, index: usize, encoding: Encoding) Posit
     return advancePosition(text, .{ .line = 0, .character = 0 }, 0, index, encoding);
 }
 
+/// Byte offsets of every line start, beginning with zero.
+pub fn lineStarts(allocator: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const usize {
+    var starts: std.ArrayListUnmanaged(usize) = .empty;
+    errdefer starts.deinit(allocator);
+    try starts.append(allocator, 0);
+    var index: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, text, index, '\n')) |newline| {
+        index = newline + 1;
+        try starts.append(allocator, index);
+    }
+    return starts.toOwnedSlice(allocator);
+}
+
+/// Like `indexToPosition`, but finds the line with a binary search over a
+/// precomputed line index instead of scanning the document prefix.
+pub fn indexToPositionIndexed(
+    line_starts: []const usize,
+    text: []const u8,
+    index: usize,
+    encoding: Encoding,
+) Position {
+    if (line_starts.len == 0) return indexToPosition(text, index, encoding);
+    var low: usize = 0;
+    var high: usize = line_starts.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (line_starts[middle] <= index) low = middle + 1 else high = middle;
+    }
+    const line = low - 1;
+    return advancePosition(text, .{ .line = @intCast(line), .character = 0 }, line_starts[line], index, encoding);
+}
+
 /// Converts an LSP position to a byte index while counting newline blocks in
 /// parallel. Out-of-range lines and characters retain the lsp-kit clamping
 /// behavior.
@@ -67,6 +99,16 @@ pub const locToSlice = offsets.locToSlice;
 pub fn locToRange(text: []const u8, loc: Loc, encoding: Encoding) Range {
     std.debug.assert(loc.start <= loc.end and loc.end <= text.len);
     const start = indexToPosition(text, loc.start, encoding);
+    return .{
+        .start = start,
+        .end = advancePosition(text, start, loc.start, loc.end, encoding),
+    };
+}
+
+/// Like `locToRange`, but uses a precomputed line index for the start.
+pub fn locToRangeIndexed(line_starts: []const usize, text: []const u8, loc: Loc, encoding: Encoding) Range {
+    std.debug.assert(loc.start <= loc.end and loc.end <= text.len);
+    const start = indexToPositionIndexed(line_starts, text, loc.start, encoding);
     return .{
         .start = start,
         .end = advancePosition(text, start, loc.start, loc.end, encoding),
@@ -1370,3 +1412,18 @@ comptime {
 
 
 
+
+test "indexToPositionIndexed matches indexToPosition" {
+    const text = "first\nsecond\n\nthird\xC2\xB6\n\xF0\x9F\xA0\x81four\r\nlast\n";
+    const starts = try lineStarts(std.testing.allocator, text);
+    defer std.testing.allocator.free(starts);
+    var index: usize = 0;
+    while (index <= text.len) : (index += 1) {
+        for ([_]Encoding{ .@"utf-8", .@"utf-16", .@"utf-32" }) |encoding| {
+            try std.testing.expectEqual(
+                indexToPosition(text, index, encoding),
+                indexToPositionIndexed(starts, text, index, encoding),
+            );
+        }
+    }
+}
