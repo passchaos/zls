@@ -153,7 +153,7 @@ pub fn dotCompletions(
                         last_type = field.ty;
                         last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
                     }
-                    break :blk try std.fmt.allocPrint(arena, "{s}: {s}", .{ strings.raw, last_type_text });
+                    break :blk try fieldDetail(arena, strings.raw, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: {f}", .{ strings.raw, fmtFieldDetail(ip, field) });
                 completions.appendAssumeCapacity(.{
                     .label = strings.label,
@@ -193,7 +193,7 @@ pub fn dotCompletions(
                         last_type = field.ty;
                         last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
                     }
-                    break :blk try std.fmt.allocPrint(arena, "{s}: {s}", .{ strings.label, last_type_text });
+                    break :blk try fieldDetail(arena, strings.label, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: align({d}) {f}", .{ strings.label, field.alignment, field.ty.fmt(ip) });
                 completions.appendAssumeCapacity(.{
                     .label = strings.label,
