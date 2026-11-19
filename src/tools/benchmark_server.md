@@ -492,3 +492,9 @@ types is now formatted once and reused. The 2048-field constructor field
 completion measured 604.3 us and 605.8 us before and 589.2 us and 591.9 us
 after; the generated `@Struct` and global completion workloads stayed within
 run-to-run variation.
+
+Generated struct completions also overwrote each field detail by formatting
+the field type again, once per field. Equal interned types now share one
+formatted string. The 2048-field constructor field completion measured 591.0
+us and 599.3 us before and 546.8 us and 563.2 us after. The generated
+`@Struct` workload stayed within run-to-run variation.
