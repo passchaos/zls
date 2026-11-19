@@ -430,3 +430,12 @@ before and 1035.9 us and 1038.2 us after; the global completion over the same
 source measured 1593.8 us and 1580.4 us before and 1525.7 us and 1530.4 us
 after. The 2048-field generated `@Struct` workload measured 590.8 us and
 584.8 us before and 575.7 us and 574.3 us after.
+
+The widest remaining safe-build cost in field completions is the completion
+item buffer itself: `Completions.ensureUnusedCapacity` reserves one entry per
+field and `Allocator.alloc` poisons the whole buffer, which is about 500 KiB
+for 2048 items and a third of that request. An allocator wrapper cannot skip
+it because the poison happens in `Allocator.alloc` after the vtable call, and
+storing items behind pointers would force a copy when the response is
+assembled. Removing it needs a custom item container or a build that does not
+poison undefined memory.
