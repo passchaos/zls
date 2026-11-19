@@ -830,6 +830,14 @@ pub const Interpreter = struct {
     /// variable in a wide generated body. The enclosing scope disambiguates
     /// shadowing, so the result is stable for the interpreter's lifetime.
     cell_declarations: std.HashMapUnmanaged(CellDeclarationKey, ?CellDeclaration, CellDeclarationKey.Context, 80) = .empty,
+    /// The last resolved local declaration. Consecutive statements resolve the
+    /// same variable name in the same scope.
+    last_cell_decl: ?struct {
+        handle: *Handle,
+        scope: Analyser.Scope.Index,
+        name: []const u8,
+        value: ?CellDeclaration,
+    } = null,
     /// Whether a container declares any `comptime` fields. Most wide structs
     /// have none, which lets field writes skip the per-field default lookup.
     container_comptime_fields: std.HashMapUnmanaged(ComptimeContainerKey, bool, ComptimeContainerKey.Context, 80) = .empty,
@@ -4836,22 +4844,40 @@ pub const Interpreter = struct {
         const source_index = tree.tokenStart(token);
         const scope_info = try self.scopeAt(handle, source_index);
         const key: CellDeclarationKey = .{ .handle = handle, .scope = scope_info.scope, .name = name };
-        const decl = (if (self.cell_declarations.get(key)) |cached| cached else cached: {
-            const found = try self.analyser.lookupSymbolGlobalFromScope(
-                handle,
-                scope_info.document_scope,
-                scope_info.scope,
-                name,
-                source_index,
-            );
-            const entry: ?CellDeclaration = if (found) |decl|
-                .{ .decl = decl, .token = decl.nameToken() }
-            else
-                null;
-            try self.cell_declarations.put(self.analyser.arena, key, entry);
-            break :cached entry;
-        }) orelse return null;
-        return self.cells.get(.{ .handle = decl.decl.handle, .token = decl.token });
+        const decl: ?CellDeclaration = blk: {
+            // A loop body resolves the same variable through a different
+            // identifier node on every iteration; the previous declaration
+            // usually applies without hashing the key again.
+            if (self.last_cell_decl) |last| {
+                if (last.handle == handle and last.scope == scope_info.scope and
+                    std.mem.eql(u8, last.name, name))
+                    break :blk last.value;
+            }
+            const found = (if (self.cell_declarations.get(key)) |cached| cached else cached: {
+                const lookup = try self.analyser.lookupSymbolGlobalFromScope(
+                    handle,
+                    scope_info.document_scope,
+                    scope_info.scope,
+                    name,
+                    source_index,
+                );
+                const entry: ?CellDeclaration = if (lookup) |declaration|
+                    .{ .decl = declaration, .token = declaration.nameToken() }
+                else
+                    null;
+                try self.cell_declarations.put(self.analyser.arena, key, entry);
+                break :cached entry;
+            });
+            self.last_cell_decl = .{
+                .handle = handle,
+                .scope = scope_info.scope,
+                .name = name,
+                .value = found,
+            };
+            break :blk found;
+        };
+        const declaration = decl orelse return null;
+        return self.cells.get(.{ .handle = declaration.decl.handle, .token = declaration.token });
     }
 
     pub fn read(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?Type {
