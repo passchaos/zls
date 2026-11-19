@@ -1238,24 +1238,48 @@ fn writeFieldDetail(buffer: []u8, offset: usize, name: []const u8, type_text: []
     return at + type_text.len;
 }
 
-fn generateSortText(allocator: std.mem.Allocator, score: usize, label: []const u8) ![]const u8 {
-    // Wide completions generate one sort text per item; format the number on
-    // the stack and copy both parts instead of going through the writer.
-    var score_buffer: [20]u8 = undefined;
-    var score_text: []const u8 = undefined;
+fn sortTextLength(score: usize, label: []const u8) usize {
+    return (if (score < 10) 1 else decimalDigits(@intCast(score))) + 1 + label.len;
+}
+
+fn writeSortText(text: []u8, score: usize, label: []const u8) void {
+    var at: usize = 0;
     if (score < 10) {
         // Scores are kind ranks; nearly every item has a single digit.
-        score_buffer[0] = '0' + @as(u8, @intCast(score));
-        score_text = score_buffer[0..1];
+        text[at] = '0' + @as(u8, @intCast(score));
+        at += 1;
     } else {
-        score_text = std.fmt.bufPrint(&score_buffer, "{d}", .{score}) catch unreachable;
+        const digits = std.fmt.bufPrint(text[at..], "{d}", .{score}) catch unreachable;
+        at += digits.len;
     }
-    const text = try allocator.alloc(u8, score_text.len + 1 + label.len);
-    @memcpy(text[0..score_text.len], score_text);
-    text[score_text.len] = '_';
-    @memcpy(text[score_text.len + 1 ..], label);
+    text[at] = '_';
+    at += 1;
+    @memcpy(text[at..][0..label.len], label);
+}
+
+fn generateSortText(allocator: std.mem.Allocator, score: usize, label: []const u8) ![]const u8 {
+    const text = try allocator.alloc(u8, sortTextLength(score, label));
+    writeSortText(text, score, label);
     return text;
 }
+
+/// Bump-allocates sort texts for wide completion lists in a few large chunks
+/// instead of one allocation per item.
+const SortTextBuffer = struct {
+    allocator: std.mem.Allocator,
+    chunk: []u8 = &.{},
+    used: usize = 0,
+
+    fn reserve(buffer: *SortTextBuffer, len: usize) ![]u8 {
+        if (buffer.chunk.len - buffer.used < len) {
+            buffer.chunk = try buffer.allocator.alloc(u8, @max(len, 1024));
+            buffer.used = 0;
+        }
+        const slice = buffer.chunk[buffer.used..][0..len];
+        buffer.used += len;
+        return slice;
+    }
+};
 
 fn collectUsedMembersSet(builder: *Builder, likely: EnumLiteralContext.Likely, dot_token_index: Ast.TokenIndex) error{OutOfMemory}!std.BufSet {
     const tracy_zone = tracy.trace(@src());
@@ -1860,6 +1884,7 @@ fn completionAtIndexInternal(
     const insert_range = offsets.locToRange(source, .{ .start = identifier_loc.start, .end = source_index }, server.offset_encoding);
     const replace_range = offsets.locToRange(source, .{ .start = identifier_loc.start, .end = identifier_loc.end }, server.offset_encoding);
 
+    var sort_text_buffer: SortTextBuffer = .{ .allocator = arena };
     for (completions) |*item| {
         if (item.textEdit == null) {
             item.textEdit = createTextEdit(&builder, .{ .newText = item.insertText orelse item.label, .insert = insert_range, .replace = replace_range });
@@ -1876,7 +1901,9 @@ fn completionAtIndexInternal(
 
         if (item.sortText == null) {
             const score = itemSortScore(item);
-            item.sortText = try generateSortText(arena, score, item.label);
+            const text = try sort_text_buffer.reserve(sortTextLength(score, item.label));
+            writeSortText(text, score, item.label);
+            item.sortText = text;
         }
     }
 
