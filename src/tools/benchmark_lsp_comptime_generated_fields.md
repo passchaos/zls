@@ -425,3 +425,14 @@ minimum. Process peak resident memory remained about 29.5 MiB.
 
 Validation: the completion suite is at 727 pass / 2 known failures and the
 comptime suite at 528 pass / 3 known failures.
+
+Interpreted type-function results are now cached as well: source containers
+are stored by declaration scope and captured token bindings, and the static
+fallback caches container results with no captured display state. The same
+1024-field source, warmups, and 50 measured requests were used. Three runs
+measured minima of 23.08 us, 24.92 us, and 36.29 us (medians 36.60 us,
+36.50 us, and 52.44 us), down from the previous 190.29 us minimum and
+194.83 us median. Against the original `a4b4b06d` baseline of 19143.72 us,
+the 1024-field case is now 829x faster by minimum. The completion suite stays at 727 pass / 2 known failures
+and the comptime suite at 528 pass / 3 known failures; the full suite passes
+1359/1362 with the three known failures.
