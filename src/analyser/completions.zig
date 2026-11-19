@@ -48,8 +48,11 @@ pub fn dotCompletions(
     /// Set when the produced labels are unique within the whole list, which
     /// lets the label index be rebuilt lazily instead of on every append.
     unique_labels: bool,
-) error{OutOfMemory}!void {
+) error{OutOfMemory}!bool {
     std.debug.assert(index != .none);
+    // Set when one item was appended per container field, in field order, so
+    // callers can pair generated fields with items without comparing labels.
+    var appended_fields_in_order = false;
 
     const val: InternPool.Index = index;
     const ty: InternPool.Index = ip.typeOf(index);
@@ -72,7 +75,7 @@ pub fn dotCompletions(
     switch (ip.indexToKey(inner_ty)) {
         .simple_type => |simple| switch (simple) {
             .type => {
-                if (val == .none) return;
+                if (val == .none) return false;
 
                 const namespace = ip.getNamespace(val);
                 if (namespace != .none) {
@@ -155,6 +158,7 @@ pub fn dotCompletions(
         .struct_type => |struct_index| {
             const struct_info = ip.getStruct(struct_index);
             try completions.ensureUnusedCapacity(arena, struct_info.fields.count());
+            appended_fields_in_order = unique_labels;
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == struct_info.fields.count()) block else null
             else
@@ -192,6 +196,7 @@ pub fn dotCompletions(
         .enum_type => |enum_index| {
             const enum_info = ip.getEnum(enum_index);
             try completions.ensureUnusedCapacity(arena, enum_info.fields.count());
+            appended_fields_in_order = unique_labels;
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == enum_info.fields.count()) block else null
             else
@@ -211,6 +216,7 @@ pub fn dotCompletions(
         .union_type => |union_index| {
             const union_info = ip.getUnion(union_index);
             try completions.ensureUnusedCapacity(arena, union_info.fields.count());
+            appended_fields_in_order = unique_labels;
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == union_info.fields.count()) block else null
             else
@@ -279,6 +285,7 @@ pub fn dotCompletions(
         .unknown_value,
         => {},
     }
+    return appended_fields_in_order;
 }
 
 const FormatFieldDetail = struct {
@@ -535,7 +542,7 @@ fn testCompletion(
     const arena = arena_allocator.allocator();
     var completions: Completions = .empty;
 
-    try dotCompletions(arena, &completions, ip, index, false, false);
+    _ = try dotCompletions(arena, &completions, ip, index, false, false);
 
     try std.testing.expectEqualDeep(expected, completions.items());
 }

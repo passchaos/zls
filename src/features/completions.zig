@@ -300,7 +300,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
         .ip_index => |payload| {
             const generated = builder.analyser.generatedFields(payload.type);
             const first_item = builder.completions.count();
-            try analyser_completions.dotCompletions(
+            const appended_in_order = try analyser_completions.dotCompletions(
                 builder.arena,
                 &builder.completions,
                 builder.analyser.ip,
@@ -315,13 +315,12 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                 var last_type_text: []const u8 = &.{};
                 // A plain struct appends exactly one item per field, in field
                 // order, so the label index lookup can be skipped.
-                const zipped = builder.completions.count() - first_item == fields.len;
+                const zipped = appended_in_order and builder.completions.count() - first_item == fields.len;
                 for (fields, 0..) |field, index| {
-                    const item: ?*types.completion.Item = if (zipped) blk: {
-                        const candidate = &builder.completions.items()[first_item + index];
-                        if (!std.mem.eql(u8, candidate.label, field.name)) break :blk null;
-                        break :blk candidate;
-                    } else builder.completions.getPtr(builder.arena, field.name);
+                    const item: ?*types.completion.Item = if (zipped)
+                        &builder.completions.items()[first_item + index]
+                    else
+                        builder.completions.getPtr(builder.arena, field.name);
                     if (item) |found| {
                         const type_text = if (field.ty.ipIndex()) |type_index| blk: {
                             if (last_type) |cached_index| {
