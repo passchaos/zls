@@ -541,3 +541,15 @@ snapshot kind and reuses it while the document bytes and cursor index match.
 The 2048-field constructor global completion measured 1181.3 us and 1174.4 us
 before and 699.0 us and 690.3 us after. The field completion over the same
 source and the 512-field workload stayed within run-to-run variation.
+
+Every request created a fresh analyser, so a wide `@Struct` construct was
+re-interned on each completion request: the identity hash ran twice, a
+2048-field map was built, and a new struct was appended to the pool that was
+never freed. The pool now remembers generated structs by constructor identity
+hash and the per-request map reserves its slot with a precomputed hash, so a
+repeated analysis reuses the interned struct and skips the field map. The
+2048-field constructor field completion measured 533.4 us before and 495.2 us
+after; the global completion over the same source measured 701.2 us before and
+619.1 us after; the generated `@Struct` workload measured 501.9 us before and
+469.8 us after. Process peak resident memory for 3000 constructor field
+completion requests dropped from about 270 MiB to about 31 MiB.
