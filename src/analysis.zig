@@ -2048,6 +2048,12 @@ fn cacheGeneratedFieldIndex(
     fields: []const GeneratedField,
 ) error{OutOfMemory}!void {
     if (analyser.generated_field_indexes.contains(type_index)) return;
+    // Generated containers keep a persistent name index next to their name
+    // block; reuse it instead of rebuilding the map for every request.
+    if (analyser.ip.generatedFieldIndex(type_index)) |entry| {
+        try analyser.generated_field_indexes.put(analyser.gpa, type_index, entry.index);
+        return;
+    }
     const index = try FieldIndex.create(analyser.arena, fields);
     try analyser.generated_field_indexes.put(analyser.gpa, type_index, index);
 }
@@ -10423,6 +10429,7 @@ fn createComptimeStructType(
         try analyser.ip.putGeneratedStructByIdentity(identity_hash, struct_index);
     }
     const struct_type = try analyser.ip.get(.{ .struct_type = struct_index });
+    try analyser.ip.putGeneratedFieldNames(struct_type, analyser.ip.getStruct(struct_index).fields.keys());
     const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
@@ -10704,6 +10711,7 @@ fn createComptimeUnionType(
         try analyser.ip.putGeneratedUnionByIdentity(identity_hash, union_index);
     }
     const union_type = try analyser.ip.get(.{ .union_type = union_index });
+    try analyser.ip.putGeneratedFieldNames(union_type, analyser.ip.getUnion(union_index).fields.keys());
     const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
@@ -10956,7 +10964,9 @@ fn createComptimeEnumType(
         values = .empty;
         if (identity_hash) |hash| try analyser.ip.putGeneratedEnumByIdentity(hash, enum_index);
     }
-    const result = Type.fromIP(analyser, .type_type, try analyser.ip.get(.{ .enum_type = enum_index }));
+    const enum_type = try analyser.ip.get(.{ .enum_type = enum_index });
+    try analyser.ip.putGeneratedFieldNames(enum_type, analyser.ip.getEnum(enum_index).fields.keys());
+    const result = Type.fromIP(analyser, .type_type, enum_type);
     if (reserved) |gop| gop.value_ptr.* = result;
     committed = true;
     return result;

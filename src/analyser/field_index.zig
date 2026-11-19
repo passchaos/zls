@@ -29,6 +29,25 @@ pub fn create(allocator: std.mem.Allocator, fields: anytype) error{OutOfMemory}!
     return index;
 }
 
+/// Same as `create`, for a plain list of names that are already stable.
+pub fn createFromNames(allocator: std.mem.Allocator, names: []const []const u8) error{OutOfMemory}!?*const Index {
+    if (names.len < minimum_fields) return null;
+    const index = try allocator.create(Index);
+    errdefer allocator.destroy(index);
+    index.* = .{};
+    errdefer index.names.deinit(allocator);
+    try index.names.ensureTotalCapacity(allocator, @intCast(names.len));
+    for (names, 0..) |name, position| {
+        const entry = index.names.getOrPutAssumeCapacity(name);
+        if (entry.found_existing) {
+            index.has_duplicates = true;
+        } else {
+            entry.value.* = @intCast(position);
+        }
+    }
+    return index;
+}
+
 pub fn lookup(index: ?*const Index, fields: anytype, name: []const u8) ?usize {
     if (index) |indexed| return if (indexed.names.get(name)) |position| position else null;
     for (fields, 0..) |field, position| {

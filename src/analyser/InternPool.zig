@@ -28,6 +28,18 @@ generated_enums_by_identity: std.AutoHashMapUnmanaged(u64, Enum.Index) = .empty,
 /// constructor identity changed (shifted tokens) still reuses the struct
 /// interned by an earlier request.
 generated_structs_by_content: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(Struct.Index)) = .empty,
+/// Stable copies of interned names. Completion items can outlive the request
+/// that produced them, and the string pool moves its bytes when new strings
+/// are interned, so long-lived slices are copied once into `gpa` memory.
+name_slices: std.AutoHashMapUnmanaged(String, []const u8) = .empty,
+name_slices_mutex: std.Io.Mutex = .init,
+/// Contiguous field-name blocks for generated containers, keyed by the
+/// container's type index. Completion requests slice these directly instead
+/// of looking up every interned name.
+generated_field_names: std.AutoHashMapUnmanaged(Index, StableNameBlock) = .empty,
+/// Name indexes for generated containers, built once from the stable name
+/// blocks above and reused by later requests.
+generated_field_indexes: std.AutoHashMapUnmanaged(Index, GeneratedFieldIndexEntry) = .empty,
 
 const InternPool = @This();
 const std = @import("std");
@@ -39,6 +51,22 @@ const expectFmt = std.testing.expectFmt;
 
 pub const StringPool = @import("string_pool.zig").StringPool(.{});
 pub const String = StringPool.String;
+const FieldIndex = @import("field_index.zig");
+/// Stable, contiguous copies of a generated container's field names. Both
+/// allocations live for the lifetime of the pool.
+pub const StableNameBlock = struct {
+    bytes: []const u8,
+    names: []const []const u8,
+    /// Completion labels: the name itself for plain identifiers, otherwise
+    /// the quoted form stored in `escaped`.
+    labels: []const []const u8,
+    escaped: []const []const u8,
+};
+/// Present once a generated container's name index has been built; `index`
+/// is null for containers too narrow to justify one.
+pub const GeneratedFieldIndexEntry = struct {
+    index: ?*const FieldIndex,
+};
 const ErrorMsg = @import("error_msg.zig").ErrorMsg;
 const SegmentedList = @import("segmented_list.zig").SegmentedList;
 
@@ -1202,6 +1230,26 @@ pub fn deinit(ip: *InternPool, gpa: Allocator) void {
     var content_it = ip.generated_structs_by_content.valueIterator();
     while (content_it.next()) |indices| indices.deinit(gpa);
     ip.generated_structs_by_content.deinit(gpa);
+    var slice_it = ip.name_slices.valueIterator();
+    while (slice_it.next()) |slice| gpa.free(slice.*);
+    ip.name_slices.deinit(gpa);
+    var names_it = ip.generated_field_names.valueIterator();
+    while (names_it.next()) |block| {
+        for (block.escaped) |label| gpa.free(label);
+        gpa.free(block.bytes);
+        gpa.free(block.names);
+        gpa.free(block.labels);
+        gpa.free(block.escaped);
+    }
+    ip.generated_field_names.deinit(gpa);
+    var field_index_it = ip.generated_field_indexes.valueIterator();
+    while (field_index_it.next()) |entry| {
+        const field_index = entry.index orelse continue;
+        var names = field_index.names;
+        names.deinit(gpa);
+        gpa.destroy(@constCast(field_index));
+    }
+    ip.generated_field_indexes.deinit(gpa);
 }
 
 pub fn indexToKey(ip: *InternPool, index: Index) Key {
@@ -1554,6 +1602,92 @@ pub fn putGeneratedStructByIdentity(ip: *InternPool, identity_hash: u64, index: 
     ip.lock.lockUncancelable(ip.io);
     defer ip.lock.unlock(ip.io);
     try ip.generated_structs_by_identity.put(ip.gpa, identity_hash, index);
+}
+
+/// Returns a slice for an interned string that stays valid for the lifetime
+/// of the pool. The copy is made once; later calls reuse it even after the
+/// string pool reallocates its bytes.
+pub fn stableStringSlice(ip: *InternPool, name: String) Allocator.Error![]const u8 {
+    ip.name_slices_mutex.lockUncancelable(ip.io);
+    defer ip.name_slices_mutex.unlock(ip.io);
+    if (ip.name_slices.get(name)) |slice| return slice;
+    const gop = try ip.name_slices.getOrPut(ip.gpa, name);
+    errdefer ip.name_slices.removeByPtr(gop.key_ptr);
+    const locked = ip.string_pool.stringToSliceLock(ip.io, name);
+    defer locked.release(ip.io, &ip.string_pool);
+    const slice = try ip.gpa.dupe(u8, locked.slice);
+    gop.value_ptr.* = slice;
+    return slice;
+}
+
+pub fn generatedFieldNames(ip: *InternPool, index: Index) ?StableNameBlock {
+    ip.lock.lockSharedUncancelable(ip.io);
+    defer ip.lock.unlockShared(ip.io);
+    return ip.generated_field_names.get(index);
+}
+
+/// Copy the field names of a generated container into one stable block. The
+/// first call for a container pays the copies; later requests reuse them.
+pub fn putGeneratedFieldNames(ip: *InternPool, index: Index, names: []const String) Allocator.Error!void {
+    ip.lock.lockUncancelable(ip.io);
+    defer ip.lock.unlock(ip.io);
+    const gop = try ip.generated_field_names.getOrPut(ip.gpa, index);
+    if (gop.found_existing) return;
+    var total: usize = 0;
+    for (names) |name| {
+        const locked = ip.string_pool.stringToSliceLock(ip.io, name);
+        total += locked.slice.len;
+        locked.release(ip.io, &ip.string_pool);
+    }
+    const bytes = try ip.gpa.alloc(u8, total);
+    errdefer ip.gpa.free(bytes);
+    const slices = try ip.gpa.alloc([]const u8, names.len);
+    errdefer ip.gpa.free(slices);
+    var offset: usize = 0;
+    for (names, slices) |name, *slice| {
+        const locked = ip.string_pool.stringToSliceLock(ip.io, name);
+        defer locked.release(ip.io, &ip.string_pool);
+        @memcpy(bytes[offset..][0..locked.slice.len], locked.slice);
+        slice.* = bytes[offset..][0..locked.slice.len];
+        offset += locked.slice.len;
+    }
+    // Labels are resolved once here; requests only slice the result.
+    const labels = try ip.gpa.alloc([]const u8, names.len);
+    errdefer ip.gpa.free(labels);
+    var escaped: std.ArrayListUnmanaged([]const u8) = .empty;
+    errdefer {
+        for (escaped.items) |label| ip.gpa.free(label);
+        escaped.deinit(ip.gpa);
+    }
+    for (slices, labels) |name, *label| {
+        if (std.zig.isValidId(name)) {
+            label.* = name;
+        } else {
+            const quoted = try std.fmt.allocPrint(ip.gpa, "{f}", .{std.zig.fmtId(name)});
+            try escaped.append(ip.gpa, quoted);
+            label.* = quoted;
+        }
+    }
+    const escaped_slice = try escaped.toOwnedSlice(ip.gpa);
+    gop.value_ptr.* = .{
+        .bytes = bytes,
+        .names = slices,
+        .labels = labels,
+        .escaped = escaped_slice,
+    };
+    const field_index = try FieldIndex.createFromNames(ip.gpa, slices);
+    errdefer if (field_index) |created| {
+        var names_map = created.names;
+        names_map.deinit(ip.gpa);
+        ip.gpa.destroy(@constCast(created));
+    };
+    try ip.generated_field_indexes.put(ip.gpa, index, .{ .index = field_index });
+}
+
+pub fn generatedFieldIndex(ip: *InternPool, index: Index) ?GeneratedFieldIndexEntry {
+    ip.lock.lockSharedUncancelable(ip.io);
+    defer ip.lock.unlockShared(ip.io);
+    return ip.generated_field_indexes.get(index);
 }
 
 pub fn generatedUnionByIdentity(ip: *InternPool, identity_hash: u64) ?Union.Index {
