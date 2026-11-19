@@ -4836,9 +4836,13 @@ pub const Interpreter = struct {
         if (tree.nodeTag(base) != .identifier) return null;
         const storage = try self.cell(handle, base) orelse return null;
         const stored = storage.value;
-        if (stored.data == .comptime_value and stored.data.comptime_value.data == .reference) return null;
-        const aggregate_type = try stored.typeOf(self.analyser);
-        if (aggregate_type.isTupleType(self.analyser)) return null;
+        if (stored.data == .comptime_value) {
+            const stored_value = stored.data.comptime_value;
+            if (stored_value.data == .reference) return null;
+            // Avoid copying the aggregate type out of the value just to test
+            // whether the access is a tuple field.
+            if (stored_value.ty.isTupleType(self.analyser)) return null;
+        } else if ((try stored.typeOf(self.analyser)).isTupleType(self.analyser)) return null;
         const field_name = try self.analyser.identifierTokenName(tree, field_token) orelse return null;
         var position: ?usize = null;
         var value: ?Type = null;
