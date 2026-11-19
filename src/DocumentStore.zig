@@ -62,6 +62,8 @@ generated_field_cache: std.AutoHashMapUnmanaged(u32, []const analysis.GeneratedF
 generated_detail_cache: std.AutoHashMapUnmanaged(u32, CachedGeneratedDetails) = .empty,
 /// Encoded semantic tokens, valid for one analysis generation and encoding.
 semantic_tokens_cache: std.HashMapUnmanaged(StringListCacheKey, []const u32, StringListCacheKey.Context, 80) = .empty,
+/// Document symbol trees, valid for one analysis generation and encoding.
+document_symbols_cache: std.HashMapUnmanaged(StringListCacheKey, []const lsp.types.DocumentSymbol, StringListCacheKey.Context, 80) = .empty,
 /// Runtime-safety verdicts for union declarations. The value is optional
 /// because resolution can fail to determine the build mode.
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
@@ -212,6 +214,8 @@ pub const FieldAccessTypeCacheKey = struct {
 const string_list_cache_limit = 16;
 /// Token payloads are large, so only a few document versions are retained.
 const semantic_tokens_cache_limit = 4;
+/// Symbol trees are large as well; keep the same small bound.
+const document_symbols_cache_limit = 4;
 
 pub const Config = struct {
     environ_map: *const std.process.Environ.Map,
@@ -1110,6 +1114,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.clearGeneratedDetailCacheLocked();
     self.clearSemanticTokensCacheLocked();
     self.semantic_tokens_cache.deinit(self.allocator);
+    self.clearDocumentSymbolsCacheLocked();
+    self.document_symbols_cache.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -1307,6 +1313,54 @@ pub fn putCachedSemanticTokens(self: *DocumentStore, key: StringListCacheKey, da
     const gop = try self.semantic_tokens_cache.getOrPut(self.allocator, key);
     if (gop.found_existing) self.allocator.free(gop.value_ptr.*);
     gop.value_ptr.* = try self.allocator.dupe(u32, data);
+}
+
+pub fn getCachedDocumentSymbols(self: *DocumentStore, key: StringListCacheKey) ?[]const lsp.types.DocumentSymbol {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.document_symbols_cache.get(key);
+}
+
+/// Cache a document symbol tree. The store owns a deep copy of `symbols`.
+pub fn putCachedDocumentSymbols(self: *DocumentStore, key: StringListCacheKey, symbols: []const lsp.types.DocumentSymbol) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.document_symbols_cache.count() >= document_symbols_cache_limit)
+        self.clearDocumentSymbolsCacheLocked();
+    const gop = try self.document_symbols_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) freeDocumentSymbols(self.allocator, gop.value_ptr.*);
+    gop.value_ptr.* = try cloneDocumentSymbols(self.allocator, symbols);
+}
+
+fn cloneDocumentSymbols(allocator: std.mem.Allocator, symbols: []const lsp.types.DocumentSymbol) std.mem.Allocator.Error![]lsp.types.DocumentSymbol {
+    const copy = try allocator.dupe(lsp.types.DocumentSymbol, symbols);
+    var cloned: usize = 0;
+    errdefer {
+        for (copy[0..cloned]) |symbol| {
+            if (symbol.children) |children| freeDocumentSymbols(allocator, children);
+        }
+        allocator.free(copy);
+    }
+    for (copy) |*symbol| {
+        if (symbol.children) |children| {
+            symbol.children = try cloneDocumentSymbols(allocator, children);
+            cloned += 1;
+        }
+    }
+    return copy;
+}
+
+fn freeDocumentSymbols(allocator: std.mem.Allocator, symbols: []const lsp.types.DocumentSymbol) void {
+    for (symbols) |symbol| {
+        if (symbol.children) |children| freeDocumentSymbols(allocator, children);
+    }
+    allocator.free(symbols);
+}
+
+fn clearDocumentSymbolsCacheLocked(self: *DocumentStore) void {
+    var it = self.document_symbols_cache.valueIterator();
+    while (it.next()) |value| freeDocumentSymbols(self.allocator, value.*);
+    self.document_symbols_cache.clearRetainingCapacity();
 }
 
 fn clearSemanticTokensCacheLocked(self: *DocumentStore) void {

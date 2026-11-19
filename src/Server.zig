@@ -1581,11 +1581,22 @@ fn documentSymbolsHandler(server: *Server, arena: std.mem.Allocator, request: ty
     };
     const handle = server.document_store.getHandle(document_uri) orelse return null;
     if (handle.tree.mode == .zon) return null;
+    const store = &server.document_store;
+    const source = handle.tree.source;
+    const cache_key: DocumentStore.StringListCacheKey = .{
+        .uri_hash = document_uri.hash(),
+        .node = 0,
+        .source_ptr = @intFromPtr(source.ptr),
+        .source_len = source.len,
+        .source_hash = handle.getSourceHash(),
+        .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) | store.getAnalysisGeneration(),
+    };
+    if (store.getCachedDocumentSymbols(cache_key)) |cached| return .{ .document_symbols = cached };
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
-    return .{
-        .document_symbols = try document_symbol.getDocumentSymbols(&analyser, arena, handle, server.offset_encoding),
-    };
+    const symbols = try document_symbol.getDocumentSymbols(&analyser, arena, handle, server.offset_encoding);
+    store.putCachedDocumentSymbols(cache_key, symbols) catch {};
+    return .{ .document_symbols = symbols };
 }
 
 fn formattingHandler(server: *Server, arena: std.mem.Allocator, request: types.document_formatting.Params) Error!?[]types.TextEdit {

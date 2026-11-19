@@ -258,3 +258,42 @@ fn testDocumentSymbol(source: []const u8, expected: []const u8) !void {
 
     try std.testing.expectEqualStrings(expected, actual.items);
 }
+
+fn expectSameSymbols(expected: []const types.DocumentSymbol, actual: []const types.DocumentSymbol) !void {
+    try std.testing.expectEqual(expected.len, actual.len);
+    for (expected, actual) |expected_symbol, actual_symbol| {
+        try std.testing.expectEqualStrings(expected_symbol.name, actual_symbol.name);
+        try std.testing.expectEqual(expected_symbol.kind, actual_symbol.kind);
+        try std.testing.expectEqual(expected_symbol.range.start.line, actual_symbol.range.start.line);
+        try std.testing.expectEqual(expected_symbol.range.end.character, actual_symbol.range.end.character);
+        if (expected_symbol.detail) |detail| {
+            try std.testing.expectEqualStrings(detail, actual_symbol.detail.?);
+        } else {
+            try std.testing.expect(actual_symbol.detail == null);
+        }
+        if (expected_symbol.children) |children| {
+            try expectSameSymbols(children, actual_symbol.children.?);
+        } else {
+            try std.testing.expect(actual_symbol.children == null);
+        }
+    }
+}
+
+test "document symbol cache hit matches the first response" {
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+
+    const test_uri = try ctx.addDocument(.{ .source = 
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn f() void {}
+        \\};
+    });
+
+    const params: types.DocumentSymbol.Params = .{
+        .textDocument = .{ .uri = test_uri.raw },
+    };
+    const first = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/documentSymbol", params) orelse return error.InvalidResponse;
+    const second = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/documentSymbol", params) orelse return error.InvalidResponse;
+    try expectSameSymbols(first.document_symbols, second.document_symbols);
+}
