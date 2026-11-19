@@ -194,13 +194,30 @@ const GeneratedContainerIdentity = struct {
                 std.hash.autoHash(&hasher, name.len);
                 hasher.update(name);
             }
+            // Wide field-type lists are almost always interned type values.
+            // Feed their indexes to the hasher in blocks instead of calling
+            // `autoHash` once per element; the byte stream is identical.
+            var type_bytes: [128]u8 = undefined;
+            var type_len: usize = 0;
             for (key.types) |ty| {
-                // Interned type values repeat for wide primitive lists; the
-                // index alone identifies them.
                 if (ty.data == .ip_index and ty.is_type_val) {
-                    std.hash.autoHash(&hasher, ty.data.ip_index.index);
-                } else ty.hashWithHasher(&hasher);
+                    if (ty.data.ip_index.index) |index| {
+                        if (type_len + @sizeOf(InternPool.Index) > type_bytes.len) {
+                            hasher.update(type_bytes[0..type_len]);
+                            type_len = 0;
+                        }
+                        @memcpy(type_bytes[type_len..][0..@sizeOf(InternPool.Index)], std.mem.asBytes(&index));
+                        type_len += @sizeOf(InternPool.Index);
+                    }
+                } else {
+                    if (type_len != 0) {
+                        hasher.update(type_bytes[0..type_len]);
+                        type_len = 0;
+                    }
+                    ty.hashWithHasher(&hasher);
+                }
             }
+            if (type_len != 0) hasher.update(type_bytes[0..type_len]);
             hasher.update(std.mem.sliceAsBytes(key.alignments));
             for (key.defaults) |value| {
                 std.hash.autoHash(&hasher, value != null);
@@ -229,7 +246,10 @@ const GeneratedContainerIdentity = struct {
             if (a.interned_names != null and b.interned_names != null) {
                 if (!std.mem.eql(InternPool.String, a.interned_names.?, b.interned_names.?)) return false;
             } else for (a.names, b.names) |left, right| if (!std.mem.eql(u8, left, right)) return false;
-            for (a.types, b.types) |left, right| {
+            if (a.types.len != 0 and a.types.ptr == b.types.ptr) {
+                // The same persistent type array is reused across requests;
+                // its elements cannot change.
+            } else for (a.types, b.types) |left, right| {
                 if (left.data == .ip_index and right.data == .ip_index) {
                     if (left.is_type_val != right.is_type_val or
                         left.data.ip_index.type != right.data.ip_index.type or
