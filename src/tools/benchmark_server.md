@@ -708,3 +708,13 @@ constructor field completion minima measured 168.7 us, 168.3 us, and 167.4 us
 before and 156.3 us, 155.6 us, and 155.6 us after; the global completion
 minima measured 187.1 us before and 158.8 us after; the union completion
 minima measured 196.5 us before and 185.2 us after.
+
+The comptime interpreter's needs-evaluation scan visited every empty `.{ }`
+attribute literal in wide constructor calls, building a full struct-init view
+per element. Empty struct-init nodes are now recognized directly as literal
+leaves, so the whole attribute list is skipped. The 2048-field constructor
+field completion minima measured 156.8 us, 158.2 us, and 157.8 us before and
+148.2 us, 148.8 us, and 147.1 us after; the global completion minima measured
+159.3 us before and 145.2 us after; the union completion minima measured
+185.8 us before and 174.8 us after. The generated `@Struct` and
+source-struct workloads stayed within run-to-run variation.
