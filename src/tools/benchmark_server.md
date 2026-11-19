@@ -1077,3 +1077,12 @@ before and 5.3 us and 5.3 us after; the 2048-field interpreted minima measured
 union, and global workloads stayed within run-to-run variation. The end-to-end
 LSP benchmark (1024 fields, asserted `items: [2]u8` on every request) measured
 34.3 us minimum and 43.2 us median, down from the previous 190.3 us minimum.
+
+The static type-function fallback (no generic bindings) rescanned the body
+for a return statement on every request because source-container results
+were not cacheable. Container results with no captured display state are now
+stored like interpreted results and rebuilt from the declaration scope. The
+2048-field interpreted minima measured 13.5 us and 13.7 us before and 5.1 us
+and 5.2 us after; the 512-field interpreted minima moved from 5.3 us to
+5.1/5.2 us. The constructor, union, and global workloads stayed within
+run-to-run variation.
