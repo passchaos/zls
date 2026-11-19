@@ -533,3 +533,11 @@ workload measured 232.6 us and 233.1 us before and 224.6 us and 224.0 us
 after. The 2048-field generated `@Struct` workload has no loop, so its tokens
 are visited once; it measured 496.5 us and 495.1 us before and 505.1 us and
 503.6 us after, the cost of the extra branch on a single pass.
+
+Completion in an incomplete expression rebuilt a recovery source and parsed
+the whole file on every request, which was about forty percent of the global
+completion cost. The server now keeps the last recovery parse for each
+snapshot kind and reuses it while the document bytes and cursor index match.
+The 2048-field constructor global completion measured 1181.3 us and 1174.4 us
+before and 699.0 us and 690.3 us after. The field completion over the same
+source and the 512-field workload stayed within run-to-run variation.
