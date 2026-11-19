@@ -53,6 +53,8 @@ string_list_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStringList, St
 struct_attribute_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStructAttributes, StringListCacheKey.Context, 80) = .empty,
 /// Resolved field type lists for wide type tuples.
 tuple_type_cache: std.HashMapUnmanaged(StringListCacheKey, CachedTupleTypes, StringListCacheKey.Context, 80) = .empty,
+/// Syntax-only verdict on whether a function body needs comptime evaluation.
+needs_evaluation_cache: std.HashMapUnmanaged(StringListCacheKey, bool, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
 cimports: if (supports_build_system) std.array_hash_map.Auto(CImportHash, translate_c.Result) else void = if (supports_build_system) .empty else {},
 diagnostics_collection: *DiagnosticsCollection,
@@ -929,6 +931,7 @@ pub fn deinit(self: *DocumentStore) void {
     self.struct_attribute_cache.deinit(self.allocator);
     self.clearTupleTypeCacheLocked();
     self.tuple_type_cache.deinit(self.allocator);
+    self.needs_evaluation_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
         if (future.await(self.io)) |handle| handle.deinit(self.allocator) else |_| {}
@@ -1038,6 +1041,20 @@ fn clearTupleTypeCacheLocked(self: *DocumentStore) void {
         self.allocator.free(value.values);
     }
     self.tuple_type_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedNeedsEvaluation(self: *DocumentStore, key: StringListCacheKey) ?bool {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.needs_evaluation_cache.get(key);
+}
+
+pub fn putCachedNeedsEvaluation(self: *DocumentStore, key: StringListCacheKey, value: bool) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.needs_evaluation_cache.count() >= string_list_cache_limit)
+        self.needs_evaluation_cache.clearRetainingCapacity();
+    try self.needs_evaluation_cache.put(self.allocator, key, value);
 }
 
 pub fn getHandle(self: *DocumentStore, uri: Uri) ?*Handle {

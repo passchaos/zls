@@ -1844,7 +1844,24 @@ pub fn resolveTrailingTypeFunctionReturn(
 fn comptimeInterpreterNeeded(analyser: *Analyser, handle: *DocumentStore.Handle, body: Ast.Node.Index) error{OutOfMemory}!bool {
     const key: NodeWithUri = .{ .node = body, .uri = handle.uri };
     const cached = try analyser.comptime_interpreter_needed.getOrPut(analyser.gpa, key);
-    if (!cached.found_existing) cached.value_ptr.* = comptime_eval.Interpreter.needed(handle, body);
+    if (!cached.found_existing) {
+        // The verdict is a pure syntax scan, so it can outlive this request.
+        const source = handle.tree.source;
+        const persistent_key: DocumentStore.StringListCacheKey = .{
+            .uri_hash = handle.uri.hash(),
+            .node = @intFromEnum(body),
+            .source_ptr = @intFromPtr(source.ptr),
+            .source_len = source.len,
+            .source_hash = sourceHash(analyser, handle),
+        };
+        if (analyser.store.getCachedNeedsEvaluation(persistent_key)) |value| {
+            cached.value_ptr.* = value;
+        } else {
+            const value = comptime_eval.Interpreter.needed(handle, body);
+            cached.value_ptr.* = value;
+            try analyser.store.putCachedNeedsEvaluation(persistent_key, value);
+        }
+    }
     return cached.value_ptr.*;
 }
 
