@@ -20,6 +20,10 @@ unions: SegmentedList(InternPool.Union, 0),
 /// construct reuses the interned struct instead of appending a copy, which
 /// otherwise grows the pool on every request.
 generated_structs_by_identity: std.AutoHashMapUnmanaged(u64, Struct.Index) = .empty,
+/// Generated structs keyed by field content, so an edited document whose
+/// constructor identity changed (shifted tokens) still reuses the struct
+/// interned by an earlier request.
+generated_structs_by_content: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(Struct.Index)) = .empty,
 
 const InternPool = @This();
 const std = @import("std");
@@ -1189,6 +1193,9 @@ pub fn deinit(ip: *InternPool, gpa: Allocator) void {
     ip.enums.deinit(gpa);
     ip.unions.deinit(gpa);
     ip.generated_structs_by_identity.deinit(gpa);
+    var content_it = ip.generated_structs_by_content.valueIterator();
+    while (content_it.next()) |indices| indices.deinit(gpa);
+    ip.generated_structs_by_content.deinit(gpa);
 }
 
 pub fn indexToKey(ip: *InternPool, index: Index) Key {
@@ -1541,6 +1548,71 @@ pub fn putGeneratedStructByIdentity(ip: *InternPool, identity_hash: u64, index: 
     ip.lock.lockUncancelable(ip.io);
     defer ip.lock.unlock(ip.io);
     try ip.generated_structs_by_identity.put(ip.gpa, identity_hash, index);
+}
+
+/// The number of interned structs. Generated-struct reuse only considers
+/// structs created before the current request.
+pub fn structCount(ip: *InternPool) u32 {
+    ip.lock.lockSharedUncancelable(ip.io);
+    defer ip.lock.unlockShared(ip.io);
+    return @intCast(ip.structs.count());
+}
+
+fn structContentHash(info: Struct) u64 {
+    var hasher: std.hash.Wyhash = .init(0);
+    std.hash.autoHash(&hasher, info.layout);
+    std.hash.autoHash(&hasher, info.backing_int_ty);
+    std.hash.autoHash(&hasher, info.status);
+    const keys = info.fields.keys();
+    const values = info.fields.values();
+    std.hash.autoHash(&hasher, keys.len);
+    for (keys, values) |key, value| {
+        std.hash.autoHash(&hasher, key);
+        std.hash.autoHash(&hasher, value.ty);
+        std.hash.autoHash(&hasher, value.alignment);
+        std.hash.autoHash(&hasher, value.default_value);
+        std.hash.autoHash(&hasher, value.is_comptime);
+    }
+    return hasher.final();
+}
+
+fn structContentEql(a: Struct, b: Struct) bool {
+    if (a.layout != b.layout or a.backing_int_ty != b.backing_int_ty or a.status != b.status or
+        a.fields.count() != b.fields.count()) return false;
+    const a_keys = a.fields.keys();
+    const a_values = a.fields.values();
+    const b_keys = b.fields.keys();
+    const b_values = b.fields.values();
+    for (a_keys, a_values, b_keys, b_values) |a_key, a_value, b_key, b_value| {
+        if (a_key != b_key or a_value.ty != b_value.ty or a_value.alignment != b_value.alignment or
+            a_value.default_value != b_value.default_value or a_value.is_comptime != b_value.is_comptime) return false;
+    }
+    return true;
+}
+
+/// Intern a generated struct. A struct created by an earlier request with the
+/// same content is reused; `reuse_before` keeps distinct constructs within one
+/// request separate. On reuse the incoming field map is released here.
+pub fn createGeneratedStruct(ip: *InternPool, struct_info: Struct, reuse_before: u32) Allocator.Error!Struct.Index {
+    ip.lock.lockUncancelable(ip.io);
+    defer ip.lock.unlock(ip.io);
+    var info = struct_info;
+    const hash = structContentHash(info);
+    if (ip.generated_structs_by_content.get(hash)) |indices| {
+        for (indices.items) |index| {
+            if (@intFromEnum(index) >= reuse_before) continue;
+            if (structContentEql(ip.structs.at(@intFromEnum(index)).*, info)) {
+                info.fields.deinit(ip.gpa);
+                return index;
+            }
+        }
+    }
+    try ip.structs.append(ip.gpa, info);
+    const index: Struct.Index = @enumFromInt(ip.structs.count() - 1);
+    const gop = try ip.generated_structs_by_content.getOrPut(ip.gpa, hash);
+    if (!gop.found_existing) gop.value_ptr.* = .empty;
+    try gop.value_ptr.append(ip.gpa, index);
+    return index;
 }
 pub fn createEnum(ip: *InternPool, enum_info: Enum) Allocator.Error!Enum.Index {
     ip.lock.lockUncancelable(ip.io);
@@ -4796,6 +4868,63 @@ test "struct value" {
     } });
 
     try expectFmt(".{.foo = 1, .bar = true}", "{f}", .{aggregate_value.fmt(&ip)});
+}
+
+test "generated structs are reused by content across requests" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var ip: InternPool = try .init(io, gpa);
+    defer ip.deinit(gpa);
+
+    const foo_name = try ip.string_pool.getOrPutString(io, gpa, "foo");
+    const bar_name = try ip.string_pool.getOrPutString(io, gpa, "bar");
+
+    const makeFields = struct {
+        fn call(gpa_: Allocator, foo: String, bar: String) Allocator.Error!std.array_hash_map.Auto(String, Struct.Field) {
+            var fields: std.array_hash_map.Auto(String, Struct.Field) = .empty;
+            errdefer fields.deinit(gpa_);
+            try fields.ensureTotalCapacity(gpa_, 2);
+            fields.putAssumeCapacityNoClobber(foo, .{ .ty = .usize_type });
+            fields.putAssumeCapacityNoClobber(bar, .{ .ty = .bool_type });
+            return fields;
+        }
+    }.call;
+
+    const first = try ip.createGeneratedStruct(.{
+        .fields = try makeFields(gpa, foo_name, bar_name),
+        .owner_decl = .none,
+        .namespace = .none,
+        .layout = .auto,
+        .backing_int_ty = .none,
+        .status = .fully_resolved,
+    }, 0);
+    try expect(@intFromEnum(first) == 0);
+    try expect(ip.structCount() == 1);
+
+    // A distinct construct in the same request keeps its own struct.
+    const second = try ip.createGeneratedStruct(.{
+        .fields = try makeFields(gpa, foo_name, bar_name),
+        .owner_decl = .none,
+        .namespace = .none,
+        .layout = .auto,
+        .backing_int_ty = .none,
+        .status = .fully_resolved,
+    }, 0);
+    try expect(@intFromEnum(second) == 1);
+    try expect(ip.structCount() == 2);
+
+    // A later request reuses the interned struct instead of appending.
+    const third = try ip.createGeneratedStruct(.{
+        .fields = try makeFields(gpa, foo_name, bar_name),
+        .owner_decl = .none,
+        .namespace = .none,
+        .layout = .auto,
+        .backing_int_ty = .none,
+        .status = .fully_resolved,
+    }, ip.structCount());
+    try expect(first == third);
+    try expect(ip.structCount() == 2);
 }
 
 test "enum type" {

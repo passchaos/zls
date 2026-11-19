@@ -45,6 +45,9 @@ resolved_specialized_nodes: specialization_cache.Map(?Binding) = .{},
 generated_container_types: specialization_cache.Map(Type) = .{},
 /// Nominal identity depends on constructor position and concrete operands.
 generated_container_identities: std.HashMapUnmanaged(GeneratedContainerIdentity, Type, GeneratedContainerIdentity.Context, 80) = .empty,
+/// Structs interned before this analysis started can be reused by content;
+/// structs created during it keep their own identity.
+generated_struct_reuse_before: u32 = 0,
 /// Completed interpreter type calls with immutable, fully known arguments.
 comptime_type_call_results: specialization_cache.Map(Type) = .{},
 /// Scalar integer coercions repeat across wide generated containers.
@@ -273,6 +276,7 @@ pub fn init(
         .arena = arena,
         .store = store,
         .ip = ip,
+        .generated_struct_reuse_before = ip.structCount(),
         .collect_callsite_references = true,
         .callsite_reference_depth = 0,
         .resolve_number_literal_values = false,
@@ -10203,14 +10207,14 @@ fn createComptimeStructType(
                 .is_comptime = comptime_fields[index],
             });
         }
-        struct_index = try analyser.ip.createStruct(.{
+        struct_index = try analyser.ip.createGeneratedStruct(.{
             .fields = fields,
             .owner_decl = .none,
             .namespace = .none,
             .layout = layout,
             .backing_int_ty = backing_type,
             .status = .fully_resolved,
-        });
+        }, analyser.generated_struct_reuse_before);
         fields = .empty;
         try analyser.ip.putGeneratedStructByIdentity(identity_hash, struct_index);
     }
