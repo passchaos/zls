@@ -23611,11 +23611,19 @@ pub fn identifierTokenName(
         .identifier, .builtin => {},
         else => return analyser.identifierSourceName(tree.tokenSlice(token)),
     }
+    const source = tree.source;
     const start = tree.tokenStart(token);
-    if (tree.source[start] == '@' and tree.source[start + 1] == '"') {
-        return analyser.identifierSourceName(tree.tokenSlice(token));
+    if (source[start] == '@') {
+        if (source[start + 1] == '"')
+            return analyser.identifierSourceName(tree.tokenSlice(token));
+        // `@name` builtin: strip the `@` and scan the symbol characters.
+        var end = start + 1;
+        while (offsets.isSymbolChar(source[end])) : (end += 1) {}
+        return source[start + 1 .. end];
     }
-    return offsets.identifierTokenToNameSlice(tree, token);
+    var end = start;
+    while (offsets.isSymbolChar(source[end])) : (end += 1) {}
+    return source[start..end];
 }
 
 fn identifierIndexName(
