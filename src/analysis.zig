@@ -22088,7 +22088,7 @@ pub const ScopeWithHandle = struct {
 
     pub fn toNode(scope_handle: ScopeWithHandle) Ast.Node.Index {
         if (scope_handle.scope == Scope.Index.root) return .root;
-        var doc_scope = scope_handle.handle.document_scope.getCached();
+        var doc_scope = scope_handle.handle.getCachedDocumentScope();
         return doc_scope.getScopeAstNode(scope_handle.scope).?;
     }
 

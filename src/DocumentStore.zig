@@ -260,6 +260,9 @@ pub const Handle = struct {
     /// or has been closed with `textDocument/didClose`.
     lsp_synced: bool,
     document_scope: Lazy(DocumentScope, DocumentStoreContext) = .unset,
+    /// When set, `getDocumentScope` uses this shared lazy instead of the
+    /// handle-local one. Snapshot handles point at the cached tree's scope.
+    document_scope_override: ?*DocumentScopeLazy = null,
     trigram_store: Lazy(TrigramStore, TrigramStoreContext) = .unset,
 
     /// private field
@@ -298,7 +301,15 @@ pub const Handle = struct {
     }
 
     pub fn getDocumentScope(self: *Handle) error{OutOfMemory}!*const DocumentScope {
+        if (self.document_scope_override) |lazy| return try lazy.get(self);
         return try self.document_scope.get(self);
+    }
+
+    /// Returns the document scope if it has already been built. Snapshot
+    /// handles may share the scope of a cached tree.
+    pub fn getCachedDocumentScope(self: *Handle) *const DocumentScope {
+        if (self.document_scope_override) |lazy| return lazy.getCached();
+        return self.document_scope.getCached();
     }
 
     fn analysisAllocator(self: *Handle, fallback: std.mem.Allocator) std.mem.Allocator {
@@ -814,6 +825,8 @@ pub const Handle = struct {
             }
         };
     }
+
+    pub const DocumentScopeLazy = Lazy(DocumentScope, DocumentStoreContext);
 
     const DocumentStoreContext = struct {
         fn declarationCapacity(tree: *const Ast) usize {

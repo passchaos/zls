@@ -1927,9 +1927,10 @@ fn completionWithIdentifierSnapshot(
     handle: *DocumentStore.Handle,
     source_index: usize,
 ) Analyser.Error!?types.completion.List {
-    const tree = try cachedSnapshotTree(server, .identifier, handle, source_index, true) orelse return null;
+    const cache = try cachedSnapshotTree(server, .identifier, handle, source_index, true) orelse return null;
 
-    var snapshot = DocumentStore.Handle.initAnalysisSnapshot(handle, tree.*);
+    var snapshot = DocumentStore.Handle.initAnalysisSnapshot(handle, cache.tree);
+    snapshot.document_scope_override = &cache.scope;
     defer snapshot.deinitAnalysisSnapshot(server.allocator);
     var analyser = server.initAnalyser(arena, &snapshot);
     defer analyser.deinit();
@@ -1950,7 +1951,7 @@ fn cachedSnapshotTree(
     handle: *DocumentStore.Handle,
     source_index: usize,
     reject_errors: bool,
-) Analyser.Error!?*const Ast {
+) Analyser.Error!?*Server.CompletionSnapshotCache {
     const cache_ptr = switch (kind) {
         .identifier => &server.completion_identifier_snapshot,
         .prefix => &server.completion_prefix_snapshot,
@@ -1958,10 +1959,11 @@ fn cachedSnapshotTree(
     const source_hash = std.hash.Wyhash.hash(0, handle.tree.source);
     if (cache_ptr.*) |*cache| {
         if (cache.handle == handle and cache.source_index == source_index and cache.source_hash == source_hash) {
-            return &cache.tree;
+            return cache;
         }
         cache.tree.deinit(server.allocator);
         server.allocator.free(cache.source);
+        cache.scope.deinit(server.allocator);
         cache_ptr.* = null;
     }
     const source: [:0]const u8 = switch (kind) {
@@ -1991,7 +1993,7 @@ fn cachedSnapshotTree(
         .source = source,
         .tree = tree,
     };
-    return &cache_ptr.*.?.tree;
+    return &cache_ptr.*.?;
 }
 
 /// The Zig parser can lose the current scope when valid tokens after an
@@ -2003,9 +2005,10 @@ fn completionWithPrefixSnapshot(
     handle: *DocumentStore.Handle,
     source_index: usize,
 ) Analyser.Error!?types.completion.List {
-    const prefix_tree = try cachedSnapshotTree(server, .prefix, handle, source_index, false) orelse return null;
+    const prefix_cache = try cachedSnapshotTree(server, .prefix, handle, source_index, false) orelse return null;
 
-    var prefix_handle = DocumentStore.Handle.initAnalysisSnapshot(handle, prefix_tree.*);
+    var prefix_handle = DocumentStore.Handle.initAnalysisSnapshot(handle, prefix_cache.tree);
+    prefix_handle.document_scope_override = &prefix_cache.scope;
     defer prefix_handle.deinitAnalysisSnapshot(server.allocator);
     var prefix_analyser = server.initAnalyser(arena, &prefix_handle);
     defer prefix_analyser.deinit();
