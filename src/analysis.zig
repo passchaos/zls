@@ -2111,7 +2111,7 @@ pub fn generatedFields(analyser: *Analyser, type_index: InternPool.Index) ?[]con
 /// Describe a cacheable type-function result. Generated containers need
 /// persistent field metadata (and, for unions, no source tag) so a cache hit
 /// can rebuild the request-local state exactly like a fresh creation.
-fn cacheableTypeFunctionResult(analyser: *Analyser, result: Type) ?DocumentStore.CachedTypeFunctionResult {
+pub fn cacheableTypeFunctionResult(analyser: *Analyser, result: Type) ?DocumentStore.CachedTypeFunctionResult {
     if (result.data != .ip_index) return null;
     const index = result.data.ip_index.index orelse return null;
     if (analyser.generated_struct_fields.contains(index)) {
@@ -2130,12 +2130,35 @@ fn cacheableTypeFunctionResult(analyser: *Analyser, result: Type) ?DocumentStore
     return .{ .result = result };
 }
 
+/// Describe a field-access result that can outlive the request. The value
+/// side of the interned type is usually unknown for an instance, so the
+/// container is identified by its type index.
+pub fn cacheableFieldAccessType(analyser: *Analyser, result: Type) ?DocumentStore.CachedTypeFunctionResult {
+    if (result.data != .ip_index) return null;
+    const container = result.data.ip_index.index orelse result.data.ip_index.type;
+    if (analyser.generated_struct_fields.contains(container)) {
+        if (analyser.store.getCachedGeneratedFields(@intFromEnum(container)) == null) return null;
+        return .{ .result = result };
+    }
+    if (analyser.generated_union_fields.contains(container)) {
+        if (analyser.store.getCachedGeneratedFields(@intFromEnum(container)) == null) return null;
+        if (analyser.generated_union_tags.get(container) != null) return null;
+        return .{
+            .result = result,
+            .union_safety = analyser.generated_union_safety.get(container) orelse null,
+            .has_union_safety = true,
+        };
+    }
+    // Non-generated interned types carry no request-local state.
+    return .{ .result = result };
+}
+
 /// Rebuild the request-local generated container maps for a cached
 /// type-function result so completions still take the generated-field path.
-fn ensureGeneratedContainerState(analyser: *Analyser, cached: DocumentStore.CachedTypeFunctionResult) Error!void {
+pub fn ensureGeneratedContainerState(analyser: *Analyser, cached: DocumentStore.CachedTypeFunctionResult) Error!void {
     const result = cached.result;
     if (result.data != .ip_index) return;
-    const index = result.data.ip_index.index orelse return;
+    const index = result.data.ip_index.index orelse result.data.ip_index.type;
     if (analyser.generated_struct_fields.contains(index) or analyser.generated_union_fields.contains(index)) return;
     const fields = analyser.store.getCachedGeneratedFields(@intFromEnum(index)) orelse return;
     switch (analyser.ip.indexToKey(index)) {

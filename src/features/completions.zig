@@ -1221,7 +1221,7 @@ fn completeFieldAccess(builder: *Builder, loc: offsets.Loc) Analyser.Error!void 
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
 
-    if (try builder.analyser.getFieldAccessType(builder.orig_handle, builder.source_index, loc)) |ty| {
+    if (try fieldAccessType(builder, loc)) |ty| {
         try typeToCompletion(builder, ty);
     }
     if (builder.completions.items().len != 0) return;
@@ -1237,6 +1237,37 @@ fn completeFieldAccess(builder: *Builder, loc: offsets.Loc) Analyser.Error!void 
     for (declarations.items) |declaration| {
         try declToCompletion(builder, declaration);
     }
+}
+
+/// Resolve the field access type, reusing a cached resolution across repeated
+/// requests at the same cursor.
+fn fieldAccessType(builder: *Builder, loc: offsets.Loc) Analyser.Error!?Analyser.Type {
+    const analyser = builder.analyser;
+    const handle = builder.orig_handle;
+    const source = handle.tree.source;
+    const store = analyser.store;
+    const key: DocumentStore.FieldAccessTypeCacheKey = .{
+        .uri_hash = handle.uri.hash(),
+        .source_index = builder.source_index,
+        .loc_start = loc.start,
+        .loc_end = loc.end,
+        .source_ptr = @intFromPtr(source.ptr),
+        .source_len = source.len,
+        .source_hash = handle.getSourceHash(),
+        .generation = store.getAnalysisGeneration(),
+    };
+    if (store.getCachedFieldAccessType(key)) |cached| {
+        try analyser.ensureGeneratedContainerState(cached);
+        return cached.result;
+    }
+    const ty = try analyser.getFieldAccessType(handle, builder.source_index, loc);
+    if (ty) |resolved| {
+        // Only interned results with persistent metadata survive the request.
+        if (analyser.cacheableFieldAccessType(resolved)) |cached| {
+            store.putCachedFieldAccessType(key, cached) catch {};
+        }
+    }
+    return ty;
 }
 
 const max_score: usize = 9;

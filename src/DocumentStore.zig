@@ -66,6 +66,10 @@ union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCa
 /// Interned return types of type functions, valid for one analysis
 /// generation. The value lives in the intern pool.
 type_function_result_cache: std.HashMapUnmanaged(StringListCacheKey, CachedTypeFunctionResult, StringListCacheKey.Context, 80) = .empty,
+/// Resolved field-access types, reused by repeated completion requests at the
+/// same cursor. Only intern-pool results with persistent generated metadata
+/// are stored.
+field_access_type_cache: std.HashMapUnmanaged(FieldAccessTypeCacheKey, CachedTypeFunctionResult, FieldAccessTypeCacheKey.Context, 80) = .empty,
 /// Syntax-only verdict on whether a function body needs comptime evaluation.
 needs_evaluation_cache: std.HashMapUnmanaged(StringListCacheKey, bool, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
@@ -151,6 +155,41 @@ pub const CachedTypeFunctionResult = struct {
     result: analysis.Type,
     union_safety: ?bool = null,
     has_union_safety: bool = false,
+};
+
+/// Identifies one field access resolution: the cursor position, its edit
+/// location, and the exact source allocation and analysis generation.
+pub const FieldAccessTypeCacheKey = struct {
+    uri_hash: u64,
+    source_index: usize,
+    loc_start: usize,
+    loc_end: usize,
+    source_ptr: usize,
+    source_len: usize,
+    source_hash: u64,
+    generation: u32,
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: FieldAccessTypeCacheKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, key.uri_hash);
+            std.hash.autoHash(&hasher, key.source_index);
+            std.hash.autoHash(&hasher, key.loc_start);
+            std.hash.autoHash(&hasher, key.loc_end);
+            std.hash.autoHash(&hasher, key.source_ptr);
+            std.hash.autoHash(&hasher, key.source_len);
+            std.hash.autoHash(&hasher, key.source_hash);
+            std.hash.autoHash(&hasher, key.generation);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: FieldAccessTypeCacheKey, b: FieldAccessTypeCacheKey) bool {
+            return a.uri_hash == b.uri_hash and a.source_index == b.source_index and
+                a.loc_start == b.loc_start and a.loc_end == b.loc_end and
+                a.source_ptr == b.source_ptr and a.source_len == b.source_len and
+                a.source_hash == b.source_hash and a.generation == b.generation;
+        }
+    };
 };
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.
@@ -1054,6 +1093,7 @@ pub fn deinit(self: *DocumentStore) void {
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
+    self.field_access_type_cache.deinit(self.allocator);
     self.needs_evaluation_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
@@ -1277,6 +1317,20 @@ pub fn putCachedTypeFunctionResult(self: *DocumentStore, key: StringListCacheKey
     if (self.type_function_result_cache.count() >= string_list_cache_limit)
         self.type_function_result_cache.clearRetainingCapacity();
     try self.type_function_result_cache.put(self.allocator, key, value);
+}
+
+pub fn getCachedFieldAccessType(self: *DocumentStore, key: FieldAccessTypeCacheKey) ?CachedTypeFunctionResult {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.field_access_type_cache.get(key);
+}
+
+pub fn putCachedFieldAccessType(self: *DocumentStore, key: FieldAccessTypeCacheKey, value: CachedTypeFunctionResult) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.field_access_type_cache.count() >= string_list_cache_limit)
+        self.field_access_type_cache.clearRetainingCapacity();
+    try self.field_access_type_cache.put(self.allocator, key, value);
 }
 
 pub fn getCachedNeedsEvaluation(self: *DocumentStore, key: StringListCacheKey) ?bool {
