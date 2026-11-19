@@ -1260,3 +1260,11 @@ range generation on the 966-line/360-declaration file measured 150.0/145.4/
 157.8 us to 84.7/82.7/88.9 us), roughly 45% faster on the path that runs
 after every edit. The full suite stays at 1370/1372 with the two known
 failures and no leaks.
+
+Adjacent tokens usually leave no trivia between them, but the folding range
+builder still called the comment scanner for every token. The scan is now
+skipped when the previous token ends exactly at the next token start. With
+the result cache disabled for measurement, the 966-line file medians moved
+from 83.1/85.7/84.5 us to 81.3/82.0/82.6 us (minima stayed within run-to-run
+variation). The full suite stays at 1370/1372 with the two known failures and
+no leaks.
