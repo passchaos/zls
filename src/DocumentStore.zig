@@ -60,6 +60,8 @@ union_alignment_cache: std.HashMapUnmanaged(StringListCacheKey, []const u16, Str
 generated_field_cache: std.AutoHashMapUnmanaged(u32, []const analysis.GeneratedField) = .empty,
 /// Rendered field details for generated containers, keyed by type index.
 generated_detail_cache: std.AutoHashMapUnmanaged(u32, CachedGeneratedDetails) = .empty,
+/// Encoded semantic tokens, valid for one analysis generation and encoding.
+semantic_tokens_cache: std.HashMapUnmanaged(StringListCacheKey, []const u32, StringListCacheKey.Context, 80) = .empty,
 /// Runtime-safety verdicts for union declarations. The value is optional
 /// because resolution can fail to determine the build mode.
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
@@ -208,6 +210,8 @@ pub const FieldAccessTypeCacheKey = struct {
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.
 const string_list_cache_limit = 16;
+/// Token payloads are large, so only a few document versions are retained.
+const semantic_tokens_cache_limit = 4;
 
 pub const Config = struct {
     environ_map: *const std.process.Environ.Map,
@@ -1104,6 +1108,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.clearGeneratedFieldCacheLocked();
     self.generated_field_cache.deinit(self.allocator);
     self.clearGeneratedDetailCacheLocked();
+    self.clearSemanticTokensCacheLocked();
+    self.semantic_tokens_cache.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -1284,6 +1290,29 @@ pub fn putCachedGeneratedDetails(self: *DocumentStore, container: u32, value: Ca
         self.allocator.free(gop.value_ptr.sort_starts);
     }
     gop.value_ptr.* = value;
+}
+
+pub fn getCachedSemanticTokens(self: *DocumentStore, key: StringListCacheKey) ?[]const u32 {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.semantic_tokens_cache.get(key);
+}
+
+/// Cache an encoded token payload. The store owns a copy of `data`.
+pub fn putCachedSemanticTokens(self: *DocumentStore, key: StringListCacheKey, data: []const u32) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.semantic_tokens_cache.count() >= semantic_tokens_cache_limit)
+        self.clearSemanticTokensCacheLocked();
+    const gop = try self.semantic_tokens_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) self.allocator.free(gop.value_ptr.*);
+    gop.value_ptr.* = try self.allocator.dupe(u32, data);
+}
+
+fn clearSemanticTokensCacheLocked(self: *DocumentStore) void {
+    var it = self.semantic_tokens_cache.valueIterator();
+    while (it.next()) |value| self.allocator.free(value.*);
+    self.semantic_tokens_cache.clearRetainingCapacity();
 }
 
 fn clearGeneratedDetailCacheLocked(self: *DocumentStore) void {

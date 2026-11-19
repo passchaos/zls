@@ -1400,21 +1400,40 @@ fn semanticTokensFullHandler(server: *Server, arena: std.mem.Allocator, request:
     // Workaround: The Ast on .zon files is unusable when an error occured on the root expr
     if (handle.tree.mode == .zon and handle.tree.errors.len > 0) return null;
 
+    const limited = server.config_manager.config.semantic_tokens == .partial;
+    const overlapping = server.client_capabilities.supports_semantic_tokens_overlapping;
+    const store = &server.document_store;
+    const source = handle.tree.source;
+    const cache_key: DocumentStore.StringListCacheKey = .{
+        .uri_hash = document_uri.hash(),
+        .node = 0,
+        .source_ptr = @intFromPtr(source.ptr),
+        .source_len = source.len,
+        .source_hash = handle.getSourceHash(),
+        .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
+            (@as(u64, @intFromBool(limited)) << 16) |
+            (@as(u64, @intFromBool(overlapping)) << 17) |
+            store.getAnalysisGeneration(),
+    };
+    if (store.getCachedSemanticTokens(cache_key)) |cached| return .{ .data = cached };
+
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
     // semantic tokens can be quite expensive to compute on large files
     // and disabling callsite references can help with bringing the cost down.
     analyser.collect_callsite_references = false;
 
-    return try semantic_tokens.writeSemanticTokens(
+    const result = try semantic_tokens.writeSemanticTokens(
         arena,
         &analyser,
         handle,
         null,
         server.offset_encoding,
-        server.config_manager.config.semantic_tokens == .partial,
-        server.client_capabilities.supports_semantic_tokens_overlapping,
+        limited,
+        overlapping,
     );
+    store.putCachedSemanticTokens(cache_key, result.data) catch {};
+    return result;
 }
 
 fn semanticTokensRangeHandler(server: *Server, arena: std.mem.Allocator, request: types.semantic_tokens.Params.Range) Error!?types.semantic_tokens.Result {
