@@ -173,3 +173,25 @@ Against the original `a4b4b06d` baseline of 19143.72 us, the 1024-field case
 is now 49.22x faster. Process peak resident memory remained about 30 MiB.
 
 Validation: the full suite remains at 1353 pass / 3 known failures.
+
+## Constructor and token fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`33588383`.
+
+Generated field arrays are allocated without the allocator's poison pass,
+constructor name and type lists scan their tokens directly instead of through
+`Ast.tokenSlice`, and `sourceIndexToTokenIndex` finds the token containing an
+index with one binary search instead of re-tokenizing a window that reached
+past the index.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 388.93 | 331.38 | 1.17x |
+
+The four run medians were 329.17 us, 325.71 us, 331.94 us, and 338.69 us.
+Against the original `a4b4b06d` baseline of 19143.72 us, the 1024-field case
+is now 57.77x faster. Process peak resident memory remained about 30 MiB.
+
+Validation: the full suite remains at 1353 pass / 3 known failures.
