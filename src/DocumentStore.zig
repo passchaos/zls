@@ -359,6 +359,13 @@ pub const Handle = struct {
         return self.document_scope.getCached();
     }
 
+    /// Line index for `tree.source`, from the snapshot cache when shared or
+    /// built lazily for this handle.
+    pub fn getLineStarts(self: *Handle) error{OutOfMemory}![]const usize {
+        if (self.line_starts) |starts| return starts;
+        return try self.line_index.get(self);
+    }
+
     fn analysisAllocator(self: *Handle, fallback: std.mem.Allocator) std.mem.Allocator {
         return self.impl.analysis_arena.allocator(fallback);
     }
