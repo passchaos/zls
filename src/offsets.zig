@@ -438,62 +438,52 @@ pub const SourceIndexToTokenIndexResult = union(enum) {
     }
 };
 
+/// End offset of a token, avoiding the general location helper for tokens
+/// whose length is implied by their tag.
+fn tokenEnd(tree: *const Ast, token: Ast.TokenIndex) usize {
+    const tag = tree.tokenTag(token);
+    if (tag.lexeme()) |lexeme| return tree.tokenStart(token) + lexeme.len;
+    return tokenToLoc(tree, token).end;
+}
+
 pub fn sourceIndexToTokenIndex(tree: *const Ast, source_index: usize) SourceIndexToTokenIndexResult {
     std.debug.assert(source_index <= tree.source.len);
+    std.debug.assert(tree.tokens.len != 0);
 
-    var upper_index: Ast.TokenIndex = @intCast(tree.tokens.len - 1);
-    var lower_index: Ast.TokenIndex = 0;
-    while (upper_index - lower_index > 64) {
-        const mid = lower_index + (upper_index - lower_index) / 2;
-        if (tree.tokenStart(mid) < source_index) {
-            lower_index = mid;
-        } else {
-            upper_index = mid;
-        }
+    // The token list only stores starts, so the answer depends on the first
+    // token starting at or after the index and, at a token boundary, on the
+    // token before it. Resolving both takes one token slice each instead of
+    // re-tokenizing a window of tokens.
+    var low: usize = 0;
+    var high: usize = tree.tokens.len;
+    while (low < high) {
+        const mid = low + (high - low) / 2;
+        if (tree.tokenStart(@intCast(mid)) < source_index) low = mid + 1 else high = mid;
     }
-
-    var tokenizer: std.zig.Tokenizer = .{
-        .buffer = tree.source,
-        .index = tree.tokenStart(lower_index),
-    };
-
-    var previous_token_index: ?Ast.TokenIndex = null;
-    var previous_token_loc: ?Loc = null;
-    var current_token_index: Ast.TokenIndex = lower_index;
-    while (current_token_index <= upper_index) {
-        const current_token = tokenizer.next();
-
-        if (previous_token_loc) |previous_loc| {
-            if (previous_loc.end == source_index) {
-                if (source_index == current_token.loc.start and current_token.tag != .eof) {
-                    return .{ .between = .{ .left = previous_token_index.?, .right = current_token_index } };
-                } else {
-                    return .{ .one = previous_token_index.? };
-                }
-            }
-            if (previous_loc.end < source_index and source_index < current_token.loc.start) {
-                return .{ .none = .{ .left = previous_token_index.?, .right = current_token_index } };
-            }
+    if (low < tree.tokens.len and tree.tokenStart(@intCast(low)) == source_index) {
+        const token: Ast.TokenIndex = @intCast(low);
+        if (tree.tokenTag(token) == .eof) {
+            if (token == 0) return .{ .none = .{ .left = null, .right = null } };
+            const previous = token - 1;
+            if (tokenEnd(tree, previous) == source_index) return .{ .one = previous };
+            return .{ .none = .{ .left = previous, .right = null } };
         }
-
-        if (current_token.tag == .eof) {
-            return .{ .none = .{ .left = previous_token_index, .right = null } };
-        }
-
-        if (source_index < current_token.loc.start) {
-            return .{ .none = .{ .left = previous_token_index, .right = current_token_index } };
-        } else if (source_index < current_token.loc.end) {
-            return .{ .one = current_token_index };
-        } else {
-            // continue to the next iteration
-        }
-
-        previous_token_index = current_token_index;
-        previous_token_loc = current_token.loc;
-        current_token_index += 1;
+        if (token > 0 and tokenEnd(tree, token - 1) == source_index)
+            return .{ .between = .{ .left = token - 1, .right = token } };
+        return .{ .one = token };
     }
-
-    unreachable;
+    if (low == 0) {
+        // Before the first token.
+        return .{ .none = .{ .left = null, .right = 0 } };
+    }
+    const candidate: Ast.TokenIndex = @intCast(low - 1);
+    if (source_index <= tokenEnd(tree, candidate)) return .{ .one = candidate };
+    // The index is in whitespace between the candidate and the next token.
+    const right: ?Ast.TokenIndex = if (low < tree.tokens.len and tree.tokenTag(@intCast(low)) != .eof)
+        @intCast(low)
+    else
+        null;
+    return .{ .none = .{ .left = candidate, .right = right } };
 }
 
 test sourceIndexToTokenIndex {
@@ -1377,3 +1367,6 @@ pub const multiple = struct {
 comptime {
     std.testing.refAllDecls(multiple);
 }
+
+
+
