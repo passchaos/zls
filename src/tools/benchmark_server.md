@@ -637,3 +637,10 @@ field completion minima measured 324.8 us and 318.5 us before and 298.4 us and
 before and 334.6 us and 342.0 us after. The union and generated `@Struct`
 workloads improved by a similar amount and the source-struct workload stayed
 within run-to-run variation.
+
+Field dot completions still joined each field name and formatted type with
+`allocPrint`. The struct and union arms now use the same direct join as the
+other completion paths. The 2048-field constructor field completion minima
+measured 297.3 us, 294.4 us, and 293.7 us before and 278.7 us, 280.1 us, and
+279.2 us after; the union completion improved by about three percent and the
+global and source-struct workloads stayed within run-to-run variation.
