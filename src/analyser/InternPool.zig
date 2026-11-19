@@ -16,6 +16,10 @@ decls: SegmentedList(InternPool.Decl, 0),
 structs: SegmentedList(InternPool.Struct, 0),
 enums: SegmentedList(InternPool.Enum, 0),
 unions: SegmentedList(InternPool.Union, 0),
+/// Generated structs keyed by constructor identity. Re-analyzing an unchanged
+/// construct reuses the interned struct instead of appending a copy, which
+/// otherwise grows the pool on every request.
+generated_structs_by_identity: std.AutoHashMapUnmanaged(u64, Struct.Index) = .empty,
 
 const InternPool = @This();
 const std = @import("std");
@@ -1184,6 +1188,7 @@ pub fn deinit(ip: *InternPool, gpa: Allocator) void {
     ip.structs.deinit(gpa);
     ip.enums.deinit(gpa);
     ip.unions.deinit(gpa);
+    ip.generated_structs_by_identity.deinit(gpa);
 }
 
 pub fn indexToKey(ip: *InternPool, index: Index) Key {
@@ -1523,6 +1528,19 @@ pub fn createStruct(ip: *InternPool, struct_info: Struct) Allocator.Error!Struct
     defer ip.lock.unlock(ip.io);
     try ip.structs.append(ip.gpa, struct_info);
     return @enumFromInt(ip.structs.count() - 1);
+}
+
+/// The generated struct previously created for this constructor identity.
+pub fn generatedStructByIdentity(ip: *InternPool, identity_hash: u64) ?Struct.Index {
+    ip.lock.lockSharedUncancelable(ip.io);
+    defer ip.lock.unlockShared(ip.io);
+    return ip.generated_structs_by_identity.get(identity_hash);
+}
+
+pub fn putGeneratedStructByIdentity(ip: *InternPool, identity_hash: u64, index: Struct.Index) Allocator.Error!void {
+    ip.lock.lockUncancelable(ip.io);
+    defer ip.lock.unlock(ip.io);
+    try ip.generated_structs_by_identity.put(ip.gpa, identity_hash, index);
 }
 pub fn createEnum(ip: *InternPool, enum_info: Enum) Allocator.Error!Enum.Index {
     ip.lock.lockUncancelable(ip.io);

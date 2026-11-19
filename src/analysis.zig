@@ -212,6 +212,20 @@ const GeneratedContainerIdentity = struct {
             return true;
         }
     };
+
+    /// Hash a key that already knows its hash, so a lookup that also feeds
+    /// the persistent generated-struct cache does not hash it twice.
+    const PrecomputedHashContext = struct {
+        hash_value: u64,
+
+        pub fn hash(context: PrecomputedHashContext, _: GeneratedContainerIdentity) u64 {
+            return context.hash_value;
+        }
+
+        pub fn eql(_: PrecomputedHashContext, a: GeneratedContainerIdentity, b: GeneratedContainerIdentity) bool {
+            return Context.eql(.{}, a, b);
+        }
+    };
 };
 
 fn generatedFieldSources(analyser: *Analyser, name_values: ?[]const Type) error{OutOfMemory}![]const ?TokenWithHandle {
@@ -10140,7 +10154,8 @@ fn createComptimeStructType(
         .comptime_fields = comptime_fields,
         .field_sources = try analyser.generatedFieldSources(name_values),
     };
-    if (analyser.generated_container_identities.get(identity)) |ty| return ty;
+    // Packed layout validation can reject the type; run it before the
+    // identity lookup so a miss can reserve its slot without cleanup.
     var backing_type = initial_backing_type;
     if (layout == .@"packed") {
         var total_bits: u64 = 0;
@@ -10159,28 +10174,46 @@ fn createComptimeStructType(
             return null;
         }
     }
+    const identity_hash = GeneratedContainerIdentity.Context.hash(.{}, identity);
+    const gop = try analyser.generated_container_identities.getOrPutContextAdapted(
+        analyser.gpa,
+        identity,
+        GeneratedContainerIdentity.PrecomputedHashContext{ .hash_value = identity_hash },
+        .{},
+    );
+    if (gop.found_existing) return gop.value_ptr.*;
+    // Nothing below inserts into this map, so the reserved slot stays valid.
+    gop.key_ptr.* = identity;
 
-    var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Struct.Field) = .empty;
-    errdefer fields.deinit(analyser.gpa);
-    try fields.ensureTotalCapacity(analyser.gpa, names.len);
-    for (names, alignments, 0..) |name, alignment, index| {
-        const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
-        fields.putAssumeCapacityNoClobber(name_index, .{
-            .ty = resolved_types[index].*.ipIndex() orelse .unknown_type,
-            .alignment = alignment,
-            .default_value = if (defaults) |values| if (values[index]) |value| value.ipIndex() orelse .none else .none else .none,
-            .is_comptime = comptime_fields[index],
+    var struct_index: InternPool.Struct.Index = undefined;
+    if (analyser.ip.generatedStructByIdentity(identity_hash)) |cached| {
+        // The same construct was analyzed before (for example on an earlier
+        // completion request); reuse its interned struct.
+        struct_index = cached;
+    } else {
+        var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Struct.Field) = .empty;
+        errdefer fields.deinit(analyser.gpa);
+        try fields.ensureTotalCapacity(analyser.gpa, names.len);
+        for (names, alignments, 0..) |name, alignment, index| {
+            const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
+            fields.putAssumeCapacityNoClobber(name_index, .{
+                .ty = resolved_types[index].*.ipIndex() orelse .unknown_type,
+                .alignment = alignment,
+                .default_value = if (defaults) |values| if (values[index]) |value| value.ipIndex() orelse .none else .none else .none,
+                .is_comptime = comptime_fields[index],
+            });
+        }
+        struct_index = try analyser.ip.createStruct(.{
+            .fields = fields,
+            .owner_decl = .none,
+            .namespace = .none,
+            .layout = layout,
+            .backing_int_ty = backing_type,
+            .status = .fully_resolved,
         });
+        fields = .empty;
+        try analyser.ip.putGeneratedStructByIdentity(identity_hash, struct_index);
     }
-    const struct_index = try analyser.ip.createStruct(.{
-        .fields = fields,
-        .owner_decl = .none,
-        .namespace = .none,
-        .layout = layout,
-        .backing_int_ty = backing_type,
-        .status = .fully_resolved,
-    });
-    fields = .empty;
     const struct_type = try analyser.ip.get(.{ .struct_type = struct_index });
     const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
@@ -10194,7 +10227,7 @@ fn createComptimeStructType(
     try analyser.generated_struct_fields.put(analyser.gpa, struct_type, generated_fields);
     try analyser.cacheGeneratedFieldIndex(struct_type, generated_fields);
     const result = Type.fromIP(analyser, .type_type, struct_type);
-    try analyser.generated_container_identities.put(analyser.gpa, identity, result);
+    gop.value_ptr.* = result;
     return result;
 }
 
