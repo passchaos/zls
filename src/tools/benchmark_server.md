@@ -270,3 +270,11 @@ the value to about 176 bytes. The 512-field workload measured 580.9 us and
 583.9 us before and 562.0 us and 565.5 us after; the 2048-field generated
 `@Struct` workload measured 866.4 us and 902.6 us before and 843.5 us and
 862.9 us after.
+
+Compound assignments also asked the intern pool for the operand type and
+whether each operand is a vector on every write, although consecutive writes
+share the same destination type. Both answers are now remembered for the last
+destination and value type. The 512-field workload measured 583.6 us and
+588.8 us before and 571.3 us and 578.0 us after; the 2048-field generated
+`@Struct` workload measured 922.4 us and 876.4 us before and 876.3 us and
+874.3 us after.
