@@ -5584,22 +5584,22 @@ pub const Interpreter = struct {
         field_name: []const u8,
         position: usize,
     ) ?Analyser.GeneratedFieldInfo {
-        if (destination.ipIndex()) |type_index| {
-            if (self.analyser.generated_struct_fields.get(type_index)) |fields| {
-                const generated_index = self.analyser.generated_field_indexes.get(type_index) orelse null;
-                const stored_index = if (stored.data == .comptime_value)
-                    stored.data.comptime_value.field_index
-                else
-                    null;
-                if (stored_index != null and stored_index == generated_index and position < fields.len) {
-                    const field = fields[position];
-                    return .{
-                        .ty = field.typeValue(),
-                        .default_value = field.defaultValue(),
-                        .is_comptime = field.is_comptime,
-                    };
-                }
-            }
+        const type_index = destination.ipIndex() orelse return null;
+        // Without generated metadata the name lookup below would repeat this
+        // same miss, which source structs hit on every write.
+        const fields = self.analyser.generated_struct_fields.get(type_index) orelse return null;
+        const generated_index = self.analyser.generated_field_indexes.get(type_index) orelse null;
+        const stored_index = if (stored.data == .comptime_value)
+            stored.data.comptime_value.field_index
+        else
+            null;
+        if (stored_index != null and stored_index == generated_index and position < fields.len) {
+            const field = fields[position];
+            return .{
+                .ty = field.typeValue(),
+                .default_value = field.defaultValue(),
+                .is_comptime = field.is_comptime,
+            };
         }
         return self.analyser.generatedFieldInfo(destination, field_name);
     }
