@@ -44,9 +44,13 @@ caches_from_arena: bool = false,
 store: *DocumentStore,
 ip: *InternPool,
 resolved_callsites: std.HashMapUnmanaged(ParameterWithUri, ?Type, ParameterWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
-resolved_nodes: std.HashMapUnmanaged(NodeWithUri, ?Binding, NodeWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
-resolved_values: std.HashMapUnmanaged(NodeWithUri, ?Binding, NodeWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
-resolved_control_flow_values: std.HashMapUnmanaged(NodeWithUri, ?Binding, NodeWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
+/// Dense per-request ids for URIs in node resolution keys. Packing the id
+/// with the node index keeps cache lookups to 8-byte keys instead of a node
+/// plus the URI string.
+uri_ids: std.HashMapUnmanaged(Uri, u32, UriIdContext, std.hash_map.default_max_load_percentage) = .empty,
+resolved_nodes: std.AutoHashMapUnmanaged(u64, ?Binding) = .empty,
+resolved_values: std.AutoHashMapUnmanaged(u64, ?Binding) = .empty,
+resolved_control_flow_values: std.AutoHashMapUnmanaged(u64, ?Binding) = .empty,
 resolved_specialized_nodes: specialization_cache.Map(?Binding) = .{},
 generated_container_types: specialization_cache.Map(Type) = .{},
 /// Nominal identity depends on constructor position and concrete operands.
@@ -398,6 +402,7 @@ pub fn init(
 pub fn deinit(self: *Analyser) void {
     if (!self.caches_from_arena) {
         self.resolved_callsites.deinit(self.cache_allocator);
+        self.uri_ids.deinit(self.cache_allocator);
         self.resolved_nodes.deinit(self.cache_allocator);
         self.resolved_values.deinit(self.cache_allocator);
         self.resolved_control_flow_values.deinit(self.cache_allocator);
@@ -17163,6 +17168,25 @@ fn specializationKey(
     return .initCached(node, container_type, bindings, display_bindings, &analyser.specialization_binding_hashes);
 }
 
+/// Returns a compact key for one node of one document. URIs get dense
+/// per-request ids, so the key stays unique without hashing or comparing the
+/// URI string on every cache access.
+fn nodeResolutionKey(analyser: *Analyser, uri: Uri, node: Ast.Node.Index) error{OutOfMemory}!u64 {
+    const gop = try analyser.uri_ids.getOrPut(analyser.cache_allocator, uri);
+    if (!gop.found_existing) gop.value_ptr.* = @intCast(analyser.uri_ids.count() - 1);
+    return (@as(u64, gop.value_ptr.*) << 32) | @intFromEnum(node);
+}
+
+const UriIdContext = struct {
+    pub fn hash(_: UriIdContext, uri: Uri) u32 {
+        return @truncate(uri.hash());
+    }
+
+    pub fn eql(_: UriIdContext, a: Uri, b: Uri) bool {
+        return a.eql(b);
+    }
+};
+
 pub fn resolveBindingOfNode(analyser: *Analyser, options: ResolveOptions) Error!?Binding {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
@@ -17288,17 +17312,14 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
     }
 
     const node_handle = options.node_handle;
-    const node_with_uri: NodeWithUri = .{
-        .node = node_handle.node,
-        .uri = node_handle.handle.uri,
-    };
     const cache = if (analyser.evaluate_comptime_control_flow)
         &analyser.resolved_control_flow_values
     else if (analyser.evaluate_comptime_values)
         &analyser.resolved_values
     else
         &analyser.resolved_nodes;
-    const gop = try cache.getOrPut(analyser.cache_allocator, node_with_uri);
+    const cache_key = try analyser.nodeResolutionKey(node_handle.handle.uri, node_handle.node);
+    const gop = try cache.getOrPut(analyser.cache_allocator, cache_key);
     if (gop.found_existing) return gop.value_ptr.*;
 
     // we insert null before resolving the type so that a recursive definition doesn't result in an infinite loop
@@ -17306,7 +17327,7 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
 
     const binding = try analyser.resolveBindingOfNodeUncached(options);
     if (binding != null) {
-        cache.getPtr(node_with_uri).?.* = binding;
+        cache.getPtr(cache_key).?.* = binding;
     }
 
     return binding;

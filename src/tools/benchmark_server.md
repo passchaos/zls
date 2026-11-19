@@ -1300,3 +1300,21 @@ before and 676.9 us after (medians 688.4 us and 681.6 us). The 2048-field
 constructor stayed within noise (18.2-18.6 us minima) and a full-file inlay
 hint request stayed at about 150 us. The full suite stays at 1370/1372 with
 the two known failures and no leaks.
+
+## Packed node resolution cache keys
+
+`resolveBindingOfNodeInternal` cached bindings in maps keyed by `NodeWithUri`
+(a node index plus a full URI). A global completion request performs about
+965 cache lookups, and each hashed the node and the URI and compared the URI
+string while probing. The analyser now assigns each URI a dense per-request
+id and packs it with the node index into a `u64`, so lookups hash and compare
+8 bytes; the three resolution maps use `std.AutoHashMapUnmanaged(u64, ?Binding)`.
+
+Global completion on the 966-line/360-declaration file, ABBA interleaved,
+21 rounds per run: minima 703.4/709.1/682.3/684.5/683.4/682.0 us before and
+596.3/597.2/617.0/598.6/597.7/591.6 us after (averages 690.8 us and 599.7 us,
+about 13% faster). A full-file inlay hint request moved from 147.7-148.5 us
+to 135.1-135.4 us (about 9%). Hover (16.1-16.5 us), the 2048-field
+constructor (18.1-18.4 us), and the document symbol cache-hit path stayed
+within noise. The full suite stays at 1370/1372 with the two known failures
+and no leaks.
