@@ -609,3 +609,12 @@ global completion measured 734.8 us and 734.0 us before and 480.6 us and
 446.3 us after; the generated `@Struct` workload measured 605.6 us before and
 532.5 us after. Peak resident memory stayed about 31 MiB, and a new test
 covers that edited documents resolve the new names.
+
+Generated field completions looked up every field's completion item by name
+after `dotCompletions` had just appended them in the same order. When the
+appended item count matches the generated field count, the details are now
+applied by position (with a label check per item) instead of hashing each
+name into the completion label index. The 2048-field constructor field
+completion minima measured 337.0 us, 330.8 us, and 336.6 us before and
+324.7 us, 323.4 us, and 321.8 us after; the union completion improved by a
+similar amount and the other workloads stayed within run-to-run variation.
