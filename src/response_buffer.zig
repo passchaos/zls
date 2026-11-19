@@ -328,6 +328,61 @@ pub fn diagnosticNotificationStringify(
     return try finishResponse(&buffer, allocator);
 }
 
+/// Serialize a `textDocument/rename`-style workspace edit response. Returns
+/// null when the edit uses document changes or annotations.
+pub fn workspaceEditResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?types.WorkspaceEdit,
+) error{OutOfMemory}!?[]u8 {
+    var capacity: usize = 64;
+    if (result) |edit| {
+        if (edit.changes) |changes| {
+            var iterator = changes.map.iterator();
+            while (iterator.next()) |entry| {
+                capacity +|= 32 +| entry.key_ptr.*.len;
+                for (entry.value_ptr.*) |text_edit| capacity +|= 64 +| text_edit.newText.len;
+            }
+        }
+    }
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |edit| {
+        if (edit.documentChanges != null or edit.changeAnnotations != null) {
+            buffer.deinit();
+            return null;
+        }
+        try buffer.byte('{');
+        if (edit.changes) |changes| {
+            try buffer.append("\"changes\":{");
+            var ranges: RangeCache = .{};
+            var iterator = changes.map.iterator();
+            var first_entry = true;
+            while (iterator.next()) |entry| {
+                if (!first_entry) try buffer.byte(',');
+                first_entry = false;
+                try buffer.string(entry.key_ptr.*);
+                try buffer.append(":[");
+                for (entry.value_ptr.*, 0..) |text_edit, index| {
+                    if (index != 0) try buffer.byte(',');
+                    try buffer.append("{\"range\":");
+                    try ranges.append(&buffer, text_edit.range);
+                    try buffer.append(",\"newText\":");
+                    try buffer.string(text_edit.newText);
+                    try buffer.byte('}');
+                }
+                try buffer.byte(']');
+            }
+            try buffer.byte('}');
+        }
+        try buffer.byte('}');
+    } else {
+        try buffer.append("null");
+    }
+    return try finishResponse(&buffer, allocator);
+}
+
 fn appendResponseStart(buffer: *JsonBuffer, id: lsp.JsonRPCMessage.ID) error{OutOfMemory}!void {
     try buffer.append("{\"jsonrpc\":\"2.0\",\"id\":");
     switch (id) {
@@ -1042,4 +1097,37 @@ test "workspace symbol response json" {
     const workspace_fast = (try workspaceSymbolResponseStringify(std.testing.allocator, .{ .number = 3 }, workspace_result)) orelse return error.FastPathRejected;
     defer std.testing.allocator.free(workspace_fast);
     try std.testing.expectEqualStrings(workspace_generic, workspace_fast);
+}
+
+test "workspace edit response json" {
+    const range: types.Range = .{
+        .start = .{ .line = 5, .character = 2 },
+        .end = .{ .line = 5, .character = 8 },
+    };
+    const first_edits = [_]types.TextEdit{
+        .{ .range = range, .newText = "renamed" },
+        .{ .range = range, .newText = "other" },
+    };
+    const second_edits = [_]types.TextEdit{
+        .{ .range = range, .newText = "third" },
+    };
+    var edit: types.WorkspaceEdit = .{ .changes = .{} };
+    defer edit.changes.?.map.deinit(std.testing.allocator);
+    try edit.changes.?.map.putNoClobber(std.testing.allocator, "file:///workspace/src/a.zig", &first_edits);
+    try edit.changes.?.map.putNoClobber(std.testing.allocator, "file:///workspace/src/b.zig", &second_edits);
+    const Response = lsp.TypedJsonRPCResponse(?types.WorkspaceEdit);
+    const response: Response = .{ .id = .{ .number = 4 }, .result_or_error = .{ .result = edit } };
+    const generic = try stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = (try workspaceEditResponseStringify(std.testing.allocator, .{ .number = 4 }, edit)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
+
+    const empty: types.WorkspaceEdit = .{};
+    const empty_response: Response = .{ .id = .{ .number = 4 }, .result_or_error = .{ .result = empty } };
+    const empty_generic = try stringifyAlloc(std.testing.allocator, empty_response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(empty_generic);
+    const empty_fast = (try workspaceEditResponseStringify(std.testing.allocator, .{ .number = 4 }, empty)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(empty_fast);
+    try std.testing.expectEqualStrings(empty_generic, empty_fast);
 }

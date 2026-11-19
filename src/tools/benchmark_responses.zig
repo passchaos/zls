@@ -140,6 +140,7 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkHighlights(io, allocator, large_symbol_count, rounds, .manual);
     try benchmarkWorkspaceEdit(io, allocator, large_symbol_count, rounds, .stack_prefix);
     try benchmarkWorkspaceEdit(io, allocator, large_symbol_count, rounds, .capacity_hint);
+    try benchmarkWorkspaceEdit(io, allocator, large_symbol_count, rounds, .manual);
     try benchmarkCompletions(io, allocator, "completions-standard", large_symbol_count, rounds, .standard);
     try benchmarkCompletions(io, allocator, "completions-stack", large_symbol_count, rounds, .stack_prefix);
     try benchmarkCompletions(io, allocator, "completions-hinted", large_symbol_count, rounds, .capacity_hint);
@@ -519,7 +520,11 @@ const WorkspaceEditSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
-            .manual => unreachable,
+            .manual => (try zls.response_buffer.workspaceEditResponseStringify(
+                allocator,
+                .{ .number = 1 },
+                response.result_or_error.result,
+            )) orelse unreachable,
         };
     }
 };
