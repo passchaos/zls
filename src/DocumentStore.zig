@@ -51,6 +51,8 @@ handles: Uri.ArrayHashMap(*Handle.Future) = .empty,
 string_list_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStringList, StringListCacheKey.Context, 80) = .empty,
 /// Zeroed field-attribute arrays for wide all-empty attribute lists.
 struct_attribute_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStructAttributes, StringListCacheKey.Context, 80) = .empty,
+/// Resolved field type lists for wide type tuples.
+tuple_type_cache: std.HashMapUnmanaged(StringListCacheKey, CachedTupleTypes, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
 cimports: if (supports_build_system) std.array_hash_map.Auto(CImportHash, translate_c.Result) else void = if (supports_build_system) .empty else {},
 diagnostics_collection: *DiagnosticsCollection,
@@ -99,6 +101,12 @@ pub const CachedStringList = struct {
 pub const CachedStructAttributes = struct {
     alignments: []const u16,
     comptime_fields: []const bool,
+};
+
+pub const CachedTupleTypes = struct {
+    /// Persistent pointers into `values`.
+    types: []const *const analysis.Type,
+    values: []analysis.Type,
 };
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.
@@ -919,6 +927,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.string_list_cache.deinit(self.allocator);
     self.clearStructAttributeCacheLocked();
     self.struct_attribute_cache.deinit(self.allocator);
+    self.clearTupleTypeCacheLocked();
+    self.tuple_type_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
         if (future.await(self.io)) |handle| handle.deinit(self.allocator) else |_| {}
@@ -1000,6 +1010,34 @@ fn clearStructAttributeCacheLocked(self: *DocumentStore) void {
         self.allocator.free(value.comptime_fields);
     }
     self.struct_attribute_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedTupleTypes(self: *DocumentStore, key: StringListCacheKey) ?CachedTupleTypes {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.tuple_type_cache.get(key);
+}
+
+/// Cache a resolved wide type list. The store owns both arrays.
+pub fn putCachedTupleTypes(self: *DocumentStore, key: StringListCacheKey, value: CachedTupleTypes) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.tuple_type_cache.count() >= string_list_cache_limit) self.clearTupleTypeCacheLocked();
+    const gop = try self.tuple_type_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) {
+        self.allocator.free(gop.value_ptr.types);
+        self.allocator.free(gop.value_ptr.values);
+    }
+    gop.value_ptr.* = value;
+}
+
+fn clearTupleTypeCacheLocked(self: *DocumentStore) void {
+    var it = self.tuple_type_cache.valueIterator();
+    while (it.next()) |value| {
+        self.allocator.free(value.types);
+        self.allocator.free(value.values);
+    }
+    self.tuple_type_cache.clearRetainingCapacity();
 }
 
 pub fn getHandle(self: *DocumentStore, uri: Uri) ?*Handle {

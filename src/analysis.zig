@@ -9445,6 +9445,25 @@ fn resolveSyntacticTupleElements(
 ) Error!?[]const *const Type {
     const handle = literal_options.node_handle.handle;
     const tree = &handle.tree;
+    // Without generic bindings or an enclosing container the resolved types
+    // depend only on the source, so a wide list can be reused across
+    // requests. Element types are stored persistently in that case.
+    const use_cache = elements.len >= string_list_cache_threshold and
+        literal_options.container_type == null and
+        (analyser.generic_bindings == null or analyser.generic_bindings.?.count() == 0);
+    var cache_key: ?DocumentStore.StringListCacheKey = null;
+    if (use_cache) {
+        const source = tree.source;
+        const key: DocumentStore.StringListCacheKey = .{
+            .uri_hash = handle.uri.hash(),
+            .node = @intFromEnum(literal_options.node_handle.node),
+            .source_ptr = @intFromPtr(source.ptr),
+            .source_len = source.len,
+            .source_hash = sourceHash(analyser, handle),
+        };
+        cache_key = key;
+        if (analyser.store.getCachedTupleTypes(key)) |cached| return cached.types;
+    }
     const element_types = try allocUninitialized(*const Type, analyser.arena, elements.len);
     // Sibling elements share one lexical scope, so repeated identifier texts
     // resolve to the same declaration. Wide generated type lists repeat the
@@ -9491,6 +9510,41 @@ fn resolveSyntacticTupleElements(
         const stored = try analyser.arena.create(Type);
         stored.* = resolved;
         element_type.* = stored;
+    }
+    if (cache_key) |key| {
+        // Only identifier elements that resolved to interned types are stable
+        // across requests without generic bindings.
+        var cacheable = true;
+        for (elements) |element| {
+            if (tree.nodeTag(element) != .identifier) {
+                cacheable = false;
+                break;
+            }
+        }
+        if (cacheable) for (element_types) |ty| {
+            if (ty.data != .ip_index) {
+                cacheable = false;
+                break;
+            }
+        };
+        if (cacheable) {
+            const values = analyser.gpa.alloc(Type, element_types.len) catch return element_types;
+            const pointers = analyser.gpa.alloc(*const Type, element_types.len) catch {
+                analyser.gpa.free(values);
+                return element_types;
+            };
+            for (element_types, values, pointers) |ty, *value, *pointer| {
+                value.* = ty.*;
+                pointer.* = value;
+            }
+            analyser.store.putCachedTupleTypes(key, .{
+                .types = pointers,
+                .values = values,
+            }) catch {
+                analyser.gpa.free(values);
+                analyser.gpa.free(pointers);
+            };
+        }
     }
     return element_types;
 }
