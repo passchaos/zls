@@ -6885,26 +6885,30 @@ pub const Interpreter = struct {
         if (!self.tick()) return .unknown;
         const analyser = self.analyser;
         const tree = &handle.tree;
-        var buffer: [2]Ast.Node.Index = undefined;
-        if (tree.blockStatements(&buffer, node) != null) {
-            return switch (try self.block(handle, node, .none, false)) {
-                .value => .next,
-                else => |flow| flow,
-            };
+        const tag = tree.nodeTag(node);
+        switch (tag) {
+            .block, .block_semicolon, .block_two, .block_two_semicolon => {
+                return switch (try self.block(handle, node, .none, false)) {
+                    .value => .next,
+                    else => |flow| flow,
+                };
+            },
+            .global_var_decl, .local_var_decl, .simple_var_decl, .aligned_var_decl => {
+                const decl = tree.fullVarDecl(node).?;
+                const init_node = decl.ast.init_node.unwrap() orelse return .unknown;
+                const declared_type = if (decl.ast.type_node.unwrap()) |type_node|
+                    try self.eval(handle, type_node) orelse return .unknown
+                else
+                    null;
+                const evaluated = try self.evalSourceWithType(handle, init_node, declared_type);
+                const value = if (evaluated) |result| result.value else Type.unknown_type;
+                const source_node = if (evaluated) |result| result.source_node else init_node;
+                if (!try self.declare(handle, decl, value, source_node, declared_type)) return .unknown;
+                return .next;
+            },
+            else => {},
         }
-        if (tree.fullVarDecl(node)) |decl| {
-            const init_node = decl.ast.init_node.unwrap() orelse return .unknown;
-            const declared_type = if (decl.ast.type_node.unwrap()) |type_node|
-                try self.eval(handle, type_node) orelse return .unknown
-            else
-                null;
-            const evaluated = try self.evalSourceWithType(handle, init_node, declared_type);
-            const value = if (evaluated) |result| result.value else Type.unknown_type;
-            const source_node = if (evaluated) |result| result.source_node else init_node;
-            if (!try self.declare(handle, decl, value, source_node, declared_type)) return .unknown;
-            return .next;
-        }
-        switch (tree.nodeTag(node)) {
+        switch (tag) {
             .@"comptime", .@"nosuspend" => return self.statement(handle, tree.nodeData(node).node),
             .@"try" => {
                 _ = try self.eval(handle, node) orelse return .unknown;
