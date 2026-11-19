@@ -148,5 +148,5 @@ us; a first cold run measured 692.50 us. Against the original `a4b4b06d`
 baseline of 19143.72 us, the 1024-field case is now 43.92x faster. Process
 peak resident memory remained about 30 MiB.
 
-Validation: the full suite remains at 1352 pass / 3 known failures (1355
-total, including the new number literal location test).
+Validation: the full suite remains at 1353 pass / 3 known failures (1356
+total, including the new number literal location and field index tests).
