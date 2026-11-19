@@ -400,3 +400,12 @@ arrays, are now allocated without the poison. The 2048-field generated
 `@Struct` workload measured 652.6 us and 637.0 us before and 622.5 us and
 606.9 us after; the 2048-field constructor workload measured 1763.5 us and
 1750.6 us before and 1702.0 us and 1701.3 us after.
+
+Constructor name lists and syntactic type lists still sliced every element
+through `Ast.tokenSlice`, which re-runs the tokenizer for string and
+identifier tokens. Plain string literals are now scanned between their quotes
+(escapes keep the general path), and tuple identifier elements reuse the
+direct name scan. The 2048-field generated `@Struct` workload measured 617.5
+us and 618.7 us before and 591.6 us and 592.1 us after; the 2048-field
+constructor workload measured 1768.1 us and 1696.7 us before and 1582.8 us
+and 1608.7 us after.
