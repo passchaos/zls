@@ -18,6 +18,16 @@ fn fieldNameStrings(
     return .{ .label = label, .raw = raw };
 }
 
+/// Join a field name and its formatted type as `name: type`.
+fn fieldDetail(arena: std.mem.Allocator, name: []const u8, type_text: []const u8) error{OutOfMemory}![]const u8 {
+    const text = try arena.alloc(u8, name.len + 2 + type_text.len);
+    @memcpy(text[0..name.len], name);
+    text[name.len] = ':';
+    text[name.len + 1] = ' ';
+    @memcpy(text[name.len + 2 ..], type_text);
+    return text;
+}
+
 /// generates a list of dot completions for the given typed-value in `index`
 /// the given `index` must belong to the given InternPool
 pub fn dotCompletions(

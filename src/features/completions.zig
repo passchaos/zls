@@ -1135,7 +1135,15 @@ fn itemSortScore(item: types.completion.Item) usize {
 }
 
 fn generateSortText(allocator: std.mem.Allocator, score: usize, label: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "{}_{s}", .{ score, label });
+    // Wide completions generate one sort text per item; format the number on
+    // the stack and copy both parts instead of going through the writer.
+    var score_buffer: [20]u8 = undefined;
+    const score_text = std.fmt.bufPrint(&score_buffer, "{d}", .{score}) catch unreachable;
+    const text = try allocator.alloc(u8, score_text.len + 1 + label.len);
+    @memcpy(text[0..score_text.len], score_text);
+    text[score_text.len] = '_';
+    @memcpy(text[score_text.len + 1 ..], label);
+    return text;
 }
 
 fn collectUsedMembersSet(builder: *Builder, likely: EnumLiteralContext.Likely, dot_token_index: Ast.TokenIndex) error{OutOfMemory}!std.BufSet {
