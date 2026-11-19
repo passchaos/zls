@@ -333,3 +333,11 @@ now remembers the last (destination, text) answer and compares the text
 directly. The 512-field workload measured 428.5 us and 425.3 us before and
 411.3 us and 409.9 us after; the 2048-field generated `@Struct` workload
 measured 810.1 us and 807.1 us before and 793.8 us and 802.2 us after.
+
+Field writes asked for generated field metadata by position, and when the
+destination had no generated metadata the name lookup repeated the same miss.
+Source structs hit that path on every write, so the fallback now only runs
+when metadata exists but the position check failed. The 512-field workload
+measured 409.3 us and 405.0 us before and 389.4 us and 388.0 us after; the
+2048-field generated `@Struct` workload measured 760.6 us and 764.4 us before
+and 755.8 us and 753.6 us after.
