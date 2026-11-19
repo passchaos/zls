@@ -891,3 +891,13 @@ not help: the 2048-field constructor minimum moved from 32.0 us to 38.0 us
 and the union minimum from 47.0 us to 52.7 us. The response loop still
 iterates the full item array, so moving work into the earlier pass added
 cache traffic without removing the later sweep. The change was reverted.
+
+The regular (non-recovery) completion path still converted edit positions by
+scanning the document prefix, because only recovery snapshots carried a line
+index. All completion range helpers now use `Handle.getLineStarts`, which
+reuses a snapshot's index or builds the document's own index once per
+version. The 2048-field constructor field completion minima measured 33.4 us
+and 31.8 us before and 29.8 us and 30.1 us after; the global completion
+minima measured 39.2 us and 39.5 us before and 34.0 us and 34.2 us after; the
+union completion minima measured 47.2 us and 47.2 us before and 45.3 us and
+45.4 us after. The 512-field workload stayed within run-to-run variation.
