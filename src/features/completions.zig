@@ -1772,12 +1772,9 @@ fn completionWithIdentifierSnapshot(
     handle: *DocumentStore.Handle,
     source_index: usize,
 ) Analyser.Error!?types.completion.List {
-    const source = try recovery.createIdentifierSource(arena, handle.tree.source, source_index);
-    var tree = try Ast.parse(arena, source, .zig);
-    defer tree.deinit(arena);
-    if (tree.errors.len != 0) return null;
+    const tree = try cachedSnapshotTree(server, .identifier, handle, source_index, true) orelse return null;
 
-    var snapshot = DocumentStore.Handle.initAnalysisSnapshot(handle, tree);
+    var snapshot = DocumentStore.Handle.initAnalysisSnapshot(handle, tree.*);
     defer snapshot.deinitAnalysisSnapshot(server.allocator);
     var analyser = server.initAnalyser(arena, &snapshot);
     defer analyser.deinit();
@@ -1785,6 +1782,61 @@ fn completionWithIdentifierSnapshot(
     const result = try completionAtIndexInternal(server, &analyser, arena, &snapshot, source_index + recovery.identifier_placeholder.len, true) orelse return null;
     recovery.restoreIdentifierRanges(@constCast(result.items), offsets.indexToPosition(handle.tree.source, source_index, server.offset_encoding));
     return result;
+}
+
+const SnapshotKind = enum { identifier, prefix };
+
+/// Parse a recovery source, reusing the previous parse while the document
+/// bytes and cursor stay unchanged. Repeated completion requests at one
+/// position otherwise re-parse the whole file every time.
+fn cachedSnapshotTree(
+    server: *Server,
+    kind: SnapshotKind,
+    handle: *DocumentStore.Handle,
+    source_index: usize,
+    reject_errors: bool,
+) Analyser.Error!?*const Ast {
+    const cache_ptr = switch (kind) {
+        .identifier => &server.completion_identifier_snapshot,
+        .prefix => &server.completion_prefix_snapshot,
+    };
+    const source_hash = std.hash.Wyhash.hash(0, handle.tree.source);
+    if (cache_ptr.*) |*cache| {
+        if (cache.handle == handle and cache.source_index == source_index and cache.source_hash == source_hash) {
+            return &cache.tree;
+        }
+        cache.tree.deinit(server.allocator);
+        server.allocator.free(cache.source);
+        cache_ptr.* = null;
+    }
+    const source: [:0]const u8 = switch (kind) {
+        .identifier => try recovery.createIdentifierSource(server.allocator, handle.tree.source, source_index),
+        .prefix => blk: {
+            // The prefix builder uses arena-style scratch allocations; keep
+            // them in a temporary arena and copy the result for the cache.
+            var scratch: std.heap.ArenaAllocator = .init(server.allocator);
+            defer scratch.deinit();
+            const built = try recovery.createPrefixSource(scratch.allocator(), handle.tree.source, source_index);
+            break :blk try server.allocator.dupeZ(u8, built);
+        },
+    };
+    var tree = Ast.parse(server.allocator, source, .zig) catch |err| {
+        server.allocator.free(source);
+        return err;
+    };
+    if (reject_errors and tree.errors.len != 0) {
+        tree.deinit(server.allocator);
+        server.allocator.free(source);
+        return null;
+    }
+    cache_ptr.* = .{
+        .handle = handle,
+        .source_index = source_index,
+        .source_hash = source_hash,
+        .source = source,
+        .tree = tree,
+    };
+    return &cache_ptr.*.?.tree;
 }
 
 /// The Zig parser can lose the current scope when valid tokens after an
@@ -1796,12 +1848,9 @@ fn completionWithPrefixSnapshot(
     handle: *DocumentStore.Handle,
     source_index: usize,
 ) Analyser.Error!?types.completion.List {
-    const source = handle.tree.source;
-    const prefix_source = try recovery.createPrefixSource(arena, source, source_index);
-    var prefix_tree = try Ast.parse(arena, prefix_source, .zig);
-    defer prefix_tree.deinit(arena);
+    const prefix_tree = try cachedSnapshotTree(server, .prefix, handle, source_index, false) orelse return null;
 
-    var prefix_handle = DocumentStore.Handle.initAnalysisSnapshot(handle, prefix_tree);
+    var prefix_handle = DocumentStore.Handle.initAnalysisSnapshot(handle, prefix_tree.*);
     defer prefix_handle.deinitAnalysisSnapshot(server.allocator);
     var prefix_analyser = server.initAnalyser(arena, &prefix_handle);
     defer prefix_analyser.deinit();

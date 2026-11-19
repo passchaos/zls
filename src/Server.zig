@@ -60,6 +60,19 @@ pending_show_messages: std.ArrayList(types.window.ShowMessageParams) = .empty,
 client_capabilities: ClientCapabilities = .{},
 diagnostics_collection: DiagnosticsCollection,
 workspaces: std.ArrayList(Workspace) = .empty,
+/// The parsed recovery source of the last completion request, reused while
+/// the document bytes and cursor stay unchanged.
+completion_identifier_snapshot: ?CompletionSnapshotCache = null,
+completion_prefix_snapshot: ?CompletionSnapshotCache = null,
+
+pub const CompletionSnapshotCache = struct {
+    handle: *DocumentStore.Handle,
+    source_index: usize,
+    source_hash: u64,
+    /// The recovery source owns the bytes `tree.source` points into.
+    source: [:0]const u8,
+    tree: std.zig.Ast,
+};
 
 // Code was based off of https://github.com/andersfr/zig-lsp/blob/master/server.zig
 
@@ -1781,6 +1794,12 @@ pub fn create(options: CreateOptions) std.mem.Allocator.Error!*Server {
 
 pub fn destroy(server: *Server) void {
     server.wait_group.cancel(server.io);
+    inline for (.{ &server.completion_identifier_snapshot, &server.completion_prefix_snapshot }) |cache_ptr| {
+        if (cache_ptr.*) |*cache| {
+            cache.tree.deinit(server.allocator);
+            server.allocator.free(cache.source);
+        }
+    }
     server.document_store.deinit();
     server.ip.deinit(server.allocator);
     for (server.workspaces.items) |*workspace| workspace.deinit(server.allocator);
