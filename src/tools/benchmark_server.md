@@ -884,3 +884,10 @@ item defaults. The 2048-field constructor field completion minima measured
 completion minima measured 54.9 us and 54.6 us before and 50.5 us and 51.3 us
 after. The global and 512-field workloads stayed within run-to-run variation.
 The completion suite is now at 727 pass / 2 known failures (729 total).
+
+Pre-filling `textEdit`, `filterText`, and detail truncation during the
+generated-field assignment pass, so the response loop could skip them, did
+not help: the 2048-field constructor minimum moved from 32.0 us to 38.0 us
+and the union minimum from 47.0 us to 52.7 us. The response loop still
+iterates the full item array, so moving work into the earlier pass added
+cache traffic without removing the later sweep. The change was reverted.
