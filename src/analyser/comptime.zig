@@ -965,6 +965,27 @@ pub const Interpreter = struct {
         return nodeNeedsEvaluation(&handle.tree, body, body, 0);
     }
 
+    fn isLiteralLeaf(tree: *const Ast, node: Ast.Node.Index) bool {
+        return switch (tree.nodeTag(unwrapGroupedSource(tree, node))) {
+            .string_literal, .multiline_string_literal, .number_literal, .char_literal, .identifier, .enum_literal => true,
+            else => false,
+        };
+    }
+
+    fn allLiteralLeaves(tree: *const Ast, nodes: []const Ast.Node.Index) bool {
+        for (nodes) |node| if (!isLiteralLeaf(tree, node)) return false;
+        return true;
+    }
+
+    fn allLiteralFields(tree: *const Ast, fields: []const Ast.Node.Index) bool {
+        for (fields) |field_node| {
+            const field = tree.fullContainerField(field_node) orelse return false;
+            const value = field.ast.value_expr.unwrap() orelse return false;
+            if (!isLiteralLeaf(tree, value)) return false;
+        }
+        return true;
+    }
+
     fn nodeNeedsEvaluation(tree: *const Ast, node: Ast.Node.Index, body: Ast.Node.Index, depth: u8) bool {
         if (depth == 128) return true;
         if (node != .root and ast.isContainer(tree, node)) {
@@ -1004,6 +1025,18 @@ pub const Interpreter = struct {
                     std.mem.eql(u8, name, "@ptrCast") or
                     std.mem.eql(u8, name, "@setRuntimeSafety") or
                     std.mem.eql(u8, name, "@ptrFromInt")) return true;
+            },
+            .array_init_dot, .array_init_dot_comma, .array_init_dot_two, .array_init_dot_two_comma => {
+                // Wide literal element lists cannot need evaluation; skip
+                // visiting thousands of leaf nodes.
+                var buffer: [2]Ast.Node.Index = undefined;
+                const init = tree.fullArrayInit(&buffer, node).?;
+                if (allLiteralLeaves(tree, init.ast.elements)) return false;
+            },
+            .struct_init_dot, .struct_init_dot_comma, .struct_init_dot_two, .struct_init_dot_two_comma => {
+                var buffer: [2]Ast.Node.Index = undefined;
+                const init = tree.fullStructInit(&buffer, node).?;
+                if (allLiteralFields(tree, init.ast.fields)) return false;
             },
             .@"if" => {
                 const branch = ast.fullIf(tree, node).?;
