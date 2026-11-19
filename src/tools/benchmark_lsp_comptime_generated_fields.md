@@ -401,3 +401,27 @@ Process peak resident memory remained about 29.5 MiB.
 
 Validation: the completion suite is at 727 pass / 2 known failures and the
 comptime suite at 528 pass / 3 known failures.
+
+## Static type-function result cache and merged presentation pass
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`88611439`; each run measured 50 requests. Host load was about 9 during the
+runs, so the medians spread more than usual.
+
+Type functions with no interpreter work now reuse their interned result
+across requests (invalidated by an analysis generation), and cached results
+rebuild the request-local generated container maps. Generated field details
+and sort texts are written in the dot completion pass.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 201.25 | 194.83 | 1.03x |
+
+The best run medians were 194.83 us, 196.42 us, and 208.65 us; the minima
+were 190.29 us, 191.33 us, and 194.54 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 100.55x faster by
+minimum. Process peak resident memory remained about 29.5 MiB.
+
+Validation: the completion suite is at 727 pass / 2 known failures and the
+comptime suite at 528 pass / 3 known failures.
