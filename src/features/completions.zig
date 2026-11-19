@@ -1197,6 +1197,9 @@ fn completeGlobal(builder: *Builder) Analyser.Error!void {
 
     var decls: std.ArrayList(Analyser.DeclWithHandle) = .empty;
     try builder.analyser.collectAllSymbolsAtSourceIndex(builder.orig_handle, builder.source_index, &decls);
+    // Reserve the item list and label index once instead of growing both
+    // through every declaration.
+    try builder.completions.ensureUnusedCapacity(builder.arena, decls.items.len);
     for (decls.items) |decl_with_handle| {
         // A placeholder makes malformed initializers syntactically valid.
         // Keep their enclosing variables hidden while filling that hole;
