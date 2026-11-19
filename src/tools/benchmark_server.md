@@ -644,3 +644,11 @@ other completion paths. The 2048-field constructor field completion minima
 measured 297.3 us, 294.4 us, and 293.7 us before and 278.7 us, 280.1 us, and
 279.2 us after; the union completion improved by about three percent and the
 global and source-struct workloads stayed within run-to-run variation.
+
+The wide field-attribute cache was consulted after the syntactic all-empty
+scan, so cached lists still visited every attribute literal. The lookup now
+runs first. The 2048-field constructor field completion minima measured
+282.1 us, 282.5 us, and 281.7 us before and 266.1 us, 265.9 us, and 267.2 us
+after; the global completion measured 401.3 us and 405.8 us before and
+357.9 us and 357.3 us after. The union and source-struct workloads stayed
+within run-to-run variation.
