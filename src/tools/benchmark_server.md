@@ -699,3 +699,12 @@ field completion minima measured 187.8 us, 187.5 us, and 187.4 us before and
 168.5 us, 168.1 us, and 168.1 us after; the union completion minima measured
 219.1 us before and 195.5 us after. The global, generated `@Struct`, and
 source-struct workloads stayed within run-to-run variation.
+
+Generated-container identity equality ran every field type through
+`Type.eql` and compared each field source's URI string. Interned type payloads
+are now compared inline and field sources that share a handle skip the URI
+comparison (the same handle always has the same URI). The 2048-field
+constructor field completion minima measured 168.7 us, 168.3 us, and 167.4 us
+before and 156.3 us, 155.6 us, and 155.6 us after; the global completion
+minima measured 187.1 us before and 158.8 us after; the union completion
+minima measured 196.5 us before and 185.2 us after.
