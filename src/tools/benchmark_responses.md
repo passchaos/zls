@@ -145,3 +145,8 @@ information on one quarter of the entries) measured 120.1 us standard,
 121.0 us stack prefix, and 38.9 us direct (3.1x), with matching size and
 checksum. Diagnostics are serialized while the collection mutex is held, so
 the shorter path also shortens that critical section.
+
+`workspace/symbol` responses use the same writer for both result variants.
+2048 symbols (395,587 bytes) measured 331.1 us standard, 327.0 us stack
+prefix, 322.1 us capacity hint, and 107.2 us direct (3.0x), with matching
+size and checksum.
