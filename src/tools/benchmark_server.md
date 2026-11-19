@@ -562,3 +562,12 @@ distinct constructs in one request stay separate. The 2048-field constructor
 field completion stayed within run-to-run variation of the identity cache
 result, and its peak resident memory remains about 31 MiB instead of growing
 with every edited request.
+
+Generated unions and enums were re-interned per request in the same way as
+structs, so a wide `@Union` grew the pool on every completion request. Both
+now use the identity-keyed reuse and a precomputed identity hash, with the
+duplicate-value validation still running on first creation. The 2048-field
+generated union completion measured 530.9 us and 540.8 us before and 515.0 us
+and 505.3 us after, and its peak resident memory for 2000 requests dropped
+from about 144 MiB to about 31 MiB. The struct and field workloads stayed
+within run-to-run variation.
