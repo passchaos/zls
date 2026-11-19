@@ -268,3 +268,26 @@ peak resident memory remained about 31 MiB.
 Validation: the full completion suite is at 726 pass / 2 known failures (728
 total, including the new document-edit cache test) and the comptime suite at
 528 pass / 3 known failures.
+
+## Wide attribute cache and identity hash fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`0630184e`.
+
+Wide all-empty attribute lists are cached on the document store and checked
+before the syntactic scan, the identity hash processes packed arrays in one
+pass, generated field details are applied by item position, and dot
+completion details are joined without format strings.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 243.79 | 231.63 | 1.05x |
+
+The three run medians were 234.67 us, 236.90 us, and 231.63 us; the minima
+were 227.13 us, 224.21 us, and 227.33 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 82.65x faster. Process
+peak resident memory remained about 31 MiB.
+
+Validation: the completion suite is at 726 pass / 2 known failures and the
+comptime suite at 528 pass / 3 known failures.
