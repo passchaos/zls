@@ -326,3 +326,10 @@ collected once instead of re-reading each member declaration. The 512-field
 workload measured 453.2 us and 446.2 us before and 431.6 us and 432.3 us
 after; the init-only variant measured 79.3 us and 79.8 us before and 64.7 us
 and 65.5 us after (1.22x).
+
+Literal operands still hashed their text for the destination-type cache on
+every use, although wide bodies repeat the same literal in a row. The analyser
+now remembers the last (destination, text) answer and compares the text
+directly. The 512-field workload measured 428.5 us and 425.3 us before and
+411.3 us and 409.9 us after; the 2048-field generated `@Struct` workload
+measured 810.1 us and 807.1 us before and 793.8 us and 802.2 us after.
