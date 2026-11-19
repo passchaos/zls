@@ -466,3 +466,12 @@ sizes so a constructor running mid-evaluation invalidates it. The 2048-field
 generated `@Struct` workload measured 571.7 us and 560.4 us before and 562.5
 us and 558.5 us after; the 512-field workload and the constructor field
 completion stayed within run-to-run variation.
+
+Completion details for container-typed declarations printed every field, so a
+2048-field type produced a detail string of tens of kilobytes twice per global
+completion. Declarations whose type is a container with more than 16 fields
+now use the truncated declaration form in the detail, matching the form
+already used elsewhere; smaller containers keep the full text. The 2048-field
+constructor global completion measured 1525.4 us and 1542.4 us before and
+1346.0 us and 1314.3 us after. The field completion over the same source and
+the 512-field workload stayed within run-to-run variation.
