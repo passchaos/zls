@@ -240,12 +240,7 @@ fn completionResponseStringifyCapacity(
 ) error{OutOfMemory}!?[]u8 {
     var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
     errdefer buffer.deinit();
-    try buffer.append("{\"jsonrpc\":\"2.0\",\"id\":");
-    switch (id) {
-        .number => |number| try buffer.number(number),
-        .string => |string| try buffer.string(string),
-    }
-    try buffer.append(",\"result\":");
+    try appendResponseStart(&buffer, id);
     var range_cache: RangeCache = .{};
     if (!try appendCompletionResult(&buffer, &range_cache, result)) {
         buffer.deinit();
@@ -254,6 +249,85 @@ fn completionResponseStringifyCapacity(
     try buffer.byte('}');
     if (buffer.len == buffer.bytes.len) return buffer.bytes;
     return try allocator.realloc(buffer.bytes, buffer.len);
+}
+
+fn appendResponseStart(buffer: *JsonBuffer, id: lsp.JsonRPCMessage.ID) error{OutOfMemory}!void {
+    try buffer.append("{\"jsonrpc\":\"2.0\",\"id\":");
+    switch (id) {
+        .number => |number| try buffer.number(number),
+        .string => |string| try buffer.string(string),
+    }
+    try buffer.append(",\"result\":");
+}
+
+fn finishResponse(buffer: *JsonBuffer, allocator: std.mem.Allocator) error{OutOfMemory}![]u8 {
+    try buffer.byte('}');
+    if (buffer.len == buffer.bytes.len) return buffer.bytes;
+    return try allocator.realloc(buffer.bytes, buffer.len);
+}
+
+/// Serialize a `textDocument/references`-family response.
+pub fn locationResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?[]types.Location,
+) error{OutOfMemory}![]u8 {
+    var capacity: usize = 64;
+    if (result) |locations| {
+        for (locations) |location| capacity +|= 96 +| location.uri.len;
+    }
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |locations| {
+        try buffer.byte('[');
+        var ranges: RangeCache = .{};
+        for (locations, 0..) |location, index| {
+            if (index != 0) try buffer.byte(',');
+            try buffer.append("{\"uri\":");
+            try buffer.string(location.uri);
+            try buffer.append(",\"range\":");
+            try ranges.append(&buffer, location.range);
+            try buffer.byte('}');
+        }
+        try buffer.byte(']');
+    } else {
+        try buffer.append("null");
+    }
+    return finishResponse(&buffer, allocator);
+}
+
+/// Serialize a `textDocument/documentHighlight` response.
+pub fn highlightResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?[]types.DocumentHighlight,
+) error{OutOfMemory}![]u8 {
+    var capacity: usize = 64;
+    if (result) |highlights| {
+        capacity +|= 128 *| highlights.len;
+    }
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |highlights| {
+        try buffer.byte('[');
+        var ranges: RangeCache = .{};
+        for (highlights, 0..) |highlight, index| {
+            if (index != 0) try buffer.byte(',');
+            try buffer.append("{\"range\":");
+            try ranges.append(&buffer, highlight.range);
+            if (highlight.kind) |kind| {
+                try buffer.append(",\"kind\":");
+                try buffer.number(@intFromEnum(kind));
+            }
+            try buffer.byte('}');
+        }
+        try buffer.byte(']');
+    } else {
+        try buffer.append("null");
+    }
+    return finishResponse(&buffer, allocator);
 }
 
 fn appendCompletionResult(buffer: *JsonBuffer, cache: *RangeCache, result: ?types.completion.Result) error{OutOfMemory}!bool {
@@ -646,4 +720,45 @@ test "completion response json" {
     const grown = (try completionResponseStringifyCapacity(std.testing.allocator, .{ .number = 1 }, result, 8)).?;
     defer std.testing.allocator.free(grown);
     try std.testing.expectEqualStrings(generic, grown);
+}
+
+test "location and highlight response json" {
+    const range: types.Range = .{
+        .start = .{ .line = 1, .character = 2 },
+        .end = .{ .line = 1, .character = 7 },
+    };
+    const locations = [_]types.Location{
+        .{ .uri = "file:///workspace/src/a.zig", .range = range },
+        .{ .uri = "file:///workspace/src/a.zig", .range = range },
+        .{ .uri = "file:///workspace/src/b.zig", .range = .{
+            .start = .{ .line = 3, .character = 0 },
+            .end = .{ .line = 3, .character = 9 },
+        } },
+    };
+    const LocationResponse = lsp.TypedJsonRPCResponse(?[]types.Location);
+    const location_response: LocationResponse = .{ .id = .{ .number = 7 }, .result_or_error = .{ .result = @constCast(&locations) } };
+    const location_generic = try stringifyAlloc(std.testing.allocator, location_response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(location_generic);
+    const location_fast = try locationResponseStringify(std.testing.allocator, .{ .number = 7 }, @constCast(&locations));
+    defer std.testing.allocator.free(location_fast);
+    try std.testing.expectEqualStrings(location_generic, location_fast);
+
+    const null_location_response: LocationResponse = .{ .id = .{ .number = 7 }, .result_or_error = .{ .result = null } };
+    const null_location_generic = try stringifyAlloc(std.testing.allocator, null_location_response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(null_location_generic);
+    const null_location_fast = try locationResponseStringify(std.testing.allocator, .{ .number = 7 }, null);
+    defer std.testing.allocator.free(null_location_fast);
+    try std.testing.expectEqualStrings(null_location_generic, null_location_fast);
+
+    const highlights = [_]types.DocumentHighlight{
+        .{ .range = range, .kind = .Text },
+        .{ .range = range },
+    };
+    const HighlightResponse = lsp.TypedJsonRPCResponse(?[]types.DocumentHighlight);
+    const highlight_response: HighlightResponse = .{ .id = .{ .number = 8 }, .result_or_error = .{ .result = @constCast(&highlights) } };
+    const highlight_generic = try stringifyAlloc(std.testing.allocator, highlight_response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(highlight_generic);
+    const highlight_fast = try highlightResponseStringify(std.testing.allocator, .{ .number = 8 }, @constCast(&highlights));
+    defer std.testing.allocator.free(highlight_fast);
+    try std.testing.expectEqualStrings(highlight_generic, highlight_fast);
 }

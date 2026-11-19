@@ -133,8 +133,10 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkWorkspaceSymbols(io, allocator, "large-hinted", large_symbol_count, rounds, .capacity_hint);
     try benchmarkLocations(io, allocator, large_symbol_count, rounds, .stack_prefix);
     try benchmarkLocations(io, allocator, large_symbol_count, rounds, .capacity_hint);
+    try benchmarkLocations(io, allocator, large_symbol_count, rounds, .manual);
     try benchmarkHighlights(io, allocator, large_symbol_count, rounds, .stack_prefix);
     try benchmarkHighlights(io, allocator, large_symbol_count, rounds, .capacity_hint);
+    try benchmarkHighlights(io, allocator, large_symbol_count, rounds, .manual);
     try benchmarkWorkspaceEdit(io, allocator, large_symbol_count, rounds, .stack_prefix);
     try benchmarkWorkspaceEdit(io, allocator, large_symbol_count, rounds, .capacity_hint);
     try benchmarkCompletions(io, allocator, "completions-standard", large_symbol_count, rounds, .standard);
@@ -475,7 +477,7 @@ const LocationSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
-            .manual => unreachable,
+            .manual => try zls.response_buffer.locationResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };
@@ -493,7 +495,7 @@ const HighlightSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
-            .manual => unreachable,
+            .manual => try zls.response_buffer.highlightResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };

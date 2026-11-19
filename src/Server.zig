@@ -179,6 +179,14 @@ fn sendToClientResponse(server: *Server, id: lsp.JsonRPCMessage.ID, result: anyt
             return try sendSerializedToClient(server, message_stringified);
         }
     }
+    if (@TypeOf(result) == ?[]types.Location) {
+        const message_stringified = try response_buffer.locationResponseStringify(server.allocator, id, result);
+        return try sendSerializedToClient(server, message_stringified);
+    }
+    if (@TypeOf(result) == ?[]types.DocumentHighlight) {
+        const message_stringified = try response_buffer.highlightResponseStringify(server.allocator, id, result);
+        return try sendSerializedToClient(server, message_stringified);
+    }
 
     const response: lsp.TypedJsonRPCResponse(@TypeOf(result)) = .{
         .id = id,
