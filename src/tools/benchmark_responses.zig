@@ -96,6 +96,7 @@ const LocationResponse = lsp.TypedJsonRPCResponse(?[]types.Location);
 const HighlightResponse = lsp.TypedJsonRPCResponse(?[]types.DocumentHighlight);
 const WorkspaceEditResponse = lsp.TypedJsonRPCResponse(?types.WorkspaceEdit);
 const CompletionResponse = lsp.TypedJsonRPCResponse(?types.completion.Result);
+const SemanticTokensResponse = lsp.TypedJsonRPCResponse(?types.semantic_tokens.Result);
 const DiagnosticNotification = lsp.TypedJsonRPCNotification(types.publish_diagnostics.Params);
 const SerializationMode = enum { standard, stack_prefix, capacity_hint, manual };
 
@@ -145,6 +146,9 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkCompletions(io, allocator, "completions-stack", large_symbol_count, rounds, .stack_prefix);
     try benchmarkCompletions(io, allocator, "completions-hinted", large_symbol_count, rounds, .capacity_hint);
     try benchmarkCompletions(io, allocator, "completions-manual", large_symbol_count, rounds, .manual);
+    try benchmarkSemanticTokens(io, allocator, large_symbol_count * 5, rounds, .standard);
+    try benchmarkSemanticTokens(io, allocator, large_symbol_count * 5, rounds, .stack_prefix);
+    try benchmarkSemanticTokens(io, allocator, large_symbol_count * 5, rounds, .manual);
 
     try benchmarkDiagnostics(io, allocator, "diagnostics-empty-standard", 0, rounds, .standard);
     try benchmarkDiagnostics(io, allocator, "diagnostics-empty-stack", 0, rounds, .stack_prefix);
@@ -289,6 +293,27 @@ fn benchmarkCompletions(
     const time_ns, const checksum_value = try measureTime(CompletionSerialization, io, allocator, response, rounds, mode);
     if (checksum_value != response_bytes *% rounds *% sample_count) return error.UnstableChecksum;
     printResult(name, mode, item_count, response_bytes, time_ns, checksum_value, allocation_stats);
+}
+
+fn benchmarkSemanticTokens(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    value_count: usize,
+    rounds: usize,
+    mode: SerializationMode,
+) !void {
+    const data = try allocator.alloc(u32, value_count);
+    defer allocator.free(data);
+    for (data, 0..) |*value, index| value.* = @intCast(index % 32);
+    const result: ?types.semantic_tokens.Result = .{ .data = data };
+    const response: SemanticTokensResponse = .{
+        .id = .{ .number = 1 },
+        .result_or_error = .{ .result = result },
+    };
+    const allocation_stats, const response_bytes = try measureAllocations(SemanticTokensSerialization, allocator, response, mode);
+    const time_ns, const checksum_value = try measureTime(SemanticTokensSerialization, io, allocator, response, rounds, mode);
+    if (checksum_value != response_bytes *% rounds *% sample_count) return error.UnstableChecksum;
+    printResult("semantic-tokens", mode, value_count, response_bytes, time_ns, checksum_value, allocation_stats);
 }
 
 fn printResult(
@@ -547,6 +572,19 @@ const CompletionSerialization = struct {
                 .{ .number = 1 },
                 response.result_or_error.result,
             )) orelse unreachable,
+        };
+    }
+};
+
+const SemanticTokensSerialization = struct {
+    const Value = SemanticTokensResponse;
+
+    fn stringify(allocator: std.mem.Allocator, response: Value, mode: SerializationMode) error{OutOfMemory}![]u8 {
+        return switch (mode) {
+            .standard => try std.json.Stringify.valueAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
+            .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
+            .capacity_hint => unreachable,
+            .manual => try zls.response_buffer.semanticTokensResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };

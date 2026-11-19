@@ -383,6 +383,39 @@ pub fn workspaceEditResponseStringify(
     return try finishResponse(&buffer, allocator);
 }
 
+/// Serialize a `textDocument/semanticTokens/full` response.
+pub fn semanticTokensResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?types.semantic_tokens.Result,
+) error{OutOfMemory}![]u8 {
+    var capacity: usize = 64;
+    if (result) |tokens| {
+        capacity +|= 11 *| tokens.data.len;
+        if (tokens.resultId) |result_id| capacity +|= 32 +| result_id.len;
+    }
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |tokens| {
+        try buffer.byte('{');
+        if (tokens.resultId) |result_id| {
+            try buffer.append("\"resultId\":");
+            try buffer.string(result_id);
+            try buffer.byte(',');
+        }
+        try buffer.append("\"data\":[");
+        for (tokens.data, 0..) |value, index| {
+            if (index != 0) try buffer.byte(',');
+            try buffer.number(value);
+        }
+        try buffer.append("]}");
+    } else {
+        try buffer.append("null");
+    }
+    return finishResponse(&buffer, allocator);
+}
+
 fn appendResponseStart(buffer: *JsonBuffer, id: lsp.JsonRPCMessage.ID) error{OutOfMemory}!void {
     try buffer.append("{\"jsonrpc\":\"2.0\",\"id\":");
     switch (id) {
@@ -1130,4 +1163,23 @@ test "workspace edit response json" {
     const empty_fast = (try workspaceEditResponseStringify(std.testing.allocator, .{ .number = 4 }, empty)) orelse return error.FastPathRejected;
     defer std.testing.allocator.free(empty_fast);
     try std.testing.expectEqualStrings(empty_generic, empty_fast);
+}
+
+test "semantic tokens response json" {
+    const data = [_]u32{ 0, 0, 4, 1, 0, 1, 5, 7, 6, 0, 1, 12, 3, 15, 0 };
+    const Response = lsp.TypedJsonRPCResponse(?types.semantic_tokens.Result);
+    const result: ?types.semantic_tokens.Result = .{ .resultId = "42", .data = &data };
+    const response: Response = .{ .id = .{ .number = 9 }, .result_or_error = .{ .result = result } };
+    const generic = try stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = try semanticTokensResponseStringify(std.testing.allocator, .{ .number = 9 }, result);
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
+
+    const null_response: Response = .{ .id = .{ .number = 9 }, .result_or_error = .{ .result = null } };
+    const null_generic = try stringifyAlloc(std.testing.allocator, null_response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(null_generic);
+    const null_fast = try semanticTokensResponseStringify(std.testing.allocator, .{ .number = 9 }, null);
+    defer std.testing.allocator.free(null_fast);
+    try std.testing.expectEqualStrings(null_generic, null_fast);
 }
