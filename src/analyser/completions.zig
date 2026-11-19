@@ -35,6 +35,8 @@ pub fn dotCompletions(
     completions: *Completions,
     ip: *InternPool,
     index: InternPool.Index,
+    /// Callers that overwrite field details afterwards can skip building them.
+    skip_field_details: bool,
 ) error{OutOfMemory}!void {
     std.debug.assert(index != .none);
 
@@ -148,7 +150,7 @@ pub fn dotCompletions(
             var last_type_text: []const u8 = &.{};
             for (struct_info.fields.keys(), struct_info.fields.values()) |name, field| {
                 const strings = try fieldNameStrings(arena, ip, name);
-                const detail = if (!field.is_comptime and field.alignment == 0 and field.default_value == .none) blk: {
+                const detail: ?[]const u8 = if (skip_field_details) null else if (!field.is_comptime and field.alignment == 0 and field.default_value == .none) blk: {
                     if (field.ty != last_type) {
                         last_type = field.ty;
                         last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
@@ -188,7 +190,7 @@ pub fn dotCompletions(
             var last_type_text: []const u8 = &.{};
             for (union_info.fields.keys(), union_info.fields.values()) |name, field| {
                 const strings = try fieldNameStrings(arena, ip, name);
-                const detail = if (field.alignment == 0) blk: {
+                const detail: ?[]const u8 = if (skip_field_details) null else if (field.alignment == 0) blk: {
                     if (field.ty != last_type) {
                         last_type = field.ty;
                         last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
@@ -501,7 +503,7 @@ fn testCompletion(
     const arena = arena_allocator.allocator();
     var completions: Completions = .empty;
 
-    try dotCompletions(arena, &completions, ip, index);
+    try dotCompletions(arena, &completions, ip, index, false);
 
     try std.testing.expectEqualDeep(expected, completions.items());
 }

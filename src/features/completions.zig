@@ -258,14 +258,16 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
             }
         },
         .ip_index => |payload| {
+            const generated = builder.analyser.generatedFields(payload.type);
             const first_item = builder.completions.count();
             try analyser_completions.dotCompletions(
                 builder.arena,
                 &builder.completions,
                 builder.analyser.ip,
                 payload.index orelse try builder.analyser.ip.getUnknown(payload.type),
+                generated != null,
             );
-            if (builder.analyser.generatedFields(payload.type)) |fields| {
+            if (generated) |fields| {
                 // Wide generated structs repeat the same field type thousands
                 // of times; format each run of equal interned types once.
                 var last_type: ?InternPool.Index = null;
