@@ -995,3 +995,10 @@ and safety state exactly like a fresh creation. The union completion minima
 measured 29.6 us and 29.5 us before and 23.8 us and 24.4 us after. The
 constructor, global, and 512-field workloads stayed within run-to-run
 variation.
+
+Global completions append the snippet, keyword, and primitive lists on every
+request, indexing each label. The three lists are now merged and deduped at
+comptime, and short existing lists filter them with a linear label scan
+instead of hash inserts. The global completion minima measured 20.2 us and
+20.2 us before and 19.3 us and 19.0 us after. The constructor, union, and
+512-field workloads stayed within run-to-run variation.
