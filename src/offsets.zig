@@ -725,6 +725,11 @@ pub fn tokenToLoc(tree: *const Ast, token_index: Ast.TokenIndex) Loc {
             .start = start,
             .end = start + lexeme.len,
         };
+    } else if (tag == .number_literal) {
+        return .{
+            .start = start,
+            .end = numberLiteralEnd(tree.source, start),
+        };
     } else if (tag == .invalid) {
         // invalid tokens are one byte sized so we scan left and right to find the
         // source location that contains complete code units
@@ -768,6 +773,77 @@ fn testTokenToLoc(text: [:0]const u8, token_index: Ast.TokenIndex, start: usize,
 
     try std.testing.expectEqual(start, actual.start);
     try std.testing.expectEqual(end, actual.end);
+}
+
+test "number literal locations match the tokenizer" {
+    const source =
+        \\1 0x1F 1_000 1.5 1.5e-3 0x1.8p+3 1..2 1.e5 0b1010 0o777 1e5 0x1p-2 12_345.678e+9 1.foo
+    ;
+    var tree = try Ast.parse(std.testing.allocator, source, .zig);
+    defer tree.deinit(std.testing.allocator);
+
+    var tokenizer: std.zig.Tokenizer = .{ .buffer = source, .index = 0 };
+    var token_index: Ast.TokenIndex = 0;
+    while (true) : (token_index += 1) {
+        const token = tokenizer.next();
+        if (token.tag == .eof) break;
+        if (token.tag != .number_literal) continue;
+        const actual = tokenToLoc(&tree, token_index);
+        try std.testing.expectEqual(token.loc.start, actual.start);
+        try std.testing.expectEqual(token.loc.end, actual.end);
+    }
+}
+
+/// Find the end of a number literal token without re-running the tokenizer.
+/// Mirrors the `int`, `int_exponent`, `int_period`, `float`, and
+/// `float_exponent` states of `std.zig.Tokenizer`.
+fn numberLiteralEnd(source: [:0]const u8, start: usize) usize {
+    var index = start + 1; // the first byte is always a digit
+    var state: enum { int, int_exponent, int_period, float, float_exponent } = .int;
+    while (true) {
+        switch (state) {
+            .int => switch (source[index]) {
+                '.' => state = .int_period,
+                '_', 'a'...'d', 'f'...'o', 'q'...'z', 'A'...'D', 'F'...'O', 'Q'...'Z', '0'...'9' => index += 1,
+                'e', 'E', 'p', 'P' => state = .int_exponent,
+                else => return index,
+            },
+            .int_exponent => {
+                index += 1;
+                switch (source[index]) {
+                    '-', '+' => {
+                        index += 1;
+                        state = .float;
+                    },
+                    else => state = .int,
+                }
+            },
+            .int_period => {
+                index += 1;
+                switch (source[index]) {
+                    '_', 'a'...'d', 'f'...'o', 'q'...'z', 'A'...'D', 'F'...'O', 'Q'...'Z', '0'...'9' => {
+                        index += 1;
+                        state = .float;
+                    },
+                    'e', 'E', 'p', 'P' => state = .float_exponent,
+                    else => return index - 1, // the period is not part of the token
+                }
+            },
+            .float => switch (source[index]) {
+                '_', 'a'...'d', 'f'...'o', 'q'...'z', 'A'...'D', 'F'...'O', 'Q'...'Z', '0'...'9' => index += 1,
+                'e', 'E', 'p', 'P' => state = .float_exponent,
+                else => return index,
+            },
+            .float_exponent => {
+                index += 1;
+                switch (source[index]) {
+                    '-', '+' => index += 1,
+                    else => {},
+                }
+                state = .float;
+            },
+        }
+    }
 }
 
 pub fn tokenToSlice(tree: *const Ast, token_index: Ast.TokenIndex) []const u8 {
