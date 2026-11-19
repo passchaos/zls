@@ -150,3 +150,8 @@ the shorter path also shortens that critical section.
 2048 symbols (395,587 bytes) measured 331.1 us standard, 327.0 us stack
 prefix, 322.1 us capacity hint, and 107.2 us direct (3.0x), with matching
 size and checksum.
+
+`textDocument/semanticTokens/full` responses are a flat integer array, so the
+direct writer only formats numbers. 10,240 token values (27,564 bytes)
+measured 52.1 us standard, 50.3 us stack prefix, and 19.7 us direct (2.6x),
+with matching size and checksum.
