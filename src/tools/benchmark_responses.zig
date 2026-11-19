@@ -97,6 +97,7 @@ const HighlightResponse = lsp.TypedJsonRPCResponse(?[]types.DocumentHighlight);
 const WorkspaceEditResponse = lsp.TypedJsonRPCResponse(?types.WorkspaceEdit);
 const CompletionResponse = lsp.TypedJsonRPCResponse(?types.completion.Result);
 const SemanticTokensResponse = lsp.TypedJsonRPCResponse(?types.semantic_tokens.Result);
+const TextEditsResponse = lsp.TypedJsonRPCResponse(?[]types.TextEdit);
 const DiagnosticNotification = lsp.TypedJsonRPCNotification(types.publish_diagnostics.Params);
 const SerializationMode = enum { standard, stack_prefix, capacity_hint, manual };
 
@@ -149,6 +150,9 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkSemanticTokens(io, allocator, large_symbol_count * 5, rounds, .standard);
     try benchmarkSemanticTokens(io, allocator, large_symbol_count * 5, rounds, .stack_prefix);
     try benchmarkSemanticTokens(io, allocator, large_symbol_count * 5, rounds, .manual);
+    try benchmarkTextEdits(io, allocator, large_symbol_count, rounds, .standard);
+    try benchmarkTextEdits(io, allocator, large_symbol_count, rounds, .stack_prefix);
+    try benchmarkTextEdits(io, allocator, large_symbol_count, rounds, .manual);
 
     try benchmarkDiagnostics(io, allocator, "diagnostics-empty-standard", 0, rounds, .standard);
     try benchmarkDiagnostics(io, allocator, "diagnostics-empty-stack", 0, rounds, .stack_prefix);
@@ -314,6 +318,35 @@ fn benchmarkSemanticTokens(
     const time_ns, const checksum_value = try measureTime(SemanticTokensSerialization, io, allocator, response, rounds, mode);
     if (checksum_value != response_bytes *% rounds *% sample_count) return error.UnstableChecksum;
     printResult("semantic-tokens", mode, value_count, response_bytes, time_ns, checksum_value, allocation_stats);
+}
+
+fn benchmarkTextEdits(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    edit_count: usize,
+    rounds: usize,
+    mode: SerializationMode,
+) !void {
+    const edits = try allocator.alloc(types.TextEdit, edit_count);
+    defer allocator.free(edits);
+    for (edits, 0..) |*edit, index| {
+        const line: u32 = @intCast(index);
+        edit.* = .{
+            .range = .{
+                .start = .{ .line = line, .character = 4 },
+                .end = .{ .line = line, .character = 24 },
+            },
+            .newText = "reformatted_value",
+        };
+    }
+    const response: TextEditsResponse = .{
+        .id = .{ .number = 1 },
+        .result_or_error = .{ .result = edits },
+    };
+    const allocation_stats, const response_bytes = try measureAllocations(TextEditsSerialization, allocator, response, mode);
+    const time_ns, const checksum_value = try measureTime(TextEditsSerialization, io, allocator, response, rounds, mode);
+    if (checksum_value != response_bytes *% rounds *% sample_count) return error.UnstableChecksum;
+    printResult("text-edits", mode, edit_count, response_bytes, time_ns, checksum_value, allocation_stats);
 }
 
 fn printResult(
@@ -572,6 +605,19 @@ const CompletionSerialization = struct {
                 .{ .number = 1 },
                 response.result_or_error.result,
             )) orelse unreachable,
+        };
+    }
+};
+
+const TextEditsSerialization = struct {
+    const Value = TextEditsResponse;
+
+    fn stringify(allocator: std.mem.Allocator, response: Value, mode: SerializationMode) error{OutOfMemory}![]u8 {
+        return switch (mode) {
+            .standard => try std.json.Stringify.valueAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
+            .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
+            .capacity_hint => unreachable,
+            .manual => try zls.response_buffer.textEditsResponseStringify(allocator, .{ .number = 1 }, response.result_or_error.result),
         };
     }
 };

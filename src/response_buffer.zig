@@ -366,11 +366,7 @@ pub fn workspaceEditResponseStringify(
                 try buffer.append(":[");
                 for (entry.value_ptr.*, 0..) |text_edit, index| {
                     if (index != 0) try buffer.byte(',');
-                    try buffer.append("{\"range\":");
-                    try ranges.append(&buffer, text_edit.range);
-                    try buffer.append(",\"newText\":");
-                    try buffer.string(text_edit.newText);
-                    try buffer.byte('}');
+                    try appendTextEdit(&buffer, &ranges, text_edit);
                 }
                 try buffer.byte(']');
             }
@@ -381,6 +377,42 @@ pub fn workspaceEditResponseStringify(
         try buffer.append("null");
     }
     return try finishResponse(&buffer, allocator);
+}
+
+/// Serialize a list of text edits (`textDocument/formatting`,
+/// `textDocument/willSaveWaitUntil`).
+pub fn textEditsResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?[]types.TextEdit,
+) error{OutOfMemory}![]u8 {
+    var capacity: usize = 64;
+    if (result) |edits| {
+        for (edits) |edit| capacity +|= 64 +| edit.newText.len;
+    }
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |edits| {
+        try buffer.byte('[');
+        var ranges: RangeCache = .{};
+        for (edits, 0..) |edit, index| {
+            if (index != 0) try buffer.byte(',');
+            try appendTextEdit(&buffer, &ranges, edit);
+        }
+        try buffer.byte(']');
+    } else {
+        try buffer.append("null");
+    }
+    return finishResponse(&buffer, allocator);
+}
+
+fn appendTextEdit(buffer: *JsonBuffer, ranges: *RangeCache, edit: types.TextEdit) error{OutOfMemory}!void {
+    try buffer.append("{\"range\":");
+    try ranges.append(buffer, edit.range);
+    try buffer.append(",\"newText\":");
+    try buffer.string(edit.newText);
+    try buffer.byte('}');
 }
 
 /// Serialize a `textDocument/semanticTokens/full` response.
@@ -1182,4 +1214,22 @@ test "semantic tokens response json" {
     const null_fast = try semanticTokensResponseStringify(std.testing.allocator, .{ .number = 9 }, null);
     defer std.testing.allocator.free(null_fast);
     try std.testing.expectEqualStrings(null_generic, null_fast);
+}
+
+test "text edits response json" {
+    const range: types.Range = .{
+        .start = .{ .line = 1, .character = 0 },
+        .end = .{ .line = 1, .character = 4 },
+    };
+    const edits = [_]types.TextEdit{
+        .{ .range = range, .newText = "first" },
+        .{ .range = range, .newText = "second \"quoted\"" },
+    };
+    const Response = lsp.TypedJsonRPCResponse(?[]types.TextEdit);
+    const response: Response = .{ .id = .{ .number = 5 }, .result_or_error = .{ .result = @constCast(&edits) } };
+    const generic = try stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = try textEditsResponseStringify(std.testing.allocator, .{ .number = 5 }, @constCast(&edits));
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
 }

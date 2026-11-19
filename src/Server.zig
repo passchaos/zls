@@ -184,6 +184,10 @@ fn sendToClientResponse(server: *Server, id: lsp.JsonRPCMessage.ID, result: anyt
             return try sendSerializedToClient(server, message_stringified);
         }
     }
+    if (@TypeOf(result) == ?[]types.TextEdit) {
+        const message_stringified = try response_buffer.textEditsResponseStringify(server.allocator, id, result);
+        return try sendSerializedToClient(server, message_stringified);
+    }
     if (@TypeOf(result) == ?types.semantic_tokens.Result) {
         const message_stringified = try response_buffer.semanticTokensResponseStringify(server.allocator, id, result);
         return try sendSerializedToClient(server, message_stringified);
