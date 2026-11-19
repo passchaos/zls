@@ -738,3 +738,15 @@ before and 112.2 us and 113.8 us after; the global completion minima measured
 completion minima measured 166.0 us and 165.3 us before and 146.4 us and
 148.9 us after. The 512-field source-struct workload stayed within run-to-run
 variation.
+
+Generated-container identity hashing fed every field type through the generic
+`autoHash` helper, and identity equality compared each interned type
+element-by-element even when both sides reused the same persistent type
+array. Interned type indexes are now packed into a stack buffer and hashed in
+blocks (the byte stream is unchanged), and equal type-array pointers short
+circuit equality. The 2048-field constructor field completion minima measured
+108.2 us and 113.0 us before and 102.5 us and 103.8 us after; the global
+completion minima measured 104.2 us and 102.8 us before and 93.6 us and
+89.9 us after; the union completion minima measured 142.0 us and 147.9 us
+before and 134.9 us and 136.8 us after. The 512-field source-struct workload
+stayed within run-to-run variation.
