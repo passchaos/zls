@@ -34,12 +34,29 @@ const Builder = struct {
 };
 
 pub const Completions = struct {
-    map: std.array_hash_map.String(types.completion.Item),
+    /// Items in insertion order. Wide completions allocate thousands of
+    /// entries, so the buffer grows without the allocator's poison pass.
+    items_list: std.ArrayListUnmanaged(types.completion.Item) = .empty,
+    /// Label to item index, preserving the first item per label.
+    label_index: std.StringHashMapUnmanaged(usize) = .empty,
 
-    pub const empty: Completions = .{ .map = .empty };
+    pub const empty: Completions = .{};
 
     pub fn items(completions: Completions) []types.completion.Item {
-        return completions.map.values();
+        return completions.items_list.items;
+    }
+
+    pub fn count(completions: Completions) usize {
+        return completions.items_list.items.len;
+    }
+
+    pub fn contains(completions: Completions, label: []const u8) bool {
+        return completions.label_index.contains(label);
+    }
+
+    pub fn getPtr(completions: *Completions, label: []const u8) ?*types.completion.Item {
+        const index = completions.label_index.get(label) orelse return null;
+        return &completions.items_list.items[index];
     }
 
     pub fn ensureUnusedCapacity(
@@ -47,7 +64,21 @@ pub const Completions = struct {
         allocator: std.mem.Allocator,
         additional_count: usize,
     ) !void {
-        try completions.map.ensureUnusedCapacity(allocator, additional_count);
+        const list = &completions.items_list;
+        const needed = list.items.len + additional_count;
+        if (list.capacity < needed) {
+            // Every slot is written before it is read, so skip the poison pass
+            // on both the new buffer and the discarded one.
+            const new_capacity = @max(needed, list.capacity + list.capacity / 2 + 8);
+            const new_items = try Analyser.allocUninitialized(types.completion.Item, allocator, new_capacity);
+            @memcpy(new_items[0..list.items.len], list.items);
+            if (list.capacity != 0) {
+                const old_bytes: []u8 = @ptrCast(list.allocatedSlice());
+                allocator.rawFree(old_bytes, .fromByteUnits(@alignOf(types.completion.Item)), @returnAddress());
+            }
+            list.* = .{ .items = new_items[0..list.items.len], .capacity = new_capacity };
+        }
+        try completions.label_index.ensureUnusedCapacity(allocator, @intCast(additional_count));
     }
 
     pub fn append(
@@ -73,13 +104,15 @@ pub const Completions = struct {
         completions: *Completions,
         item: types.completion.Item,
     ) void {
-        const gop = completions.map.getOrPutAssumeCapacity(item.label);
-        const ptr = gop.value_ptr;
+        const gop = completions.label_index.getOrPutAssumeCapacity(item.label);
 
         if (!gop.found_existing) {
-            ptr.* = item;
+            completions.items_list.appendAssumeCapacity(item);
+            gop.value_ptr.* = completions.items_list.items.len - 1;
             return;
         }
+
+        const ptr = &completions.items_list.items[gop.value_ptr.*];
 
         const keep_detail = eqlSlices(u8, ptr.detail, item.detail);
         const keep_label_details =
@@ -232,7 +265,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
             );
             if (builder.analyser.generatedFields(payload.type)) |fields| {
                 for (fields) |field| {
-                    if (builder.completions.map.getPtr(field.name)) |item| {
+                    if (builder.completions.getPtr(field.name)) |item| {
                         item.detail = if (field.alignment != 0)
                             try std.fmt.allocPrint(builder.arena, "{s}: align({d}) {s}", .{
                                 field.name,
@@ -617,7 +650,7 @@ fn completeLabel(builder: *Builder) error{OutOfMemory}!void {
     defer tracy_zone.end();
 
     try Analyser.iterateLabels(builder.orig_handle, builder.source_index, labelDeclToCompletion, builder);
-    if (builder.completions.map.count() != 0) return;
+    if (builder.completions.count() != 0) return;
 
     const tree = &builder.orig_handle.tree;
     var scope_labels: std.ArrayList(?Ast.TokenIndex) = .empty;
@@ -1746,7 +1779,7 @@ fn mergeCompletionLists(
     var completions: Completions = .empty;
     try completions.appendSlice(arena, preferred.?.items);
     for (fallback.?.items) |item| {
-        if (completions.map.contains(item.label)) continue;
+        if (completions.contains(item.label)) continue;
         try completions.append(arena, item);
     }
     return .{
