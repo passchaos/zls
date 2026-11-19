@@ -379,3 +379,10 @@ entries are only stored after validation. The 512-field workload measured
 306.0 us and 306.5 us before and 292.7 us and 293.3 us after; the 2048-field
 generated `@Struct` workload measured 678.4 us and 676.1 us before and 660.3
 us and 655.5 us after.
+
+Literal operands also paid the resolver call on every use even when the memo
+answered them. The interpreter wrapper now answers the repeated (destination,
+text) case itself and only calls the resolver on a miss. The 512-field
+workload measured 290.7 us and 290.0 us before and 281.5 us and 284.0 us
+after; the 2048-field generated `@Struct` workload measured 638.0 us and
+651.1 us before and 641.5 us and 634.5 us after.
