@@ -866,6 +866,10 @@ pub const Interpreter = struct {
     /// the same token resolves again on the next iteration.
     field_token_cache: ?[]FieldTokenCacheEntry = null,
     field_token_cache_shift: u5 = 22,
+    /// Direct-mapped cache of identifier node names, so loop bodies do not
+    /// re-slice the same variable token on every iteration.
+    cell_name_cache: ?[]CellNameCacheEntry = null,
+    cell_name_cache_shift: u5 = 22,
     loop_depth: u32 = 0,
     scope_at: ?ScopeAt = null,
     budget: *Budget,
@@ -4854,7 +4858,25 @@ pub const Interpreter = struct {
         const tree = &handle.tree;
         if (tree.nodeTag(node) != .identifier) return null;
         const token = tree.nodeMainToken(node);
-        const name = offsets.identifierTokenToNameSlice(tree, token);
+        var name: []const u8 = undefined;
+        var name_cached = false;
+        if (self.cell_name_cache) |cache| {
+            const entry = &cache[self.cellNameCacheSlot(node)];
+            if (entry.handle == handle and entry.node == @intFromEnum(node)) {
+                name = entry.name;
+                name_cached = true;
+            }
+        }
+        if (!name_cached) {
+            name = offsets.identifierTokenToNameSlice(tree, token);
+            if (self.ensureCellNameCache()) |cache| {
+                cache[self.cellNameCacheSlot(node)] = .{
+                    .handle = handle,
+                    .node = @intFromEnum(node),
+                    .name = name,
+                };
+            }
+        }
         const source_index = tree.tokenStart(token);
         const scope_info = try self.scopeAt(handle, source_index);
         // A loop body resolves the same variable through a different
@@ -4961,8 +4983,26 @@ pub const Interpreter = struct {
         name_end: u32 = 0,
         position_plus_one: u32 = 0,
     };
+    const CellNameCacheEntry = struct {
+        handle: ?*Handle = null,
+        node: u32 = 0,
+        name: []const u8 = &.{},
+    };
     const field_token_cache_initial_size = 1024;
     const field_token_cache_max_size = 8192;
+
+    fn cellNameCacheSlot(self: *const Interpreter, node: Ast.Node.Index) usize {
+        return (@as(u32, @intFromEnum(node)) *% 2654435761) >> self.cell_name_cache_shift;
+    }
+
+    fn ensureCellNameCache(self: *Interpreter) ?[]CellNameCacheEntry {
+        if (self.cell_name_cache) |cache| return cache;
+        const cache = Analyser.allocUninitialized(CellNameCacheEntry, self.analyser.arena, field_token_cache_initial_size) catch return null;
+        for (cache) |*entry| entry.* = .{};
+        self.cell_name_cache = cache;
+        self.cell_name_cache_shift = @intCast(32 - std.math.log2_int(usize, field_token_cache_initial_size));
+        return cache;
+    }
 
     fn fieldTokenCacheSlot(self: *const Interpreter, token: Ast.TokenIndex) usize {
         return (@as(u32, token) *% 2654435761) >> self.field_token_cache_shift;
