@@ -959,3 +959,12 @@ non-null) generic binding map broke comptime result-location and storage
 tests: that path can execute the interpreter, whose result depends on caller
 context such as runtime-safety state. The extension was reverted; only the
 parameterless static path is cached.
+
+A narrower retry cached only the non-interpreter call path (empty bindings,
+`comptimeInterpreterNeeded` false). It passed both suites but slowed the
+constructor and union workloads by about 50%: the hit skipped
+`createComptimeStructType`, so the request-local generated-field maps stayed
+empty and completions fell back to the generic struct path. The global
+workload improved by about 35% because it only needs declaration types. The
+extension was reverted; populating those maps from the persistent metadata
+would be a prerequisite.
