@@ -845,6 +845,15 @@ pub const Interpreter = struct {
         rhs: InternPool.Index,
         result: Type,
     } = null,
+    /// The last generated-field metadata lookup, valid while the maps keep
+    /// their sizes.
+    last_generated_fields: ?struct {
+        type_index: InternPool.Index,
+        fields_count: usize,
+        indexes_count: usize,
+        fields: ?[]const Analyser.GeneratedField,
+        field_index: ?*const FieldIndex,
+    } = null,
     scope_at: ?ScopeAt = null,
     budget: *Budget,
     return_type: ?Type = null,
@@ -5649,15 +5658,40 @@ pub const Interpreter = struct {
             else => return null,
         };
         // Without generated metadata the name lookup below would repeat this
-        // same miss, which source structs hit on every write.
-        const fields = self.analyser.generated_struct_fields.get(type_index) orelse return null;
-        const generated_index = self.analyser.generated_field_indexes.get(type_index) orelse null;
+        // same miss, which source structs hit on every write. Wide bodies also
+        // write one generated container repeatedly; the memo is validated
+        // against the map sizes so later constructors invalidate it.
+        const fields_count = self.analyser.generated_struct_fields.count();
+        const indexes_count = self.analyser.generated_field_indexes.count();
+        var fields: ?[]const Analyser.GeneratedField = null;
+        var generated_index: ?*const FieldIndex = null;
+        if (self.last_generated_fields) |last| {
+            if (last.type_index == type_index and
+                last.fields_count == fields_count and
+                last.indexes_count == indexes_count)
+            {
+                fields = last.fields;
+                generated_index = last.field_index;
+            }
+        }
+        if (fields == null) {
+            fields = self.analyser.generated_struct_fields.get(type_index);
+            generated_index = self.analyser.generated_field_indexes.get(type_index) orelse null;
+            self.last_generated_fields = .{
+                .type_index = type_index,
+                .fields_count = fields_count,
+                .indexes_count = indexes_count,
+                .fields = fields,
+                .field_index = generated_index,
+            };
+        }
+        const generated_fields = fields orelse return null;
         const stored_index = if (stored.data == .comptime_value)
             stored.data.comptime_value.field_index
         else
             null;
-        if (stored_index != null and stored_index == generated_index and position < fields.len) {
-            const field = fields[position];
+        if (stored_index != null and stored_index == generated_index and position < generated_fields.len) {
+            const field = generated_fields[position];
             return .{
                 .ty = field.typeValue(),
                 .default_value = field.defaultValue(),
