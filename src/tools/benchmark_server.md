@@ -505,3 +505,13 @@ directly, which consecutive statements in a loop body usually match. The
 512-field workload measured 289.6 us and 289.1 us before and 272.4 us and
 272.9 us after; the 2048-field generated `@Struct` workload measured 554.6 us
 and 556.8 us before and 543.6 us and 541.0 us after.
+
+Even when the declaration memo above hit, every use still hashed the
+declaration's (handle, token) to find its value cell. The memo now carries the
+resolved cell as well, so a hit returns it directly; declaring a `var` clears
+the memo because a loop body gives the variable a fresh cell each iteration.
+The 512-field workload measured 274.4 us and 276.3 us before and 237.0 us and
+237.3 us after; the 2048-field generated `@Struct` workload measured 551.4 us
+and 545.3 us before and 522.8 us and 507.3 us after. The constructor field
+completion and the global completion over the same source stayed within
+run-to-run variation.
