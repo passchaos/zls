@@ -4,6 +4,9 @@ const std = @import("std");
 const Index = @This();
 
 names: std.StringHashMapUnmanaged(usize) = .empty,
+/// Whether the indexed fields contained duplicate names. Callers that rely
+/// on unique names can reject the value without a separate name map.
+has_duplicates: bool = false,
 pub const minimum_fields = 16;
 
 pub fn create(allocator: std.mem.Allocator, fields: anytype) error{OutOfMemory}!?*const Index {
@@ -16,7 +19,11 @@ pub fn create(allocator: std.mem.Allocator, fields: anytype) error{OutOfMemory}!
     for (fields, 0..) |field, position| {
         // Match the first entry on malformed input, just like linear lookup.
         const entry = index.names.getOrPutAssumeCapacity(field.name);
-        if (!entry.found_existing) entry.value_ptr.* = position;
+        if (entry.found_existing) {
+            index.has_duplicates = true;
+        } else {
+            entry.value_ptr.* = position;
+        }
     }
     return index;
 }
@@ -56,7 +63,26 @@ test "field index preserves the first position for duplicate names" {
         allocator.destroy(@constCast(created));
     };
     try std.testing.expect(index != null);
+    try std.testing.expect(index.?.has_duplicates);
     try std.testing.expectEqual(@as(?usize, 7), Index.lookup(index, fields, "f7"));
     try std.testing.expectEqual(@as(?usize, null), Index.lookup(index, fields, "absent"));
     try std.testing.expectEqual(@as(?usize, 0), Index.lookup(index, fields, "f0"));
+}
+
+test "field index reports unique names" {
+    const allocator = std.testing.allocator;
+    const Field = struct { name: []const u8 };
+    var fields: [minimum_fields]Field = undefined;
+    for (&fields, 0..) |*field, index| {
+        field.* = .{ .name = try std.fmt.allocPrint(allocator, "g{d}", .{index}) };
+    }
+    defer for (&fields) |field| allocator.free(field.name);
+    const index = try Index.create(allocator, &fields);
+    defer if (index) |created| {
+        var names = created.names;
+        names.deinit(allocator);
+        allocator.destroy(@constCast(created));
+    };
+    try std.testing.expect(index != null);
+    try std.testing.expect(!index.?.has_duplicates);
 }

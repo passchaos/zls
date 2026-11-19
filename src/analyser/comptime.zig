@@ -2333,15 +2333,12 @@ pub const Interpreter = struct {
         // The map only lives for this initializer, so the arena reclaims it
         // without a separate deinit pass.
         var initialized: std.StringHashMapUnmanaged(void) = .empty;
-        // Source containers hash every literal field name. Reserve the final
-        // size up front so the map does not rehash repeatedly while growing.
-        if (generated_fields == null) try initialized.ensureTotalCapacity(analyser.arena, @intCast(field_nodes.len));
         // A literal whose fields match the source container's declaration
         // order can take each field type from the member declaration instead
         // of resolving the name through the document scope.
         const source_members: ?struct {
             handle: *Handle,
-            nodes: []const Ast.Node.Index,
+            type_exprs: []const Ast.Node.OptionalIndex,
             name_tokens: []const Ast.TokenIndex,
         } = blk: {
             if (generated_fields != null or is_union) break :blk null;
@@ -2351,19 +2348,26 @@ pub const Interpreter = struct {
             var decl_buffer: [2]Ast.Node.Index = undefined;
             const container_decl = container_tree.fullContainerDecl(&decl_buffer, scope_handle.toNode()) orelse break :blk null;
             if (container_decl.ast.members.len != field_nodes.len) break :blk null;
-            const nodes = try Analyser.allocUninitialized(Ast.Node.Index, analyser.arena, container_decl.ast.members.len);
+            const type_exprs = try Analyser.allocUninitialized(Ast.Node.OptionalIndex, analyser.arena, container_decl.ast.members.len);
             const name_tokens = try Analyser.allocUninitialized(Ast.TokenIndex, analyser.arena, container_decl.ast.members.len);
             for (container_decl.ast.members, 0..) |member, member_index| {
                 const container_field = container_tree.fullContainerField(member) orelse break :blk null;
-                nodes[member_index] = member;
+                type_exprs[member_index] = container_field.ast.type_expr;
                 name_tokens[member_index] = container_field.ast.main_token;
             }
             break :blk .{
                 .handle = scope_handle.handle,
-                .nodes = nodes,
+                .type_exprs = type_exprs,
                 .name_tokens = name_tokens,
             };
         };
+        // A positional literal cannot contain duplicate names unless the
+        // container declares duplicates, so the field index can detect them.
+        const skip_duplicate_map = source_members != null and len >= FieldIndex.minimum_fields;
+        // Source containers hash every literal field name. Reserve the final
+        // size up front so the map does not rehash repeatedly while growing.
+        if (generated_fields == null and !skip_duplicate_map)
+            try initialized.ensureTotalCapacity(analyser.arena, @intCast(field_nodes.len));
         // When the literal fields appear in declaration order the resulting
         // aggregate can share the generated container's field index.
         var declaration_order = generated_fields != null;
@@ -2381,7 +2385,7 @@ pub const Interpreter = struct {
                     bits[p / 64] |= mask;
                 } else declaration_order = false;
             }
-            if (position == null) {
+            if (position == null and !skip_duplicate_map) {
                 const entry = try initialized.getOrPut(analyser.arena, name);
                 if (entry.found_existing) return destination.instanceTypeVal(analyser);
             }
@@ -2391,8 +2395,10 @@ pub const Interpreter = struct {
                         break :fast try self.assignmentChildType(destination, .{ .field = name }) orelse
                             return destination.instanceTypeVal(analyser);
                     if (std.mem.eql(u8, member_name, name)) {
-                        if (try analyser.primitiveContainerFieldNodeType(source.handle, source.nodes[index])) |primitive|
-                            break :fast primitive;
+                        if (source.type_exprs[index].unwrap()) |type_node| {
+                            if (try analyser.primitiveTypeExprNode(source.handle, type_node)) |primitive|
+                                break :fast primitive;
+                        }
                     }
                 }
                 break :fast try self.assignmentChildType(destination, .{ .field = name }) orelse
@@ -2467,7 +2473,15 @@ pub const Interpreter = struct {
         if (declaration_order) {
             return @as(?Type, try Value.createSharingIndex(analyser, destination, .{ .fields = fields }, generated_field_index));
         }
-        return @as(?Type, try Value.create(analyser, destination, .{ .fields = fields }));
+        const result = try Value.create(analyser, destination, .{ .fields = fields });
+        if (skip_duplicate_map) {
+            if (result.data.comptime_value.field_index) |field_index| {
+                // The positional pairing only guarantees unique names when
+                // the container itself declares them once.
+                if (field_index.has_duplicates) return destination.instanceTypeVal(analyser);
+            }
+        }
+        return result;
     }
 
     fn comptimeFieldDefault(self: *Interpreter, destination: Type, name: []const u8) Error!?Type {

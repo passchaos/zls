@@ -7396,6 +7396,16 @@ pub fn primitiveContainerFieldNodeType(
     }
     const container_field = tree.fullContainerField(node) orelse return null;
     const type_node = container_field.ast.type_expr.unwrap() orelse return null;
+    return primitiveTypeExprNode(analyser, handle, type_node);
+}
+
+/// Resolve a type expression node that is a bare primitive name.
+pub fn primitiveTypeExprNode(
+    analyser: *Analyser,
+    handle: *DocumentStore.Handle,
+    type_node: Ast.Node.Index,
+) Error!?Type {
+    const tree = &handle.tree;
     if (tree.nodeTag(type_node) != .identifier) return null;
     const name_token = ast.identifierTokenFromIdentifierNode(tree, type_node) orelse return null;
     if (tree.source[tree.tokenStart(name_token)] == '@') return null;
