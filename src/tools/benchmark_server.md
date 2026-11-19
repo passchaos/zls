@@ -831,3 +831,10 @@ query. The 2048-field constructor field completion medians measured 71.5 us
 and 72.1 us before and 71.4 us and 70.9 us after; the global completion
 minima measured 45.8 us and 45.9 us before and 46.5 us and 48.6 us after.
 The union and 512-field workloads stayed within run-to-run variation.
+
+Union field alignment resolution walked every attribute element with
+`Ast.fullStructInit` on each request. Wide alignment lists now use the same
+source-keyed document cache as the other wide tuples. The union completion
+minima measured 98.7 us and 99.4 us before and 81.0 us and 81.0 us after.
+The constructor, global, and 512-field workloads stayed within run-to-run
+variation.
