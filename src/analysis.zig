@@ -10170,7 +10170,7 @@ fn createComptimeStructType(
     });
     fields = .empty;
     const struct_type = try analyser.ip.get(.{ .struct_type = struct_index });
-    const generated_fields = try analyser.arena.alloc(GeneratedField, names.len);
+    const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
         .ty = resolved_types[index],
@@ -10430,7 +10430,7 @@ fn createComptimeUnionType(
     });
     fields = .empty;
     const union_type = try analyser.ip.get(.{ .union_type = union_index });
-    const generated_fields = try analyser.arena.alloc(GeneratedField, names.len);
+    const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
         .ty = field_types[index],
@@ -18841,9 +18841,9 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
             if (analyser.comptime_interpreter == null and !has_type_value and !options.allow_anonymous_struct_value) return null;
             var ip_fields: std.array_hash_map.Auto(InternPool.String, InternPool.Struct.Field) = .empty;
             errdefer ip_fields.deinit(analyser.gpa);
-            const generated_fields = try analyser.arena.alloc(GeneratedField, fields.len);
-            const generated_types = try analyser.arena.alloc(Type, fields.len);
-            const generated_defaults = try analyser.arena.alloc(Type, fields.len);
+            const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, fields.len);
+            const generated_types = try allocUninitialized(Type, analyser.arena, fields.len);
+            const generated_defaults = try allocUninitialized(Type, analyser.arena, fields.len);
             for (fields, generated_fields, generated_types, 0..) |field, *generated, *generated_type, index| {
                 const ty = try field.value.typeOf(analyser);
                 generated_type.* = ty;
