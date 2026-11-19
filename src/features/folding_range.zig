@@ -211,7 +211,8 @@ fn addLineCommentRanges(builder: *Builder) error{OutOfMemory}!void {
     for (0..builder.tree.tokens.len) |i| {
         const token: Ast.TokenIndex = @intCast(i);
         const token_start = builder.tree.tokenStart(token);
-        try addLineCommentRangesInTrivia(builder, trivia_start, token_start);
+        if (trivia_start < token_start)
+            try addLineCommentRangesInTrivia(builder, trivia_start, token_start);
         trivia_start = offsets.tokenToLoc(builder.tree, token).end;
     }
     try addLineCommentRangesInTrivia(builder, trivia_start, builder.tree.source.len);
