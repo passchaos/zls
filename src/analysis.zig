@@ -36,6 +36,11 @@ const GeneratedContainerTypeKey = specialization_cache.Key;
 
 gpa: std.mem.Allocator,
 arena: std.mem.Allocator,
+/// Allocator for the request-scoped lookup caches. When it is the request
+/// arena, `deinit` skips their (poisoning) frees because the arena reset
+/// reclaims them.
+cache_allocator: std.mem.Allocator,
+caches_from_arena: bool = false,
 store: *DocumentStore,
 ip: *InternPool,
 resolved_callsites: std.HashMapUnmanaged(ParameterWithUri, ?Type, ParameterWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
@@ -366,6 +371,7 @@ pub fn init(
     return .{
         .gpa = gpa,
         .arena = arena,
+        .cache_allocator = gpa,
         .store = store,
         .ip = ip,
         .generated_struct_reuse_before = ip.structCount(),
@@ -381,21 +387,23 @@ pub fn init(
 }
 
 pub fn deinit(self: *Analyser) void {
-    self.resolved_callsites.deinit(self.gpa);
-    self.resolved_nodes.deinit(self.gpa);
-    self.resolved_values.deinit(self.gpa);
-    self.resolved_control_flow_values.deinit(self.gpa);
+    if (!self.caches_from_arena) {
+        self.resolved_callsites.deinit(self.cache_allocator);
+        self.resolved_nodes.deinit(self.cache_allocator);
+        self.resolved_values.deinit(self.cache_allocator);
+        self.resolved_control_flow_values.deinit(self.cache_allocator);
+        self.comptime_int_coercions.deinit(self.cache_allocator);
+        self.number_literal_values.deinit(self.cache_allocator);
+        self.literal_type_values.deinit(self.cache_allocator);
+        self.integer_binary_results.deinit(self.cache_allocator);
+        self.resolved_enum_literals.deinit(self.cache_allocator);
+        self.comptime_interpreter_needed.deinit(self.cache_allocator);
+        self.function_type_dependencies.deinit(self.cache_allocator);
+    }
     self.resolved_specialized_nodes.deinit(self.gpa);
     self.generated_container_types.deinit(self.gpa);
     self.generated_container_identities.deinit(self.gpa);
     self.comptime_type_call_results.deinit(self.gpa);
-    self.comptime_int_coercions.deinit(self.gpa);
-    self.number_literal_values.deinit(self.gpa);
-    self.literal_type_values.deinit(self.gpa);
-    self.integer_binary_results.deinit(self.gpa);
-    self.resolved_enum_literals.deinit(self.gpa);
-    self.comptime_interpreter_needed.deinit(self.gpa);
-    self.function_type_dependencies.deinit(self.gpa);
     self.sequential_enum_types.deinit(self.gpa);
     self.sequential_enum_sources.deinit(self.gpa);
     self.resolving_specialized_nodes.deinit(self.gpa);
@@ -1907,7 +1915,7 @@ pub fn resolveTrailingTypeFunctionReturn(
 
 fn comptimeInterpreterNeeded(analyser: *Analyser, handle: *DocumentStore.Handle, body: Ast.Node.Index) error{OutOfMemory}!bool {
     const key: NodeWithUri = .{ .node = body, .uri = handle.uri };
-    const cached = try analyser.comptime_interpreter_needed.getOrPut(analyser.gpa, key);
+    const cached = try analyser.comptime_interpreter_needed.getOrPut(analyser.cache_allocator, key);
     if (!cached.found_existing) {
         // The verdict is a pure syntax scan, so it can outlive this request.
         const source = handle.tree.source;
@@ -3619,7 +3627,7 @@ pub fn coerceComptimeIPValue(
         if (analyser.comptime_int_coercions.get(key)) |cached| return cached;
         const int = analyser.ip.toInt(typed_value_index, i256) orelse return null;
         const result = (try analyser.intValueWithType(destination_type, int) orelse return null).ipIndex();
-        try analyser.comptime_int_coercions.put(analyser.gpa, key, result);
+        try analyser.comptime_int_coercions.put(analyser.cache_allocator, key, result);
         return result;
     }
     if (!analyser.ip.isUnknown(typed_value_index) and
@@ -6130,7 +6138,7 @@ fn functionTypeDependenciesForNode(analyser: *Analyser, key: NodeWithHandle) err
             false,
         .parameters = dependencies,
     };
-    try analyser.function_type_dependencies.put(analyser.gpa, key, result);
+    try analyser.function_type_dependencies.put(analyser.cache_allocator, key, result);
     return result;
 }
 
@@ -7799,7 +7807,7 @@ pub fn resolveLiteralWithType(
     const literal = try analyser.resolveNumberLiteralValue(handle, node) orelse return null;
     const coerced = try analyser.coerceComptimeIPValue(destination_index, literal) orelse return null;
     const result = Type.fromIP(analyser, destination_index, coerced);
-    try analyser.literal_type_values.put(analyser.gpa, key, result);
+    try analyser.literal_type_values.put(analyser.cache_allocator, key, result);
     analyser.last_literal_type = .{ .destination = destination_index, .text = text, .result = result };
     return result;
 }
@@ -7856,7 +7864,7 @@ pub fn resolveNumberLiteralValue(
     };
 
     const result_value = if (value) |v| Type.fromIP(analyser, ty, v) else Type.fromIP(analyser, ty, null);
-    try analyser.number_literal_values.put(analyser.gpa, bytes, result_value);
+    try analyser.number_literal_values.put(analyser.cache_allocator, bytes, result_value);
     return result_value;
 }
 
@@ -8284,7 +8292,7 @@ fn resolveIntegerBinaryValue(
     const rhs_value_index = rhs_index orelse return null;
     const key: IntegerBinaryKey = .{ .tag = tag, .lhs = lhs_value_index, .rhs = rhs_value_index };
     const result = try resolveIntegerBinaryOperands(analyser, tag, lhs_payload.type, lhs_value_index, rhs_payload.type, rhs_value_index);
-    try analyser.integer_binary_results.put(analyser.gpa, key, result);
+    try analyser.integer_binary_results.put(analyser.cache_allocator, key, result);
     analyser.last_integer_binary_result = .{
         .tag = tag,
         .lhs = lhs_value_index,
@@ -9774,9 +9782,10 @@ fn resolveSyntacticTupleElements(
             }
         };
         if (cacheable) {
-            const values = analyser.gpa.alloc(Type, element_types.len) catch return .{ .types = element_types };
-            const pointers = analyser.gpa.alloc(*const Type, element_types.len) catch {
-                analyser.gpa.free(values);
+            const persistent_allocator = analyser.store.allocator;
+            const values = persistent_allocator.alloc(Type, element_types.len) catch return .{ .types = element_types };
+            const pointers = persistent_allocator.alloc(*const Type, element_types.len) catch {
+                persistent_allocator.free(values);
                 return .{ .types = element_types };
             };
             for (element_types, values, pointers) |ty, *value, *pointer| {
@@ -9789,8 +9798,8 @@ fn resolveSyntacticTupleElements(
                 .values = values,
                 .hash = hash,
             }) catch {
-                analyser.gpa.free(values);
-                analyser.gpa.free(pointers);
+                persistent_allocator.free(values);
+                persistent_allocator.free(pointers);
             };
             return .{ .types = pointers, .hash = hash };
         }
@@ -10082,18 +10091,19 @@ fn tryResolveSimpleStringList(
         }
     }
     if (use_cache) {
-        const names_copy = analyser.gpa.dupe([]const u8, strings) catch
+        const persistent_allocator = analyser.store.allocator;
+        const names_copy = persistent_allocator.dupe([]const u8, strings) catch
             return .{ .names = strings, .interned = interned };
-        const interned_copy = analyser.gpa.dupe(InternPool.String, interned) catch {
-            analyser.gpa.free(names_copy);
+        const interned_copy = persistent_allocator.dupe(InternPool.String, interned) catch {
+            persistent_allocator.free(names_copy);
             return .{ .names = strings, .interned = interned };
         };
         analyser.store.putCachedStringList(cache_key, .{
             .names = names_copy,
             .interned = interned_copy,
         }) catch {
-            analyser.gpa.free(names_copy);
-            analyser.gpa.free(interned_copy);
+            persistent_allocator.free(names_copy);
+            persistent_allocator.free(interned_copy);
         };
     }
     return .{ .names = strings, .interned = interned };
@@ -10411,17 +10421,18 @@ fn resolveStructFieldAttributes(
                 if (structFieldAttributesAreAllEmpty(&literal_options.node_handle.handle.tree, elements)) {
                     const result = try zeroStructFieldAttributes(analyser, resolved_types.len);
                     if (cache_key) |key| {
-                        const alignments_copy = analyser.gpa.dupe(u16, result.alignments) catch return result;
-                        const comptime_copy = analyser.gpa.dupe(bool, result.comptime_fields) catch {
-                            analyser.gpa.free(alignments_copy);
+                        const persistent_allocator = analyser.store.allocator;
+                        const alignments_copy = persistent_allocator.dupe(u16, result.alignments) catch return result;
+                        const comptime_copy = persistent_allocator.dupe(bool, result.comptime_fields) catch {
+                            persistent_allocator.free(alignments_copy);
                             return result;
                         };
                         analyser.store.putCachedStructAttributes(key, .{
                             .alignments = alignments_copy,
                             .comptime_fields = comptime_copy,
                         }) catch {
-                            analyser.gpa.free(alignments_copy);
-                            analyser.gpa.free(comptime_copy);
+                            persistent_allocator.free(alignments_copy);
+                            persistent_allocator.free(comptime_copy);
                         };
                     }
                     return result;
@@ -10712,7 +10723,7 @@ fn persistentGeneratedFields(
 ) Error!?[]const GeneratedField {
     const key: u32 = @intFromEnum(container);
     if (analyser.store.getCachedGeneratedFields(key)) |cached| return cached;
-    const fields = try analyser.gpa.alloc(GeneratedField, block.names.len);
+    const fields = try analyser.store.allocator.alloc(GeneratedField, block.names.len);
     for (fields, block.names, resolved_types, alignments, 0..) |*field, name, ty, alignment, index| {
         field.* = .{
             .name = name,
@@ -10722,7 +10733,7 @@ fn persistentGeneratedFields(
         };
     }
     analyser.store.putCachedGeneratedFields(key, fields) catch {
-        analyser.gpa.free(fields);
+        analyser.store.allocator.free(fields);
         return null;
     };
     return fields;
@@ -10857,10 +10868,11 @@ fn resolveUnionFieldAlignments(
         }
     }
     if (cache_key) |key| {
-        const stored = analyser.gpa.alloc(u16, alignments.len) catch return alignments;
+        const persistent_allocator = analyser.store.allocator;
+        const stored = persistent_allocator.alloc(u16, alignments.len) catch return alignments;
         @memcpy(stored, alignments);
         analyser.store.putCachedUnionAlignments(key, stored) catch {
-            analyser.gpa.free(stored);
+            persistent_allocator.free(stored);
         };
     }
     return alignments;
@@ -15658,7 +15670,7 @@ fn resolveCallsiteReferences(analyser: *Analyser, decl_handle: DeclWithHandle) E
 
     // protection against recursive callsite resolution
     const cache_key: ParameterWithUri = .{ .parameter = pay, .uri = decl_handle.handle.uri };
-    const gop_resolved = try analyser.resolved_callsites.getOrPut(analyser.gpa, cache_key);
+    const gop_resolved = try analyser.resolved_callsites.getOrPut(analyser.cache_allocator, cache_key);
     if (gop_resolved.found_existing) return gop_resolved.value_ptr.*;
     gop_resolved.value_ptr.* = null;
     analyser.callsite_reference_depth += 1;
@@ -17258,7 +17270,7 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
         &analyser.resolved_values
     else
         &analyser.resolved_nodes;
-    const gop = try cache.getOrPut(analyser.gpa, node_with_uri);
+    const gop = try cache.getOrPut(analyser.cache_allocator, node_with_uri);
     if (gop.found_existing) return gop.value_ptr.*;
 
     // we insert null before resolving the type so that a recursive definition doesn't result in an infinite loop
@@ -24948,7 +24960,7 @@ pub fn getSymbolEnumLiteral(
         .bindings = if (analyser.generic_bindings) |bindings| bindings.* else .empty,
         .display_bindings = if (analyser.display_bindings) |bindings| bindings.* else .empty,
     };
-    const cached = try analyser.resolved_enum_literals.getOrPut(analyser.gpa, key);
+    const cached = try analyser.resolved_enum_literals.getOrPut(analyser.cache_allocator, key);
     if (cached.found_existing) return cached.value_ptr.*;
     errdefer _ = analyser.resolved_enum_literals.remove(key);
     cached.key_ptr.name = try analyser.arena.dupe(u8, name);

@@ -1398,7 +1398,7 @@ fn cacheGeneratedFieldDetails(
         detail_total += fieldDetailLength(field.name, type_text, field.alignment);
         sort_total += sortTextLength(score, try generatedFieldLabel(builder.arena, field.name));
     }
-    const gpa = builder.analyser.gpa;
+    const gpa = builder.analyser.store.allocator;
     const detail_bytes = gpa.alloc(u8, detail_total) catch return null;
     errdefer gpa.free(detail_bytes);
     const detail_starts = gpa.alloc(usize, fields.len + 1) catch {

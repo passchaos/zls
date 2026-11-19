@@ -344,13 +344,16 @@ pub fn showMessage(
 }
 
 pub fn initAnalyser(server: *Server, arena: std.mem.Allocator, handle: ?*DocumentStore.Handle) Analyser {
-    return .init(
+    var analyser: Analyser = .init(
         server.allocator,
         arena,
         &server.document_store,
         &server.ip,
         handle,
     );
+    analyser.cache_allocator = arena;
+    analyser.caches_from_arena = true;
+    return analyser;
 }
 
 /// If `force_autofix` is enabled, implement autofix without relying on a `source.fixall` code action.
