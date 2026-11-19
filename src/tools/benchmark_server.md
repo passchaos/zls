@@ -459,3 +459,10 @@ after; the 2048-field constructor field completion measured 689.0 us and
 the same source measured 1477.7 us and 1484.5 us before and 1438.0 us and
 1435.6 us after. The 2048-field generated `@Struct` workload measured 575.5
 us and 585.5 us before and 562.7 us and 563.8 us after.
+
+Field writes also queried the generated-field and generated-index maps on
+every store. A one-entry memo now answers repeats, validated against both map
+sizes so a constructor running mid-evaluation invalidates it. The 2048-field
+generated `@Struct` workload measured 571.7 us and 560.4 us before and 562.5
+us and 558.5 us after; the 512-field workload and the constructor field
+completion stayed within run-to-run variation.
