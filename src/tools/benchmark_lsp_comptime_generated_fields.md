@@ -150,3 +150,26 @@ peak resident memory remained about 30 MiB.
 
 Validation: the full suite remains at 1353 pass / 3 known failures (1356
 total, including the new number literal location and field index tests).
+
+## Write-path and initialization fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`f737d6f2`.
+
+Source struct literals resolve field types from their positional container
+members, skip the duplicate-name map when the field index can report
+duplicates, and reuse the last coerced literal. Writes test tuple accesses in
+place, pass destinations by pointer, remember the last compound result before
+copying operands, cache the declaration token with each local declaration,
+and scan identifier names inline.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 435.87 | 388.93 | 1.12x |
+
+The four run medians were 394.21 us, 402.54 us, 389.12 us, and 369.83 us.
+Against the original `a4b4b06d` baseline of 19143.72 us, the 1024-field case
+is now 49.22x faster. Process peak resident memory remained about 30 MiB.
+
+Validation: the full suite remains at 1353 pass / 3 known failures.
