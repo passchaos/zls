@@ -793,6 +793,13 @@ const ComptimeContainerKey = union(enum) {
     };
 };
 
+/// A resolved local declaration together with the token that keys its cell,
+/// which would otherwise be recomputed on every lookup.
+const CellDeclaration = struct {
+    decl: Analyser.DeclWithHandle,
+    token: Ast.TokenIndex,
+};
+
 const CellDeclarationKey = struct {
     handle: *Handle,
     scope: Analyser.Scope.Index,
@@ -822,7 +829,7 @@ pub const Interpreter = struct {
     /// Identifier-to-declaration lookups repeat for every use of a local
     /// variable in a wide generated body. The enclosing scope disambiguates
     /// shadowing, so the result is stable for the interpreter's lifetime.
-    cell_declarations: std.HashMapUnmanaged(CellDeclarationKey, ?Analyser.DeclWithHandle, CellDeclarationKey.Context, 80) = .empty,
+    cell_declarations: std.HashMapUnmanaged(CellDeclarationKey, ?CellDeclaration, CellDeclarationKey.Context, 80) = .empty,
     /// Whether a container declares any `comptime` fields. Most wide structs
     /// have none, which lets field writes skip the per-field default lookup.
     container_comptime_fields: std.HashMapUnmanaged(ComptimeContainerKey, bool, ComptimeContainerKey.Context, 80) = .empty,
@@ -4768,10 +4775,14 @@ pub const Interpreter = struct {
                 name,
                 source_index,
             );
-            try self.cell_declarations.put(self.analyser.arena, key, found);
-            break :cached found;
+            const entry: ?CellDeclaration = if (found) |decl|
+                .{ .decl = decl, .token = decl.nameToken() }
+            else
+                null;
+            try self.cell_declarations.put(self.analyser.arena, key, entry);
+            break :cached entry;
         }) orelse return null;
-        return self.cells.get(.{ .handle = decl.handle, .token = decl.nameToken() });
+        return self.cells.get(.{ .handle = decl.decl.handle, .token = decl.token });
     }
 
     pub fn read(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?Type {
