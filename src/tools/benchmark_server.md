@@ -304,3 +304,15 @@ scope, and the document scope pointer is reused. The 512-field workload
 measured 521.0 us and 523.2 us before and 495.3 us and 493.3 us after; the
 2048-field generated `@Struct` workload measured 827.8 us and 816.2 us before
 and 803.6 us and 804.2 us after.
+
+Source struct literals resolved every field type by name through the document
+scope, even when the literal listed the fields in declaration order. When the
+literal matches the container's field members positionally, the type now comes
+from the member declaration node directly, with the primitive fast path
+applying as before; reordered or partial literals keep the name lookup. The
+duplicate-name map is also arena-allocated now, avoiding its deinit pass. The
+512-field workload measured 502.8 us and 497.3 us before and 448.9 us and
+444.2 us after; the init-only variant measured 132.2 us and 132.0 us before
+and 79.3 us and 79.0 us after (1.67x). These runs overlapped unrelated host
+load, so the absolute numbers are higher than earlier records; the
+alternating pairs remain consistent.
