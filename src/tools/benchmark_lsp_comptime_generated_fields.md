@@ -379,3 +379,25 @@ Process peak resident memory remained about 29.5 MiB.
 
 Validation: the completion suite is at 726 pass / 2 known failures and the
 comptime suite at 528 pass / 3 known failures.
+
+## Zeroed item slots, cached presentation, and document line indexes
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`cb9b80e7`; each run measured 50 requests.
+
+Wide field completions now reserve zeroed item slots, reuse cached detail and
+sort-text blocks, and convert request and edit positions through document
+line indexes instead of scanning the source prefix.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 208.83 | 201.25 | 1.04x |
+
+The three run medians were 202.75 us, 201.25 us, and 201.75 us; the minima
+were 196.08 us, 196.71 us, and 196.58 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 97.63x faster by minimum.
+Process peak resident memory remained about 29.5 MiB.
+
+Validation: the completion suite is at 727 pass / 2 known failures and the
+comptime suite at 528 pass / 3 known failures.
