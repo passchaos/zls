@@ -1145,3 +1145,10 @@ Routing the analyser's request-scoped maps through the request arena (to
 avoid malloc/free churn) measured within run-to-run variation and was
 reverted. The next attribution attempt needs a profiler with inline stacks
 (for example a symbolized Tracy capture) rather than `sample`.
+
+The position mapping array (four entries per symbol) was also filled with the
+allocator's uninitialized pattern before every entry was written. It now uses
+an uninitialized allocation. The 966-line file measured 201.8/201.7/203.8 us
+minimum before and 195.6/195.8/196.1 us after (medians 203.1/203.2/205.7 us
+to 197.1/197.4/197.5 us); the 3002-line/4000-symbol file measured
+1377.3/1401.0/1379.7 us before and 1336.4/1352.9/1364.8 us after.
