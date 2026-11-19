@@ -660,3 +660,12 @@ minima measured 294.0 us before and 287.4 us after and the generated
 `@Struct` workload minima measured 382.8 us before and 370.2 us after; the
 constructor, global, and source-struct workloads stayed within run-to-run
 variation.
+
+Generated struct and union completions formatted every field detail in
+`dotCompletions` and then overwrote it with the generated field's own detail.
+The caller now tells `dotCompletions` to skip field details when generated
+fields will be applied afterwards. The 2048-field constructor field completion
+minima measured 259.5 us, 258.4 us, and 259.4 us before and 240.5 us, 240.7 us,
+and 241.1 us after; the union completion measured 300.3 us before and 277.0 us
+after. The global and source-struct workloads stayed within run-to-run
+variation.
