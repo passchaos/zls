@@ -1189,3 +1189,12 @@ count before the loop. The 966-line/360-declaration file measured
 690.8/690.2/690.1 us minimum before and 680.7/683.8/681.0 us after (medians
 704.2/693.6/693.7 us to 683.3/686.8/684.5 us). The three-declaration global
 workload and semantic tokens stayed within run-to-run variation.
+
+Two follow-up ideas on the same workload did not pay off. Pre-reserving the
+collected declaration list in `collectAllSymbolsAtSourceIndex` regressed
+global completion from about 681 us to 702-704 us minimum, both when the
+capacity was derived from the enclosing scopes and from the root declaration
+count, so the growth path stays. Skipping the response loop entirely (which
+would leave items without edits) only removed about 2-8 us of the roughly
+680 us request, so fusing item preparation into the append path is not worth
+the added complexity.
