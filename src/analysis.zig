@@ -194,7 +194,13 @@ const GeneratedContainerIdentity = struct {
                 std.hash.autoHash(&hasher, name.len);
                 hasher.update(name);
             }
-            for (key.types) |ty| ty.*.hashWithHasher(&hasher);
+            for (key.types) |ty| {
+                // Interned type values repeat for wide primitive lists; the
+                // index alone identifies them.
+                if (ty.data == .ip_index and ty.is_type_val) {
+                    std.hash.autoHash(&hasher, ty.data.ip_index.index);
+                } else ty.hashWithHasher(&hasher);
+            }
             hasher.update(std.mem.sliceAsBytes(key.alignments));
             for (key.defaults) |value| {
                 std.hash.autoHash(&hasher, value != null);
@@ -204,8 +210,10 @@ const GeneratedContainerIdentity = struct {
             hasher.update(std.mem.sliceAsBytes(key.enum_values));
             std.hash.autoHash(&hasher, key.is_exhaustive);
             for (key.field_sources) |source| {
+                // The source handle's URI is already hashed above; only the
+                // token distinguishes the entries.
                 std.hash.autoHash(&hasher, source != null);
-                if (source) |token| token.hashWithHasher(&hasher);
+                if (source) |token| std.hash.autoHash(&hasher, token.token);
             }
             return hasher.final();
         }
