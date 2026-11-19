@@ -987,3 +987,11 @@ measured 29.8 us and 30.0 us before and 25.0 us and 24.8 us after; the global
 completion minima measured 30.6 us and 31.0 us before and 19.9 us and
 20.0 us after. The union and 512-field workloads stayed within run-to-run
 variation.
+
+Generated unions skipped the static call cache because their runtime-safety
+verdict is request-local. The cache entry now records that verdict (and only
+stores unions without a source tag), and a hit rebuilds the union field maps
+and safety state exactly like a fresh creation. The union completion minima
+measured 29.6 us and 29.5 us before and 23.8 us and 24.4 us after. The
+constructor, global, and 512-field workloads stayed within run-to-run
+variation.
