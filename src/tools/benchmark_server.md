@@ -1198,3 +1198,18 @@ count, so the growth path stays. Skipping the response loop entirely (which
 would leave items without edits) only removed about 2-8 us of the roughly
 680 us request, so fusing item preparation into the append path is not worth
 the added complexity.
+
+## Semantic token result cache
+
+`textDocument/semanticTokens/full` recomputed the whole document on every
+request. The encoded token payload is now cached in the document store,
+keyed by the document source allocation and hash, the analysis generation,
+the offset encoding, and the partial/overlapping flags; any document edit
+bumps the analysis generation, so entries cannot go stale. The store owns a
+copy of the payload and keeps at most four document versions.
+
+On the 966-line/360-declaration file a repeated request measured
+1127.8/1121.8 us minimum before and 0.08 us after (the cache-hit path only
+hashes the key), with identical payloads. The semantic token feature tests
+pass and the full suite stays at 1367/1369 with the two known failures and
+no leaks.
