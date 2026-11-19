@@ -1068,6 +1068,10 @@ pub const Interpreter = struct {
                 const branch = ast.fullIf(tree, node).?;
                 if (branch.error_token != null or
                     if (branch.payload_token) |token| tree.tokenTag(token) == .asterisk else false) return true;
+                // Known gap: a condition that calls a method on a const whose
+                // initializer needs evaluation (for example an adapter built
+                // by a function call) is not detected here, so the type
+                // function takes the static path and may yield both branches.
             },
             .@"while" => {
                 const loop = ast.fullWhile(tree, node).?;
