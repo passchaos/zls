@@ -589,3 +589,11 @@ directly. The 2048-field constructor field completion measured 487.4 us and
 486.0 us before and 467.3 us and 466.0 us after; the generated `@Struct`
 workload measured 486.0 us before and 468.4 us after. The global completion
 and source-struct workloads stayed within run-to-run variation.
+
+Generated field completions overwrote each item detail with another format
+string, so a wide container formatted 2048 details twice. The overwrite now
+joins the name and type text directly, sharing the helper used by the
+analyser's field completions. The 2048-field constructor field completion
+measured 457.2 us, 458.3 us, and 459.2 us before and 431.7 us, 436.0 us, and
+432.1 us after. The union and global completions improved by a similar amount
+and the source-struct workloads stayed within run-to-run variation.
