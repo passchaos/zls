@@ -838,3 +838,13 @@ source-keyed document cache as the other wide tuples. The union completion
 minima measured 98.7 us and 99.4 us before and 81.0 us and 81.0 us after.
 The constructor, global, and 512-field workloads stayed within run-to-run
 variation.
+
+Generated containers rebuilt their per-field metadata array on every request
+even when no field had a source or default, which are the only per-request
+parts. Such arrays now use the stable name block and persistent type
+pointers, and are built once per container. The 2048-field constructor field
+completion minima measured 66.3 us and 66.2 us before and 63.5 us and 63.4 us
+after; the global completion minima measured 45.9 us and 45.8 us before and
+41.0 us and 40.9 us after; the union completion minima measured 76.3 us and
+76.2 us before and 75.0 us and 74.8 us after. The 512-field workload stayed
+within run-to-run variation.
