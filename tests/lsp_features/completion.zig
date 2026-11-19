@@ -29563,6 +29563,61 @@ test "repeated completion reuses generated struct and union containers" {
     }
 }
 
+test "wide generated field names follow document edits" {
+    var scratch_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer scratch_state.deinit();
+    const scratch = scratch_state.allocator();
+
+    const makeSource = struct {
+        fn call(gpa: std.mem.Allocator, prefix: []const u8) ![]const u8 {
+            var buffer: std.ArrayList(u8) = .empty;
+            try buffer.appendSlice(gpa, "fn Select() type {\n    return @Struct(.auto, null, &.{");
+            for (0..64) |index| try buffer.print(gpa, " \"{s}_{d}\",", .{ prefix, index });
+            try buffer.appendSlice(gpa, " }, &.{");
+            for (0..64) |_| try buffer.appendSlice(gpa, "usize,");
+            try buffer.appendSlice(gpa, " }, &.{");
+            for (0..64) |_| try buffer.appendSlice(gpa, ".{},");
+            try buffer.appendSlice(gpa, " });\n}\nconst selected: Select() = undefined;\nconst field = selected.");
+            return buffer.items;
+        }
+    }.call;
+
+    const first_source = try makeSource(scratch, "alpha");
+    const second_source = try makeSource(scratch, "beta");
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    ctx.server.config_manager.config.enable_snippets = false;
+    const test_uri = try ctx.addDocument(.{ .source = first_source });
+
+    const requestCompletions = struct {
+        fn call(server: *@import("zls").Server, arena: std.mem.Allocator, uri: []const u8, source: []const u8) !types.completion.List {
+            const params: types.completion.Params = .{
+                .textDocument = .{ .uri = uri },
+                .position = offsets.indexToPosition(source, source.len, server.offset_encoding),
+            };
+            const response = try server.sendRequestSync(arena, "textDocument/completion", params);
+            return (response orelse return error.MissingCompletions).completion_list;
+        }
+    }.call;
+
+    const first_list = try requestCompletions(ctx.server, ctx.arena.allocator(), test_uri.raw, first_source);
+    _ = try searchCompletionItemWithLabel(first_list, "alpha_0");
+    _ = try searchCompletionItemWithLabel(first_list, "alpha_63");
+
+    _ = try ctx.server.sendNotificationSync(ctx.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+        .textDocument = .{ .uri = test_uri.raw, .version = 2 },
+        .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = second_source } }},
+    });
+
+    const second_list = try requestCompletions(ctx.server, ctx.arena.allocator(), test_uri.raw, second_source);
+    _ = try searchCompletionItemWithLabel(second_list, "beta_0");
+    _ = try searchCompletionItemWithLabel(second_list, "beta_63");
+    for (second_list.items) |item| {
+        try std.testing.expect(!std.mem.startsWith(u8, item.label, "alpha_"));
+    }
+}
+
 fn searchCompletionItemWithLabel(completion_list: types.completion.List, label: []const u8) !types.completion.Item {
     for (completion_list.items) |item| {
         if (std.mem.eql(u8, item.label, label)) return item;

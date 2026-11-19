@@ -46,6 +46,9 @@ config: Config,
 mutex: std.Io.Mutex = .init,
 wait_group: if (supports_build_system) std.Io.Group else void = if (supports_build_system) .init else {},
 handles: Uri.ArrayHashMap(*Handle.Future) = .empty,
+/// Resolved wide field-name lists, keyed by document bytes and source node.
+/// The names borrow the document source identified by the key.
+string_list_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStringList, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
 cimports: if (supports_build_system) std.array_hash_map.Auto(CImportHash, translate_c.Result) else void = if (supports_build_system) .empty else {},
 diagnostics_collection: *DiagnosticsCollection,
@@ -58,6 +61,41 @@ lsp_capabilities: struct {
 } = .{},
 
 pub const supports_build_system = std.process.can_spawn;
+
+pub const StringListCacheKey = struct {
+    uri_hash: u64,
+    node: u32,
+    /// The document source allocation the cached name slices point into.
+    source_ptr: usize,
+    source_len: usize,
+    source_hash: u64,
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: StringListCacheKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, key.uri_hash);
+            std.hash.autoHash(&hasher, key.node);
+            std.hash.autoHash(&hasher, key.source_ptr);
+            std.hash.autoHash(&hasher, key.source_len);
+            std.hash.autoHash(&hasher, key.source_hash);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: StringListCacheKey, b: StringListCacheKey) bool {
+            return a.uri_hash == b.uri_hash and a.node == b.node and a.source_ptr == b.source_ptr and
+                a.source_len == b.source_len and a.source_hash == b.source_hash;
+        }
+    };
+};
+
+pub const CachedStringList = struct {
+    /// Borrowed name slices into the document source identified by the key.
+    names: []const []const u8,
+    interned: []const analysis.InternedName,
+};
+
+/// Bound on cached lists; stale entries from edits are dropped wholesale.
+const string_list_cache_limit = 16;
 
 pub const Config = struct {
     environ_map: *const std.process.Environ.Map,
@@ -870,6 +908,8 @@ pub fn deinit(self: *DocumentStore) void {
     if (supports_build_system) {
         self.wait_group.cancel(self.io);
     }
+    self.clearStringListCacheLocked();
+    self.string_list_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
         if (future.await(self.io)) |handle| handle.deinit(self.allocator) else |_| {}
@@ -897,6 +937,34 @@ pub fn deinit(self: *DocumentStore) void {
 /// Returns a handle to the given document
 /// **Thread safe** takes a shared lock
 /// This function does not protect against data races from modifying the Handle
+pub fn getCachedStringList(self: *DocumentStore, key: StringListCacheKey) ?CachedStringList {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.string_list_cache.get(key);
+}
+
+/// Cache a resolved wide name list. The store owns the two arrays.
+pub fn putCachedStringList(self: *DocumentStore, key: StringListCacheKey, value: CachedStringList) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.string_list_cache.count() >= string_list_cache_limit) self.clearStringListCacheLocked();
+    const gop = try self.string_list_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) {
+        self.allocator.free(gop.value_ptr.names);
+        self.allocator.free(gop.value_ptr.interned);
+    }
+    gop.value_ptr.* = value;
+}
+
+fn clearStringListCacheLocked(self: *DocumentStore) void {
+    var it = self.string_list_cache.valueIterator();
+    while (it.next()) |value| {
+        self.allocator.free(value.names);
+        self.allocator.free(value.interned);
+    }
+    self.string_list_cache.clearRetainingCapacity();
+}
+
 pub fn getHandle(self: *DocumentStore, uri: Uri) ?*Handle {
     const future = future: {
         self.mutex.lockUncancelable(self.io);

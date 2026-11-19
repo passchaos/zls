@@ -17,6 +17,7 @@ const log = std.log.scoped(.analysis);
 const ast = @import("ast.zig");
 const tracy = @import("tracy");
 const InternPool = @import("analyser/InternPool.zig");
+pub const InternedName = InternPool.String;
 const ErrorMsg = @import("analyser/error_msg.zig").ErrorMsg;
 const references = @import("features/references.zig");
 
@@ -9599,6 +9600,8 @@ fn anonymousSequenceLiteralElements(
 /// Generated containers can declare thousands of fields. Keep the
 /// allocation-free pairwise scan for small lists and switch to a set before
 /// the check becomes quadratic.
+/// Name lists at least this wide are cached across requests.
+const string_list_cache_threshold = 64;
 const duplicate_name_linear_limit = 32;
 
 fn resolveComptimeNames(
@@ -9678,6 +9681,20 @@ fn tryResolveSimpleStringList(
     elements: []const Ast.Node.Index,
 ) Error!?StringListLiteral {
     const tree = &literal_options.node_handle.handle.tree;
+    const use_cache = elements.len >= string_list_cache_threshold;
+    var cache_key: DocumentStore.StringListCacheKey = undefined;
+    if (use_cache) {
+        const source = tree.source;
+        cache_key = .{
+            .uri_hash = literal_options.node_handle.handle.uri.hash(),
+            .node = @intFromEnum(literal_options.node_handle.node),
+            .source_ptr = @intFromPtr(source.ptr),
+            .source_len = source.len,
+            .source_hash = std.hash.Wyhash.hash(0, source),
+        };
+        if (analyser.store.getCachedStringList(cache_key)) |cached|
+            return .{ .names = cached.names, .interned = cached.interned };
+    }
     const strings = try allocUninitialized([]const u8, analyser.arena, elements.len);
     const interned = try allocUninitialized(InternPool.String, analyser.arena, elements.len);
     for (elements, strings, interned) |element, *string, *name_index| {
@@ -9712,6 +9729,21 @@ fn tryResolveSimpleStringList(
         for (interned) |name_index| {
             if (seen.getOrPutAssumeCapacity(name_index).found_existing) return null;
         }
+    }
+    if (use_cache) {
+        const names_copy = analyser.gpa.dupe([]const u8, strings) catch
+            return .{ .names = strings, .interned = interned };
+        const interned_copy = analyser.gpa.dupe(InternPool.String, interned) catch {
+            analyser.gpa.free(names_copy);
+            return .{ .names = strings, .interned = interned };
+        };
+        analyser.store.putCachedStringList(cache_key, .{
+            .names = names_copy,
+            .interned = interned_copy,
+        }) catch {
+            analyser.gpa.free(names_copy);
+            analyser.gpa.free(interned_copy);
+        };
     }
     return .{ .names = strings, .interned = interned };
 }
