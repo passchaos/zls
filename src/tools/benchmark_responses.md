@@ -128,3 +128,13 @@ The end-to-end constructor benchmark (2048 items, asserted item details)
 measured 2580.3 us median and 2519.5 us minimum, down from 2789.1 us and
 2691.3 us; the client-side JSON decode dominates that number. The 1024-field
 interpreted case stayed within run-to-run variation.
+
+The same direct writer now covers `textDocument/references`-family location
+responses and document highlights. On the same host and benchmark settings,
+2048 locations (268,151 bytes) measured 219.8 us with the stack prefix,
+218.5 us with a capacity hint, and 63.5 us direct (3.4x); 2048 highlights
+(186,231 bytes) measured 176.2 us, 174.8 us, and 39.7 us (4.4x). Sizes and
+checksums matched. A live stdio session against a `ReleaseSafe` build
+returned the expected completion and document-highlight payloads; the
+references request did not complete in this environment even on a pre-change
+binary, so only the byte-equality tests cover that path here.
