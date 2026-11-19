@@ -1979,30 +1979,35 @@ pub fn completionAtIndex(
     handle: *DocumentStore.Handle,
     source_index: usize,
 ) Analyser.Error!?types.completion.List {
-    const regular_completion = try completionAtIndexInternal(server, analyser, arena, handle, source_index, false);
+    // The position context is a pure function of the tree and cursor; compute
+    // it once for the regular completion and the recovery decision below.
+    const pos_context = if (handle.tree.errors.len == 0)
+        null
+    else
+        try Analyser.getPositionContext(arena, &handle.tree, source_index, false);
+    const regular_completion = try completionAtIndexInternal(server, analyser, arena, handle, source_index, false, pos_context);
     if (handle.tree.errors.len == 0) return regular_completion;
 
-    const pos_context = try Analyser.getPositionContext(arena, &handle.tree, source_index, false);
     const following_source = std.mem.trimStart(u8, handle.tree.source[source_index..], " \t\r\n");
-    const missing_callee = (pos_context == .enum_literal or pos_context == .field_access) and std.mem.startsWith(u8, following_source, "(");
-    if ((regular_completion == null or pos_context == .var_access or pos_context == .empty or missing_callee) and
+    const missing_callee = (pos_context.? == .enum_literal or pos_context.? == .field_access) and std.mem.startsWith(u8, following_source, "(");
+    if ((regular_completion == null or pos_context.? == .var_access or pos_context.? == .empty or missing_callee) and
         (source_index == 0 or !offsets.isSymbolChar(handle.tree.source[source_index - 1])) and
         (source_index == handle.tree.source.len or !offsets.isSymbolChar(handle.tree.source[source_index])))
     {
-        switch (pos_context) {
+        switch (pos_context.?) {
             .field_access, .enum_literal, .var_access, .empty => {
                 if (try completionWithIdentifierSnapshot(server, arena, handle, source_index)) |completed| return completed;
             },
             else => {},
         }
     }
-    const call_result_field_access = switch (pos_context) {
+    const call_result_field_access = switch (pos_context.?) {
         .field_access => |loc| std.mem.indexOfScalar(u8, offsets.locToSlice(handle.tree.source, loc), ')') != null,
         else => false,
     };
     if (regular_completion != null and
-        pos_context != .var_access and
-        pos_context != .empty and
+        pos_context.? != .var_access and
+        pos_context.? != .empty and
         !call_result_field_access)
     {
         return regular_completion;
@@ -2025,6 +2030,8 @@ fn completionAtIndexInternal(
     handle: *DocumentStore.Handle,
     source_index: usize,
     recovering_identifier: bool,
+    /// Position context already computed for this tree and cursor.
+    pos_context_override: ?Analyser.PositionContext,
 ) Analyser.Error!?types.completion.List {
     std.debug.assert(source_index <= handle.tree.source.len);
 
@@ -2047,7 +2054,8 @@ fn completionAtIndexInternal(
         return .{ .isIncomplete = false, .items = builder.completions.items() };
     }
 
-    const pos_context = try Analyser.getPositionContext(arena, &handle.tree, source_index, false);
+    const pos_context = pos_context_override orelse
+        try Analyser.getPositionContext(arena, &handle.tree, source_index, false);
     switch (pos_context) {
         .builtin => try completeBuiltin(&builder),
         .var_access => if (errorAccessLocAtIndex(&handle.tree, source_index)) |loc|
@@ -2130,7 +2138,7 @@ fn completionWithIdentifierSnapshot(
     var analyser = server.initAnalyser(arena, &snapshot);
     defer analyser.deinit();
 
-    const result = try completionAtIndexInternal(server, &analyser, arena, &snapshot, source_index + recovery.identifier_placeholder.len, true) orelse return null;
+    const result = try completionAtIndexInternal(server, &analyser, arena, &snapshot, source_index + recovery.identifier_placeholder.len, true, null) orelse return null;
     recovery.restoreIdentifierRanges(@constCast(result.items), offsets.indexToPositionIndexed(cache.line_starts, cache.source, source_index, server.offset_encoding));
     return result;
 }
@@ -2217,7 +2225,7 @@ fn completionWithPrefixSnapshot(
     var prefix_analyser = server.initAnalyser(arena, &prefix_handle);
     defer prefix_analyser.deinit();
 
-    return try completionAtIndexInternal(server, &prefix_analyser, arena, &prefix_handle, source_index, false);
+    return try completionAtIndexInternal(server, &prefix_analyser, arena, &prefix_handle, source_index, false, null);
 }
 
 fn mergeCompletionLists(
