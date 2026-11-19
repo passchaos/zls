@@ -316,37 +316,33 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                 first_item == 0,
             );
             if (generated) |fields| {
+                // A plain struct appends exactly one item per field, in field
+                // order, so the label index lookup can be skipped.
+                const zipped = appended_in_order and builder.completions.count() - first_item == fields.len;
                 // Wide generated structs repeat the same field type thousands
                 // of times; format each run of equal interned types once.
                 var last_type: ?InternPool.Index = null;
                 var last_type_text: []const u8 = &.{};
-                // A plain struct appends exactly one item per field, in field
-                // order, so the label index lookup can be skipped.
-                const zipped = appended_in_order and builder.completions.count() - first_item == fields.len;
+                // Size one buffer for the whole detail list so each field
+                // avoids its own allocation.
+                var total: usize = 0;
+                for (fields) |field| {
+                    const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
+                    total += fieldDetailLength(field.name, type_text, field.alignment);
+                }
+                const detail_buffer = try builder.arena.alloc(u8, total);
+                var offset: usize = 0;
+                last_type = null;
+                last_type_text = &.{};
                 for (fields, 0..) |field, index| {
+                    const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
+                    const start = offset;
+                    offset = writeFieldDetail(detail_buffer, offset, field.name, type_text, field.alignment);
                     const item: ?*types.completion.Item = if (zipped)
                         &builder.completions.items()[first_item + index]
                     else
                         builder.completions.getPtr(builder.arena, field.name);
-                    if (item) |found| {
-                        const type_text = if (field.ty.ipIndex()) |type_index| blk: {
-                            if (last_type) |cached_index| {
-                                if (cached_index == type_index) break :blk last_type_text;
-                            }
-                            const text = try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true });
-                            last_type = type_index;
-                            last_type_text = text;
-                            break :blk text;
-                        } else try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true });
-                        found.detail = if (field.alignment != 0)
-                            try std.fmt.allocPrint(builder.arena, "{s}: align({d}) {s}", .{
-                                field.name,
-                                field.alignment,
-                                type_text,
-                            })
-                        else
-                            try analyser_completions.fieldDetail(builder.arena, field.name, type_text);
-                    }
+                    if (item) |found| found.detail = detail_buffer[start..offset];
                 }
             }
         },
@@ -1187,6 +1183,59 @@ fn itemSortScore(item: *const types.completion.Item) usize {
     } else {
         return kindToSortScore(item.kind.?);
     }
+}
+
+/// Type text for a generated field, reusing the previous text for runs of the
+/// same interned type.
+fn generatedFieldTypeText(
+    builder: *Builder,
+    field: Analyser.GeneratedField,
+    last_type: *?InternPool.Index,
+    last_type_text: *[]const u8,
+) error{OutOfMemory}![]const u8 {
+    const type_index = field.ty.ipIndex() orelse
+        return try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true });
+    if (last_type.*) |cached_index| {
+        if (cached_index == type_index) return last_type_text.*;
+    }
+    const text = try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true });
+    last_type.* = type_index;
+    last_type_text.* = text;
+    return text;
+}
+
+fn decimalDigits(value: u32) usize {
+    var remaining = value;
+    var digits: usize = 1;
+    while (remaining >= 10) : (remaining /= 10) digits += 1;
+    return digits;
+}
+
+fn fieldDetailLength(name: []const u8, type_text: []const u8, alignment: u16) usize {
+    return name.len + 2 + type_text.len + if (alignment != 0) 8 + decimalDigits(alignment) else 0;
+}
+
+fn writeFieldDetail(buffer: []u8, offset: usize, name: []const u8, type_text: []const u8, alignment: u16) usize {
+    var at = offset;
+    @memcpy(buffer[at..][0..name.len], name);
+    at += name.len;
+    buffer[at] = ':';
+    buffer[at + 1] = ' ';
+    at += 2;
+    if (alignment != 0) {
+        const prefix = "align(";
+        @memcpy(buffer[at..][0..prefix.len], prefix);
+        at += prefix.len;
+        var digits_buffer: [8]u8 = undefined;
+        const digits = std.fmt.bufPrint(&digits_buffer, "{d}", .{alignment}) catch unreachable;
+        @memcpy(buffer[at..][0..digits.len], digits);
+        at += digits.len;
+        buffer[at] = ')';
+        buffer[at + 1] = ' ';
+        at += 2;
+    }
+    @memcpy(buffer[at..][0..type_text.len], type_text);
+    return at + type_text.len;
 }
 
 fn generateSortText(allocator: std.mem.Allocator, score: usize, label: []const u8) ![]const u8 {
