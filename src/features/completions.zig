@@ -315,6 +315,27 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
     }
 }
 
+/// Whether printing this container in full would produce a huge detail.
+fn wideContainer(ty: Analyser.Type, analyser: *Analyser) bool {
+    const maximum_fields = 16;
+    if (ty.ipIndex()) |index| {
+        return switch (analyser.ip.indexToKey(index)) {
+            .struct_type => |struct_index| analyser.ip.getStruct(struct_index).fields.count() > maximum_fields,
+            .union_type => |union_index| analyser.ip.getUnion(union_index).fields.count() > maximum_fields,
+            .enum_type => |enum_index| analyser.ip.getEnum(enum_index).fields.count() > maximum_fields,
+            else => false,
+        };
+    }
+    if (ty.data == .container) {
+        const scope_handle = ty.data.container.scope_handle;
+        const tree = &scope_handle.handle.tree;
+        var buffer: [2]Ast.Node.Index = undefined;
+        const decl = tree.fullContainerDecl(&buffer, scope_handle.toNode()) orelse return false;
+        return decl.ast.members.len > maximum_fields;
+    }
+    return false;
+}
+
 fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Analyser.Error!void {
     const name = decl_handle.handle.tree.tokenSlice(decl_handle.nameToken());
 
@@ -437,12 +458,18 @@ fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Ana
             }
 
             const detail = if (maybe_resolved_ty) |ty| blk: {
+                // Wide containers would print every field into the detail; keep
+                // the declaration form for those so the response stays small.
+                const truncate_container = if (ty.is_type_val)
+                    wideContainer(ty, builder.analyser)
+                else
+                    wideContainer(try ty.typeOf(builder.analyser), builder.analyser);
                 if (ty.ipIndex()) |index| {
                     if (ty.is_type_val and !builder.analyser.ip.isUnknown(index)) {
-                        break :blk try ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = false });
+                        break :blk try ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = truncate_container });
                     }
                 }
-                break :blk try ty.stringifyTypeOf(builder.analyser, .{ .truncate_container_decls = false });
+                break :blk try ty.stringifyTypeOf(builder.analyser, .{ .truncate_container_decls = truncate_container });
             } else null;
 
             const label_details: ?types.completion.Item.LabelDetails = blk: {
