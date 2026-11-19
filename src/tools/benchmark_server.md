@@ -1121,3 +1121,13 @@ fills it through a cursor. The 966-line/360-declaration file measured
 symbols measured 1546.1 us, 1582.5 us, and 1585.7 us before and 1452.2 us,
 1455.7 us, and 1450.7 us after. The full suite stays at 1366/1369 with the
 three known failures.
+
+The document symbol walk also grew an `ArrayList` stack one entry per open
+node. The stack now uses an uninitialized slice sized to the AST node count,
+which is the maximum possible depth. The 3002-line/4000-symbol file measured
+1390.0 us, 1400.4 us, and 1414.0 us minimum before and 1376.4 us, 1378.1 us,
+and 1376.9 us after; the 966-line file moved from 204.6/206.5/203.9 us to
+202.0/202.0/204.0 us. Peak resident memory changed by 16 KiB (30,932,992 to
+30,949,376 bytes). Writing list slots by hand instead of `append` to skip the
+allocator's uninitialized fill stayed within run-to-run variation and was
+reverted.
