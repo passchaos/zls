@@ -58,6 +58,8 @@ union_alignment_cache: std.HashMapUnmanaged(StringListCacheKey, []const u16, Str
 /// Generated-field metadata shared across requests. The arrays point at
 /// persistent pool data and are keyed by the container's type index.
 generated_field_cache: std.AutoHashMapUnmanaged(u32, []const analysis.GeneratedField) = .empty,
+/// Rendered field details for generated containers, keyed by type index.
+generated_detail_cache: std.AutoHashMapUnmanaged(u32, CachedGeneratedDetails) = .empty,
 /// Syntax-only verdict on whether a function body needs comptime evaluation.
 needs_evaluation_cache: std.HashMapUnmanaged(StringListCacheKey, bool, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
@@ -117,6 +119,13 @@ pub const CachedTupleTypes = struct {
     /// Hash of the interned type indexes, reused by generated-container
     /// identity hashing.
     hash: u64 = 0,
+};
+
+/// Rendered detail strings of a generated container, stored contiguously.
+pub const CachedGeneratedDetails = struct {
+    bytes: []const u8,
+    /// `starts[index]..starts[index + 1]` slices `bytes`.
+    starts: []const usize,
 };
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.
@@ -958,6 +967,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.union_alignment_cache.deinit(self.allocator);
     self.clearGeneratedFieldCacheLocked();
     self.generated_field_cache.deinit(self.allocator);
+    self.clearGeneratedDetailCacheLocked();
+    self.generated_detail_cache.deinit(self.allocator);
     self.needs_evaluation_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
@@ -1112,6 +1123,35 @@ fn clearGeneratedFieldCacheLocked(self: *DocumentStore) void {
     var it = self.generated_field_cache.valueIterator();
     while (it.next()) |value| self.allocator.free(value.*);
     self.generated_field_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedGeneratedDetails(self: *DocumentStore, container: u32) ?CachedGeneratedDetails {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.generated_detail_cache.get(container);
+}
+
+/// Cache rendered detail strings for a generated container. The store owns
+/// both arrays.
+pub fn putCachedGeneratedDetails(self: *DocumentStore, container: u32, value: CachedGeneratedDetails) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.generated_detail_cache.count() >= string_list_cache_limit) self.clearGeneratedDetailCacheLocked();
+    const gop = try self.generated_detail_cache.getOrPut(self.allocator, container);
+    if (gop.found_existing) {
+        self.allocator.free(gop.value_ptr.bytes);
+        self.allocator.free(gop.value_ptr.starts);
+    }
+    gop.value_ptr.* = value;
+}
+
+fn clearGeneratedDetailCacheLocked(self: *DocumentStore) void {
+    var it = self.generated_detail_cache.valueIterator();
+    while (it.next()) |value| {
+        self.allocator.free(value.bytes);
+        self.allocator.free(value.starts);
+    }
+    self.generated_detail_cache.clearRetainingCapacity();
 }
 
 pub fn getCachedNeedsEvaluation(self: *DocumentStore, key: StringListCacheKey) ?bool {

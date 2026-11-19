@@ -337,31 +337,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                 // A plain struct appends exactly one item per field, in field
                 // order, so the label index lookup can be skipped.
                 const zipped = appended_in_order and builder.completions.count() - first_item == fields.len;
-                // Wide generated structs repeat the same field type thousands
-                // of times; format each run of equal interned types once.
-                var last_type: ?InternPool.Index = null;
-                var last_type_text: []const u8 = &.{};
-                // Size one buffer for the whole detail list so each field
-                // avoids its own allocation.
-                var total: usize = 0;
-                for (fields) |field| {
-                    const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
-                    total += fieldDetailLength(field.name, type_text, field.alignment);
-                }
-                const detail_buffer = try builder.arena.alloc(u8, total);
-                var offset: usize = 0;
-                last_type = null;
-                last_type_text = &.{};
-                for (fields, 0..) |field, index| {
-                    const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
-                    const start = offset;
-                    offset = writeFieldDetail(detail_buffer, offset, field.name, type_text, field.alignment);
-                    const item: ?*types.completion.Item = if (zipped)
-                        &builder.completions.items()[first_item + index]
-                    else
-                        builder.completions.getPtr(builder.arena, field.name);
-                    if (item) |found| found.detail = detail_buffer[start..offset];
-                }
+                try generatedFieldDetails(builder, payload.type, fields, zipped, first_item);
             }
         },
         .either => |either_entries| {
@@ -1207,6 +1183,107 @@ fn itemSortScore(item: *const types.completion.Item) usize {
     } else {
         return kindToSortScore(item.kind.?);
     }
+}
+
+/// Assign field details to generated items, reusing a cached detail block
+/// when the container was rendered before.
+fn generatedFieldDetails(
+    builder: *Builder,
+    container: InternPool.Index,
+    fields: []const Analyser.GeneratedField,
+    zipped: bool,
+    first_item: usize,
+) error{OutOfMemory}!void {
+    const key: u32 = @intFromEnum(container);
+    if (builder.analyser.store.getCachedGeneratedDetails(key)) |cached| {
+        if (cached.starts.len == fields.len + 1) {
+            for (fields, 0..) |field, index| {
+                const item: ?*types.completion.Item = if (zipped)
+                    &builder.completions.items()[first_item + index]
+                else
+                    builder.completions.getPtr(builder.arena, field.name);
+                if (item) |found| found.detail = cached.bytes[cached.starts[index]..cached.starts[index + 1]];
+            }
+            return;
+        }
+    }
+    if (try cacheGeneratedFieldDetails(builder, key, fields)) |cached| {
+        for (fields, 0..) |field, index| {
+            const item: ?*types.completion.Item = if (zipped)
+                &builder.completions.items()[first_item + index]
+            else
+                builder.completions.getPtr(builder.arena, field.name);
+            if (item) |found| found.detail = cached.bytes[cached.starts[index]..cached.starts[index + 1]];
+        }
+        return;
+    }
+
+    // Fallback: render into the request arena.
+    var last_type: ?InternPool.Index = null;
+    var last_type_text: []const u8 = &.{};
+    var total: usize = 0;
+    for (fields) |field| {
+        const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
+        total += fieldDetailLength(field.name, type_text, field.alignment);
+    }
+    const detail_buffer = try builder.arena.alloc(u8, total);
+    var offset: usize = 0;
+    last_type = null;
+    last_type_text = &.{};
+    for (fields, 0..) |field, index| {
+        const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
+        const start = offset;
+        offset = writeFieldDetail(detail_buffer, offset, field.name, type_text, field.alignment);
+        const item: ?*types.completion.Item = if (zipped)
+            &builder.completions.items()[first_item + index]
+        else
+            builder.completions.getPtr(builder.arena, field.name);
+        if (item) |found| found.detail = detail_buffer[start..offset];
+    }
+}
+
+/// Render generated field details into persistent storage and cache them.
+/// Returns null when the fields are not cacheable or caching failed.
+fn cacheGeneratedFieldDetails(
+    builder: *Builder,
+    key: u32,
+    fields: []const Analyser.GeneratedField,
+) error{OutOfMemory}!?DocumentStore.CachedGeneratedDetails {
+    // Only interned field types render the same text in every request.
+    for (fields) |field| {
+        if (field.ty.ipIndex() == null) return null;
+    }
+    var last_type: ?InternPool.Index = null;
+    var last_type_text: []const u8 = &.{};
+    var total: usize = 0;
+    for (fields) |field| {
+        const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
+        total += fieldDetailLength(field.name, type_text, field.alignment);
+    }
+    const gpa = builder.analyser.gpa;
+    const bytes = gpa.alloc(u8, total) catch return null;
+    errdefer gpa.free(bytes);
+    const starts = gpa.alloc(usize, fields.len + 1) catch {
+        gpa.free(bytes);
+        return null;
+    };
+    errdefer gpa.free(starts);
+    var offset: usize = 0;
+    last_type = null;
+    last_type_text = &.{};
+    for (fields, 0..) |field, index| {
+        starts[index] = offset;
+        const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
+        offset = writeFieldDetail(bytes, offset, field.name, type_text, field.alignment);
+    }
+    starts[fields.len] = offset;
+    const block: DocumentStore.CachedGeneratedDetails = .{ .bytes = bytes, .starts = starts };
+    builder.analyser.store.putCachedGeneratedDetails(key, block) catch {
+        gpa.free(bytes);
+        gpa.free(starts);
+        return null;
+    };
+    return block;
 }
 
 /// Type text for a generated field, reusing the previous text for runs of the
