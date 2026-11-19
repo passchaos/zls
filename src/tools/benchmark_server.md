@@ -475,3 +475,13 @@ already used elsewhere; smaller containers keep the full text. The 2048-field
 constructor global completion measured 1525.4 us and 1542.4 us before and
 1346.0 us and 1314.3 us after. The field completion over the same source and
 the 512-field workload stayed within run-to-run variation.
+
+Deciding whether a type function needs the comptime interpreter walked every
+node of its body, including the thousands of string and type literals in wide
+constructor arguments. Array and struct literals whose elements are plain
+literal leaves now answer "no evaluation needed" without visiting those nodes.
+The 2048-field constructor field completion measured 650.2 us and 643.6 us
+before and 608.1 us and 599.0 us after; the global completion over the same
+source measured 1275.5 us and 1289.3 us before and 1170.4 us and 1184.1 us
+after. The generated `@Struct` and 512-field workloads stayed within
+run-to-run variation.
