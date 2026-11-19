@@ -10060,41 +10060,46 @@ fn resolveStructFieldAttributes(
     if (initializer_options) |literal_options| {
         var literal_buffer: [2]Ast.Node.Index = undefined;
         if (anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer)) |elements| {
-            if (elements.len == resolved_types.len and
-                structFieldAttributesAreAllEmpty(&literal_options.node_handle.handle.tree, elements))
-            {
+            if (elements.len == resolved_types.len) {
+                // Check the cache before the syntactic scan so a cached list
+                // skips visiting every attribute literal.
+                var cache_key: ?DocumentStore.StringListCacheKey = null;
                 if (elements.len >= string_list_cache_threshold) {
                     const handle = literal_options.node_handle.handle;
                     const source = handle.tree.source;
-                    const cache_key: DocumentStore.StringListCacheKey = .{
+                    const key: DocumentStore.StringListCacheKey = .{
                         .uri_hash = handle.uri.hash(),
                         .node = @intFromEnum(literal_options.node_handle.node),
                         .source_ptr = @intFromPtr(source.ptr),
                         .source_len = source.len,
                         .source_hash = sourceHash(analyser, handle),
                     };
-                    if (analyser.store.getCachedStructAttributes(cache_key)) |cached|
+                    cache_key = key;
+                    if (analyser.store.getCachedStructAttributes(key)) |cached|
                         return .{
                             .alignments = cached.alignments,
                             .defaults = null,
                             .comptime_fields = cached.comptime_fields,
                         };
+                }
+                if (structFieldAttributesAreAllEmpty(&literal_options.node_handle.handle.tree, elements)) {
                     const result = try zeroStructFieldAttributes(analyser, resolved_types.len);
-                    const alignments_copy = analyser.gpa.dupe(u16, result.alignments) catch return result;
-                    const comptime_copy = analyser.gpa.dupe(bool, result.comptime_fields) catch {
-                        analyser.gpa.free(alignments_copy);
-                        return result;
-                    };
-                    analyser.store.putCachedStructAttributes(cache_key, .{
-                        .alignments = alignments_copy,
-                        .comptime_fields = comptime_copy,
-                    }) catch {
-                        analyser.gpa.free(alignments_copy);
-                        analyser.gpa.free(comptime_copy);
-                    };
+                    if (cache_key) |key| {
+                        const alignments_copy = analyser.gpa.dupe(u16, result.alignments) catch return result;
+                        const comptime_copy = analyser.gpa.dupe(bool, result.comptime_fields) catch {
+                            analyser.gpa.free(alignments_copy);
+                            return result;
+                        };
+                        analyser.store.putCachedStructAttributes(key, .{
+                            .alignments = alignments_copy,
+                            .comptime_fields = comptime_copy,
+                        }) catch {
+                            analyser.gpa.free(alignments_copy);
+                            analyser.gpa.free(comptime_copy);
+                        };
+                    }
                     return result;
                 }
-                return try zeroStructFieldAttributes(analyser, resolved_types.len);
             }
         }
     }
