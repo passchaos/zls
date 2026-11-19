@@ -953,3 +953,9 @@ completion minima measured 34.0 us and 33.9 us before and 30.7 us and
 30.8 us after; the union completion minima measured 36.6 us and 36.7 us
 before and 32.7 us and 33.2 us after. The 512-field workload returns a
 source container type, which is not interned, so it stayed unchanged.
+
+Extending the type-function result cache to calls with an empty (but
+non-null) generic binding map broke comptime result-location and storage
+tests: that path can execute the interpreter, whose result depends on caller
+context such as runtime-safety state. The extension was reverted; only the
+parameterless static path is cached.
