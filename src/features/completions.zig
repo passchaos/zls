@@ -1187,7 +1187,14 @@ fn generateSortText(allocator: std.mem.Allocator, score: usize, label: []const u
     // Wide completions generate one sort text per item; format the number on
     // the stack and copy both parts instead of going through the writer.
     var score_buffer: [20]u8 = undefined;
-    const score_text = std.fmt.bufPrint(&score_buffer, "{d}", .{score}) catch unreachable;
+    var score_text: []const u8 = undefined;
+    if (score < 10) {
+        // Scores are kind ranks; nearly every item has a single digit.
+        score_buffer[0] = '0' + @as(u8, @intCast(score));
+        score_text = score_buffer[0..1];
+    } else {
+        score_text = std.fmt.bufPrint(&score_buffer, "{d}", .{score}) catch unreachable;
+    }
     const text = try allocator.alloc(u8, score_text.len + 1 + label.len);
     @memcpy(text[0..score_text.len], score_text);
     text[score_text.len] = '_';
