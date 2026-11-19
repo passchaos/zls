@@ -38,7 +38,7 @@ pub const Completions = struct {
     /// entries, so the buffer grows without the allocator's poison pass.
     items_list: std.ArrayListUnmanaged(types.completion.Item) = .empty,
     /// Label to item index, preserving the first item per label.
-    label_index: std.StringHashMapUnmanaged(usize) = .empty,
+    label_index: @import("../analyser/open_string_map.zig").OpenStringMap = .empty,
 
     pub const empty: Completions = .{};
 
@@ -56,7 +56,7 @@ pub const Completions = struct {
 
     pub fn getPtr(completions: *Completions, label: []const u8) ?*types.completion.Item {
         const index = completions.label_index.get(label) orelse return null;
-        return &completions.items_list.items[index];
+        return &completions.items_list.items[@intCast(index)];
     }
 
     pub fn ensureUnusedCapacity(
@@ -108,11 +108,11 @@ pub const Completions = struct {
 
         if (!gop.found_existing) {
             completions.items_list.appendAssumeCapacity(item);
-            gop.value_ptr.* = completions.items_list.items.len - 1;
+            gop.value.* = @intCast(completions.items_list.items.len - 1);
             return;
         }
 
-        const ptr = &completions.items_list.items[gop.value_ptr.*];
+        const ptr = &completions.items_list.items[@intCast(gop.value.*)];
 
         const keep_detail = eqlSlices(u8, ptr.detail, item.detail);
         const keep_label_details =

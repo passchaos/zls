@@ -1,9 +1,10 @@
 //! Field names are immutable within a materialized value. Wide values share
 //! this index across copies; small values retain allocation-free linear lookup.
 const std = @import("std");
+const OpenStringMap = @import("open_string_map.zig").OpenStringMap;
 const Index = @This();
 
-names: std.StringHashMapUnmanaged(usize) = .empty,
+names: OpenStringMap = .empty,
 /// Whether the indexed fields contained duplicate names. Callers that rely
 /// on unique names can reject the value without a separate name map.
 has_duplicates: bool = false,
@@ -22,14 +23,14 @@ pub fn create(allocator: std.mem.Allocator, fields: anytype) error{OutOfMemory}!
         if (entry.found_existing) {
             index.has_duplicates = true;
         } else {
-            entry.value_ptr.* = position;
+            entry.value.* = @intCast(position);
         }
     }
     return index;
 }
 
 pub fn lookup(index: ?*const Index, fields: anytype, name: []const u8) ?usize {
-    if (index) |indexed| return indexed.names.get(name);
+    if (index) |indexed| return if (indexed.names.get(name)) |position| position else null;
     for (fields, 0..) |field, position| {
         if (std.mem.eql(u8, field.name, name)) return position;
     }
