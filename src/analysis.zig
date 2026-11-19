@@ -7379,7 +7379,17 @@ fn primitiveContainerFieldType(analyser: *Analyser, field: DeclWithHandle) Error
         .ast_node => |node| node,
         else => return null,
     };
-    const tree = &field.handle.tree;
+    return primitiveContainerFieldNodeType(analyser, field.handle, node);
+}
+
+/// Same as `primitiveContainerFieldType` when the declaration node is already
+/// known, for callers that paired literal fields with container members.
+pub fn primitiveContainerFieldNodeType(
+    analyser: *Analyser,
+    handle: *DocumentStore.Handle,
+    node: Ast.Node.Index,
+) Error!?Type {
+    const tree = &handle.tree;
     switch (tree.nodeTag(node)) {
         .container_field, .container_field_init, .container_field_align => {},
         else => return null,

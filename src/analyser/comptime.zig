@@ -2330,11 +2330,40 @@ pub const Interpreter = struct {
             @memset(bits, 0);
             break :blk bits;
         } else null;
+        // The map only lives for this initializer, so the arena reclaims it
+        // without a separate deinit pass.
         var initialized: std.StringHashMapUnmanaged(void) = .empty;
-        defer initialized.deinit(analyser.gpa);
         // Source containers hash every literal field name. Reserve the final
         // size up front so the map does not rehash repeatedly while growing.
-        if (generated_fields == null) try initialized.ensureTotalCapacity(analyser.gpa, @intCast(field_nodes.len));
+        if (generated_fields == null) try initialized.ensureTotalCapacity(analyser.arena, @intCast(field_nodes.len));
+        // A literal whose fields match the source container's declaration
+        // order can take each field type from the member declaration instead
+        // of resolving the name through the document scope.
+        const source_members: ?struct {
+            handle: *Handle,
+            nodes: []const Ast.Node.Index,
+            name_tokens: []const Ast.TokenIndex,
+        } = blk: {
+            if (generated_fields != null or is_union) break :blk null;
+            if (destination.data != .container) break :blk null;
+            const scope_handle = destination.data.container.scope_handle;
+            const container_tree = &scope_handle.handle.tree;
+            var decl_buffer: [2]Ast.Node.Index = undefined;
+            const container_decl = container_tree.fullContainerDecl(&decl_buffer, scope_handle.toNode()) orelse break :blk null;
+            if (container_decl.ast.members.len != field_nodes.len) break :blk null;
+            const nodes = try Analyser.allocUninitialized(Ast.Node.Index, analyser.arena, container_decl.ast.members.len);
+            const name_tokens = try Analyser.allocUninitialized(Ast.TokenIndex, analyser.arena, container_decl.ast.members.len);
+            for (container_decl.ast.members, 0..) |member, member_index| {
+                const container_field = container_tree.fullContainerField(member) orelse break :blk null;
+                nodes[member_index] = member;
+                name_tokens[member_index] = container_field.ast.main_token;
+            }
+            break :blk .{
+                .handle = scope_handle.handle,
+                .nodes = nodes,
+                .name_tokens = name_tokens,
+            };
+        };
         // When the literal fields appear in declaration order the resulting
         // aggregate can share the generated container's field index.
         var declaration_order = generated_fields != null;
@@ -2353,11 +2382,22 @@ pub const Interpreter = struct {
                 } else declaration_order = false;
             }
             if (position == null) {
-                const entry = try initialized.getOrPut(analyser.gpa, name);
+                const entry = try initialized.getOrPut(analyser.arena, name);
                 if (entry.found_existing) return destination.instanceTypeVal(analyser);
             }
-            const field_type = if (position) |p| generated_fields.?[p].typeValue() else try self.assignmentChildType(destination, .{ .field = name }) orelse
-                return destination.instanceTypeVal(analyser);
+            const field_type: Type = if (position) |p| generated_fields.?[p].typeValue() else fast: {
+                if (source_members) |source| {
+                    const member_name = try analyser.identifierTokenName(&source.handle.tree, source.name_tokens[index]) orelse
+                        break :fast try self.assignmentChildType(destination, .{ .field = name }) orelse
+                            return destination.instanceTypeVal(analyser);
+                    if (std.mem.eql(u8, member_name, name)) {
+                        if (try analyser.primitiveContainerFieldNodeType(source.handle, source.nodes[index])) |primitive|
+                            break :fast primitive;
+                    }
+                }
+                break :fast try self.assignmentChildType(destination, .{ .field = name }) orelse
+                    return destination.instanceTypeVal(analyser);
+            };
             const comptime_default: ?Type = if (position) |p| blk: {
                 const generated = generated_fields.?[p];
                 break :blk if (generated.is_comptime) generated.defaultValue() else null;
