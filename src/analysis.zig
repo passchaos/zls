@@ -13579,7 +13579,35 @@ fn runtimeSafetyAtUnionCreation(analyser: *Analyser, source: NodeWithHandle) Err
     if (analyser.comptime_interpreter) |interpreter| {
         if (interpreter.runtime_safety) |enabled| return enabled;
     }
-    return analyser.runtimeSafetyAtDeclaration(source, null);
+    const handle = source.handle;
+    // Interpreting `builtin.mode` dominates untagged union creation. The
+    // verdict depends only on the declaration context and the builtin
+    // module's bytes, so cache it across requests.
+    var cache_key: ?DocumentStore.StringListCacheKey = null;
+    if (analyser.generic_bindings == null or analyser.generic_bindings.?.count() == 0) {
+        const builtin_result = try analyser.store.uriFromImportStr(analyser.arena, handle, "builtin");
+        const builtin_handle: ?*DocumentStore.Handle = switch (builtin_result) {
+            .none => null,
+            .one => |uri| try analyser.store.getOrLoadHandle(uri),
+            .many => null,
+        };
+        if (builtin_handle) |builtin_module| {
+            const document_source = handle.tree.source;
+            const key: DocumentStore.StringListCacheKey = .{
+                .uri_hash = handle.uri.hash(),
+                .node = @intFromEnum(source.node),
+                .source_ptr = @intFromPtr(document_source.ptr),
+                .source_len = document_source.len,
+                .source_hash = sourceHash(analyser, handle),
+                .extra = std.hash.Wyhash.hash(0, builtin_module.tree.source),
+            };
+            cache_key = key;
+            if (analyser.store.getCachedUnionSafety(key)) |cached| return cached;
+        }
+    }
+    const safety = try analyser.runtimeSafetyAtDeclaration(source, null);
+    if (cache_key) |key| try analyser.store.putCachedUnionSafety(key, safety);
+    return safety;
 }
 
 pub fn captureSourceUnionSafety(analyser: *Analyser, source: NodeWithHandle, ty: Type) Error!void {

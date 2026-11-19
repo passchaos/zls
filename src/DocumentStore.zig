@@ -60,6 +60,9 @@ union_alignment_cache: std.HashMapUnmanaged(StringListCacheKey, []const u16, Str
 generated_field_cache: std.AutoHashMapUnmanaged(u32, []const analysis.GeneratedField) = .empty,
 /// Rendered field details for generated containers, keyed by type index.
 generated_detail_cache: std.AutoHashMapUnmanaged(u32, CachedGeneratedDetails) = .empty,
+/// Runtime-safety verdicts for union declarations. The value is optional
+/// because resolution can fail to determine the build mode.
+union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
 /// Syntax-only verdict on whether a function body needs comptime evaluation.
 needs_evaluation_cache: std.HashMapUnmanaged(StringListCacheKey, bool, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
@@ -82,6 +85,9 @@ pub const StringListCacheKey = struct {
     source_ptr: usize,
     source_len: usize,
     source_hash: u64,
+    /// Additional context that changes the cached value, such as a builtin
+    /// module's bytes.
+    extra: u64 = 0,
 
     pub const Context = struct {
         pub fn hash(_: Context, key: StringListCacheKey) u64 {
@@ -91,12 +97,13 @@ pub const StringListCacheKey = struct {
             std.hash.autoHash(&hasher, key.source_ptr);
             std.hash.autoHash(&hasher, key.source_len);
             std.hash.autoHash(&hasher, key.source_hash);
+            std.hash.autoHash(&hasher, key.extra);
             return hasher.final();
         }
 
         pub fn eql(_: Context, a: StringListCacheKey, b: StringListCacheKey) bool {
             return a.uri_hash == b.uri_hash and a.node == b.node and a.source_ptr == b.source_ptr and
-                a.source_len == b.source_len and a.source_hash == b.source_hash;
+                a.source_len == b.source_len and a.source_hash == b.source_hash and a.extra == b.extra;
         }
     };
 };
@@ -1007,6 +1014,7 @@ pub fn deinit(self: *DocumentStore) void {
     self.generated_field_cache.deinit(self.allocator);
     self.clearGeneratedDetailCacheLocked();
     self.generated_detail_cache.deinit(self.allocator);
+    self.union_safety_cache.deinit(self.allocator);
     self.needs_evaluation_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
@@ -1194,6 +1202,20 @@ fn clearGeneratedDetailCacheLocked(self: *DocumentStore) void {
         self.allocator.free(value.sort_starts);
     }
     self.generated_detail_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedUnionSafety(self: *DocumentStore, key: StringListCacheKey) ??bool {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.union_safety_cache.get(key);
+}
+
+pub fn putCachedUnionSafety(self: *DocumentStore, key: StringListCacheKey, value: ?bool) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.union_safety_cache.count() >= string_list_cache_limit)
+        self.union_safety_cache.clearRetainingCapacity();
+    try self.union_safety_cache.put(self.allocator, key, value);
 }
 
 pub fn getCachedNeedsEvaluation(self: *DocumentStore, key: StringListCacheKey) ?bool {
