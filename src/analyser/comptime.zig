@@ -4001,7 +4001,7 @@ pub const Interpreter = struct {
     /// Evaluate a plain number literal directly in the destination integer or
     /// float type. Returns null for other expressions so callers keep the
     /// general result-location path.
-    fn literalValueWithType(self: *Interpreter, handle: *Handle, node: Ast.Node.Index, destination: Type) Error!?Type {
+    inline fn literalValueWithType(self: *Interpreter, handle: *Handle, node: Ast.Node.Index, destination: Type) Error!?Type {
         // Wide bodies repeat the same literal in a row; answer the common case
         // here so the resolver call stays on the cold path.
         const tree = &handle.tree;
