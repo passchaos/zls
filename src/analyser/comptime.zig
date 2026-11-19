@@ -830,6 +830,7 @@ pub const Interpreter = struct {
     /// Consecutive compound assignments target the same aggregate type.
     last_compound_operand: ?struct { destination: InternPool.Index, operand: ?Type } = null,
     last_vector_operand_check: ?struct { type_index: InternPool.Index, is_vector: bool } = null,
+    scope_at: ?ScopeAt = null,
     budget: *Budget,
     return_type: ?Type = null,
     interpreting_function: bool = false,
@@ -4636,6 +4637,54 @@ pub const Interpreter = struct {
         try self.bindings.put(self.analyser.arena, .{ .handle = handle, .token = token }, value);
     }
 
+    /// The innermost scope and its document for a source index. The answer
+    /// stays valid until the next child scope starts, so a loop body resolves
+    /// it once instead of walking the scope tree for every statement.
+    const ScopeAt = struct {
+        handle: *Handle,
+        document_scope: *const Analyser.DocumentScope,
+        scope: Analyser.Scope.Index,
+        start: usize,
+        end: usize,
+    };
+
+    fn scopeAt(self: *Interpreter, handle: *Handle, source_index: usize) Error!struct {
+        document_scope: *const Analyser.DocumentScope,
+        scope: Analyser.Scope.Index,
+    } {
+        if (self.scope_at) |cached| {
+            if (cached.handle == handle and
+                source_index >= cached.start and source_index < cached.end)
+                return .{ .document_scope = cached.document_scope, .scope = cached.scope };
+        }
+        const document_scope = try handle.getDocumentScope();
+        const scope = Analyser.innermostScopeAtIndex(document_scope, source_index);
+        const scope_loc = document_scope.getScopeLoc(scope);
+        var end: usize = scope_loc.end;
+        const children = document_scope.getScopeChildScopesConst(scope);
+        const scope_locs = document_scope.scopes.items(.loc);
+        // Children are sorted by start; the first one starting after this
+        // index bounds the range where this answer remains innermost.
+        var low: usize = 0;
+        var high: usize = children.len;
+        while (low < high) {
+            const mid = low + (high - low) / 2;
+            if (scope_locs[@intFromEnum(children[mid])].start <= source_index)
+                low = mid + 1
+            else
+                high = mid;
+        }
+        if (low < children.len) end = @min(end, scope_locs[@intFromEnum(children[low])].start);
+        self.scope_at = .{
+            .handle = handle,
+            .document_scope = document_scope,
+            .scope = scope,
+            .start = source_index,
+            .end = end,
+        };
+        return .{ .document_scope = document_scope, .scope = scope };
+    }
+
     pub fn cell(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?*Value.Cell {
         if (self.cells.count() == 0) return null;
         const tree = &handle.tree;
@@ -4643,14 +4692,13 @@ pub const Interpreter = struct {
         const token = tree.nodeMainToken(node);
         const name = offsets.identifierTokenToNameSlice(tree, token);
         const source_index = tree.tokenStart(token);
-        const document_scope = try handle.getDocumentScope();
-        const scope = Analyser.innermostScopeAtIndex(document_scope, source_index);
-        const key: CellDeclarationKey = .{ .handle = handle, .scope = scope, .name = name };
+        const scope_info = try self.scopeAt(handle, source_index);
+        const key: CellDeclarationKey = .{ .handle = handle, .scope = scope_info.scope, .name = name };
         const decl = (if (self.cell_declarations.get(key)) |cached| cached else cached: {
             const found = try self.analyser.lookupSymbolGlobalFromScope(
                 handle,
-                document_scope,
-                scope,
+                scope_info.document_scope,
+                scope_info.scope,
                 name,
                 source_index,
             );
