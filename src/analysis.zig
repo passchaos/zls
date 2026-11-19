@@ -55,6 +55,9 @@ comptime_int_coercions: std.AutoHashMapUnmanaged(u64, ?InternPool.Index) = .empt
 number_literal_values: std.StringHashMapUnmanaged(Type) = .empty,
 /// Literal values already coerced to a destination type.
 literal_type_values: std.HashMapUnmanaged(LiteralTypeKey, Type, LiteralTypeKey.Context, 80) = .empty,
+/// The last literal coerced to a destination type. Wide bodies repeat the
+/// same literal text in a row.
+last_literal_type: ?struct { destination: InternPool.Index, text: []const u8, result: Type } = null,
 /// Narrow integer arithmetic repeats when wide generated code applies the
 /// same update to every field.
 integer_binary_results: std.AutoHashMapUnmanaged(IntegerBinaryKey, ?Type) = .empty,
@@ -7475,8 +7478,17 @@ pub fn resolveLiteralWithType(
         else => return null,
     }
     const text = offsets.tokenToSlice(tree, tree.nodeMainToken(node));
+    // Wide bodies repeat the same literal text and destination in a row, so
+    // the previous answer usually applies without hashing the key.
+    if (analyser.last_literal_type) |last| {
+        if (last.destination == destination_index and std.mem.eql(u8, last.text, text))
+            return last.result;
+    }
     const key: LiteralTypeKey = .{ .destination = destination_index, .text = text };
-    if (analyser.literal_type_values.get(key)) |cached| return cached;
+    if (analyser.literal_type_values.get(key)) |cached| {
+        analyser.last_literal_type = .{ .destination = destination_index, .text = text, .result = cached };
+        return cached;
+    }
     const old_numbers = analyser.resolve_number_literal_values;
     analyser.resolve_number_literal_values = true;
     defer analyser.resolve_number_literal_values = old_numbers;
@@ -7484,6 +7496,7 @@ pub fn resolveLiteralWithType(
     const coerced = try analyser.coerceComptimeIPValue(destination_index, literal) orelse return null;
     const result = Type.fromIP(analyser, destination_index, coerced);
     try analyser.literal_type_values.put(analyser.gpa, key, result);
+    analyser.last_literal_type = .{ .destination = destination_index, .text = text, .result = result };
     return result;
 }
 
