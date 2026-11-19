@@ -65,7 +65,7 @@ generated_detail_cache: std.AutoHashMapUnmanaged(u32, CachedGeneratedDetails) = 
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
 /// Interned return types of type functions, valid for one analysis
 /// generation. The value lives in the intern pool.
-type_function_result_cache: std.HashMapUnmanaged(StringListCacheKey, analysis.Type, StringListCacheKey.Context, 80) = .empty,
+type_function_result_cache: std.HashMapUnmanaged(StringListCacheKey, CachedTypeFunctionResult, StringListCacheKey.Context, 80) = .empty,
 /// Syntax-only verdict on whether a function body needs comptime evaluation.
 needs_evaluation_cache: std.HashMapUnmanaged(StringListCacheKey, bool, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
@@ -143,6 +143,14 @@ pub const CachedGeneratedDetails = struct {
     sort_bytes: []const u8,
     /// `sort_starts[index]..sort_starts[index + 1]` slices `sort_bytes`.
     sort_starts: []const usize,
+};
+
+/// Cached type-function result plus the per-request state a generated
+/// container needs when the creation is skipped.
+pub const CachedTypeFunctionResult = struct {
+    result: analysis.Type,
+    union_safety: ?bool = null,
+    has_union_safety: bool = false,
 };
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.
@@ -1258,13 +1266,13 @@ pub fn getAnalysisGeneration(self: *DocumentStore) u32 {
     return self.analysis_generation.load(.monotonic);
 }
 
-pub fn getCachedTypeFunctionResult(self: *DocumentStore, key: StringListCacheKey) ?analysis.Type {
+pub fn getCachedTypeFunctionResult(self: *DocumentStore, key: StringListCacheKey) ?CachedTypeFunctionResult {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     return self.type_function_result_cache.get(key);
 }
 
-pub fn putCachedTypeFunctionResult(self: *DocumentStore, key: StringListCacheKey, value: analysis.Type) std.mem.Allocator.Error!void {
+pub fn putCachedTypeFunctionResult(self: *DocumentStore, key: StringListCacheKey, value: CachedTypeFunctionResult) std.mem.Allocator.Error!void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     if (self.type_function_result_cache.count() >= string_list_cache_limit)
