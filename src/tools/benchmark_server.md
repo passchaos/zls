@@ -689,3 +689,13 @@ completion minima measured 221.3 us and 221.9 us before and 188.0 us and
 before and 186.0 us and 189.3 us after; the union completion minima measured
 251.8 us before and 219.4 us after; the generated `@Struct` workload minima
 measured 379.2 us before and 360.9 us after.
+
+Wide dot completions inserted every field into the completion label index
+even though the index was only queried when the caller needed to overwrite
+or merge items. When the completion list is empty and the labels are unique,
+items are now appended without indexing; the index is rebuilt on demand and
+deduplicates in place with the same merge rules. The 2048-field constructor
+field completion minima measured 187.8 us, 187.5 us, and 187.4 us before and
+168.5 us, 168.1 us, and 168.1 us after; the union completion minima measured
+219.1 us before and 195.5 us after. The global, generated `@Struct`, and
+source-struct workloads stayed within run-to-run variation.
