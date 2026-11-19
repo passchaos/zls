@@ -109,6 +109,9 @@ pub const CachedTupleTypes = struct {
     /// Persistent pointers into `values`.
     types: []const *const analysis.Type,
     values: []analysis.Type,
+    /// Hash of the interned type indexes, reused by generated-container
+    /// identity hashing.
+    hash: u64 = 0,
 };
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.

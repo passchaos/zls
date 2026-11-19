@@ -170,6 +170,8 @@ const GeneratedContainerIdentity = struct {
     /// rehashing every name string.
     interned_names: ?[]const InternPool.String = null,
     types: []const *const Type = &.{},
+    /// Precomputed hash of `types` when the array is cached persistently.
+    types_hash: ?u64 = null,
     alignments: []const u16 = &.{},
     defaults: []const ?Type = &.{},
     comptime_fields: []const bool = &.{},
@@ -194,30 +196,35 @@ const GeneratedContainerIdentity = struct {
                 std.hash.autoHash(&hasher, name.len);
                 hasher.update(name);
             }
-            // Wide field-type lists are almost always interned type values.
-            // Feed their indexes to the hasher in blocks instead of calling
-            // `autoHash` once per element; the byte stream is identical.
-            var type_bytes: [128]u8 = undefined;
-            var type_len: usize = 0;
-            for (key.types) |ty| {
-                if (ty.data == .ip_index and ty.is_type_val) {
-                    if (ty.data.ip_index.index) |index| {
-                        if (type_len + @sizeOf(InternPool.Index) > type_bytes.len) {
+            if (key.types_hash) |types_hash| {
+                std.hash.autoHash(&hasher, types_hash);
+            } else {
+                // Wide field-type lists are almost always interned type
+                // values. Feed their indexes to the hasher in blocks instead
+                // of calling `autoHash` once per element; the byte stream is
+                // identical.
+                var type_bytes: [128]u8 = undefined;
+                var type_len: usize = 0;
+                for (key.types) |ty| {
+                    if (ty.data == .ip_index and ty.is_type_val) {
+                        if (ty.data.ip_index.index) |index| {
+                            if (type_len + @sizeOf(InternPool.Index) > type_bytes.len) {
+                                hasher.update(type_bytes[0..type_len]);
+                                type_len = 0;
+                            }
+                            @memcpy(type_bytes[type_len..][0..@sizeOf(InternPool.Index)], std.mem.asBytes(&index));
+                            type_len += @sizeOf(InternPool.Index);
+                        }
+                    } else {
+                        if (type_len != 0) {
                             hasher.update(type_bytes[0..type_len]);
                             type_len = 0;
                         }
-                        @memcpy(type_bytes[type_len..][0..@sizeOf(InternPool.Index)], std.mem.asBytes(&index));
-                        type_len += @sizeOf(InternPool.Index);
+                        ty.hashWithHasher(&hasher);
                     }
-                } else {
-                    if (type_len != 0) {
-                        hasher.update(type_bytes[0..type_len]);
-                        type_len = 0;
-                    }
-                    ty.hashWithHasher(&hasher);
                 }
+                if (type_len != 0) hasher.update(type_bytes[0..type_len]);
             }
-            if (type_len != 0) hasher.update(type_bytes[0..type_len]);
             hasher.update(std.mem.sliceAsBytes(key.alignments));
             for (key.defaults) |value| {
                 std.hash.autoHash(&hasher, value != null);
@@ -9501,11 +9508,17 @@ pub fn resolveComptimePointerTypeValue(
     return analyser.createComptimePointerType(flags, child, sentinel_value);
 }
 
+pub const TupleTypeElements = struct {
+    types: []const *const Type,
+    /// Hash of the packed interned type indexes, set when `types` is cached.
+    hash: ?u64 = null,
+};
+
 fn resolveSyntacticTupleElements(
     analyser: *Analyser,
     literal_options: ResolveOptions,
     elements: []const Ast.Node.Index,
-) Error!?[]const *const Type {
+) Error!?TupleTypeElements {
     const handle = literal_options.node_handle.handle;
     const tree = &handle.tree;
     // Without generic bindings or an enclosing container the resolved types
@@ -9525,7 +9538,7 @@ fn resolveSyntacticTupleElements(
             .source_hash = sourceHash(analyser, handle),
         };
         cache_key = key;
-        if (analyser.store.getCachedTupleTypes(key)) |cached| return cached.types;
+        if (analyser.store.getCachedTupleTypes(key)) |cached| return .{ .types = cached.types, .hash = cached.hash };
     }
     const element_types = try allocUninitialized(*const Type, analyser.arena, elements.len);
     // Sibling elements share one lexical scope, so repeated identifier texts
@@ -9591,25 +9604,47 @@ fn resolveSyntacticTupleElements(
             }
         };
         if (cacheable) {
-            const values = analyser.gpa.alloc(Type, element_types.len) catch return element_types;
+            const values = analyser.gpa.alloc(Type, element_types.len) catch return .{ .types = element_types };
             const pointers = analyser.gpa.alloc(*const Type, element_types.len) catch {
                 analyser.gpa.free(values);
-                return element_types;
+                return .{ .types = element_types };
             };
             for (element_types, values, pointers) |ty, *value, *pointer| {
                 value.* = ty.*;
                 pointer.* = value;
             }
+            const hash = hashTupleTypeElements(element_types);
             analyser.store.putCachedTupleTypes(key, .{
                 .types = pointers,
                 .values = values,
+                .hash = hash,
             }) catch {
                 analyser.gpa.free(values);
                 analyser.gpa.free(pointers);
             };
+            return .{ .types = pointers, .hash = hash };
         }
     }
-    return element_types;
+    return .{ .types = element_types };
+}
+
+/// Hash of the interned type indexes in a wide type list. Mirrors the byte
+/// stream the generated-container identity hasher uses for the same values.
+fn hashTupleTypeElements(types: []const *const Type) u64 {
+    var hasher: std.hash.Wyhash = .init(0);
+    var buffer: [128]u8 = undefined;
+    var length: usize = 0;
+    for (types) |ty| {
+        const index = ty.data.ip_index.index orelse continue;
+        if (length + @sizeOf(InternPool.Index) > buffer.len) {
+            hasher.update(buffer[0..length]);
+            length = 0;
+        }
+        @memcpy(buffer[length..][0..@sizeOf(InternPool.Index)], std.mem.asBytes(&index));
+        length += @sizeOf(InternPool.Index);
+    }
+    if (length != 0) hasher.update(buffer[0..length]);
+    return hasher.final();
 }
 
 fn resolveSyntacticTupleType(
@@ -9617,7 +9652,7 @@ fn resolveSyntacticTupleType(
     literal_options: ResolveOptions,
     elements: []const Ast.Node.Index,
 ) Error!?Type {
-    const element_types = try resolveSyntacticTupleElements(analyser, literal_options, elements) orelse return null;
+    const element_types = (try resolveSyntacticTupleElements(analyser, literal_options, elements) orelse return null).types;
     const values = try analyser.arena.alloc(Type, element_types.len);
     for (element_types, values) |element_type, *value| value.* = element_type.*;
     return try Type.createTupleType(analyser, values);
@@ -9628,7 +9663,7 @@ fn resolveSyntacticTupleType(
 fn resolveTupleTypeElements(
     analyser: *Analyser,
     options: ResolveOptions,
-) Error!?[]const *const Type {
+) Error!?TupleTypeElements {
     const initializer_options = try analyser.resolveConstInitializer(options);
     if (initializer_options) |literal_options| {
         var literal_buffer: [2]Ast.Node.Index = undefined;
@@ -9640,7 +9675,7 @@ fn resolveTupleTypeElements(
     const element_types = try comptimeTupleTypeElements(analyser, tuple_type) orelse return null;
     const pointers = try analyser.arena.alloc(*const Type, element_types.len);
     for (element_types, pointers) |*element_type, *pointer| pointer.* = element_type;
-    return pointers;
+    return .{ .types = pointers };
 }
 
 fn resolveTupleTypeConstructor(
@@ -10321,11 +10356,11 @@ fn resolveStructTypeConstructor(
         .node_handle = .of(params[3], handle),
         .container_type = container_type,
     }) orelse return null;
-    if (names.len != resolved_types.len) return null;
+    if (names.len != resolved_types.types.len) return null;
     const attributes = try analyser.resolveStructFieldAttributes(.{
         .node_handle = .of(params[4], handle),
         .container_type = container_type,
-    }, resolved_types) orelse return null;
+    }, resolved_types.types) orelse return null;
     const name_sequence = if (names_literal.value) |value|
         try comptime_eval.Value.sequenceAlloc(analyser, value)
     else
@@ -10339,12 +10374,13 @@ fn resolveStructTypeConstructor(
         layout,
         backing_type,
         names,
-        resolved_types,
+        resolved_types.types,
         attributes.alignments,
         attributes.defaults,
         attributes.comptime_fields,
         name_values,
         names_literal.interned,
+        resolved_types.hash,
     );
 }
 
@@ -10360,6 +10396,7 @@ fn createComptimeStructType(
     comptime_fields: []const bool,
     name_values: ?[]const Type,
     interned_names: ?[]const InternPool.String,
+    types_hash: ?u64,
 ) Error!?Type {
     if (names.len != resolved_types.len or names.len != alignments.len) return null;
     if (comptime_fields.len != names.len) return null;
@@ -10384,6 +10421,7 @@ fn createComptimeStructType(
         .names = names,
         .interned_names = interned,
         .types = resolved_types,
+        .types_hash = types_hash,
         .alignments = alignments,
         .defaults = if (defaults) |values| values else &.{},
         .comptime_fields = comptime_fields,
@@ -10537,6 +10575,7 @@ pub fn resolveComptimeStructTypeValue(
         attributes.comptime_fields,
         name_items,
         null,
+        null,
     );
 }
 
@@ -10612,7 +10651,7 @@ fn resolveUnionTypeConstructor(
         .node_handle = .of(params[3], handle),
         .container_type = container_type,
     }) orelse return null;
-    if (names.len != field_types.len) return null;
+    if (names.len != field_types.types.len) return null;
     const alignments = try analyser.resolveUnionFieldAlignments(.{
         .node_handle = .of(params[4], handle),
         .container_type = container_type,
@@ -10625,7 +10664,7 @@ fn resolveUnionTypeConstructor(
         if (sequence.elements_valid) sequence.backing[sequence.offset..][0..sequence.len] else null
     else
         null;
-    return analyser.createComptimeUnionType(source, layout, tag_type, null, backing_int_ty, names, field_types, alignments, name_values, names_literal.interned);
+    return analyser.createComptimeUnionType(source, layout, tag_type, null, backing_int_ty, names, field_types.types, alignments, name_values, names_literal.interned, field_types.hash);
 }
 
 fn createComptimeUnionType(
@@ -10640,6 +10679,7 @@ fn createComptimeUnionType(
     alignments: []const u16,
     name_values: ?[]const Type,
     interned_names: ?[]const InternPool.String,
+    types_hash: ?u64,
 ) Error!?Type {
     if (names.len != field_types.len or names.len != alignments.len) return null;
     if (interned_names) |indices| if (indices.len != names.len) return null;
@@ -10652,6 +10692,7 @@ fn createComptimeUnionType(
         .names = names,
         .interned_names = interned,
         .types = field_types,
+        .types_hash = types_hash,
         .alignments = alignments,
         .field_sources = try analyser.generatedFieldSources(name_values),
     };
@@ -10860,6 +10901,7 @@ pub fn resolveComptimeUnionTypeValue(
         field_types,
         alignments,
         name_items,
+        null,
         null,
     ) orelse return null;
     if (layout == .auto and argument_type != null and argument_type.?.ipIndex() == null)
