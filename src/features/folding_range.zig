@@ -163,9 +163,13 @@ fn addLineCommentRangesInTrivia(builder: *Builder, trivia_start: usize, trivia_e
     var group_start: ?usize = null;
     var group_end: usize = 0;
     var search_index = trivia_start;
-    var line_start = if (std.mem.findLast(u8, source[0..trivia_start], "\n")) |newline| newline + 1 else 0;
+    // Most trivia ranges contain no comments; find the line start only once a
+    // comment is found so adjacent tokens do not rescan the whole prefix.
+    var line_start: ?usize = null;
 
     while (std.mem.findPos(u8, source[0..trivia_end], search_index, "//")) |comment_start| {
+        if (line_start == null)
+            line_start = if (std.mem.findLast(u8, source[0..comment_start], "\n")) |newline| newline + 1 else 0;
         if (std.mem.findLast(u8, source[search_index..comment_start], "\n")) |newline| {
             line_start = search_index + newline + 1;
         }
@@ -174,7 +178,7 @@ fn addLineCommentRangesInTrivia(builder: *Builder, trivia_start: usize, trivia_e
             line_end_with_cr - 1
         else
             line_end_with_cr;
-        const is_full_line = std.mem.trim(u8, source[line_start..comment_start], " \t\r").len == 0;
+        const is_full_line = std.mem.trim(u8, source[line_start.?..comment_start], " \t\r").len == 0;
         const is_foldable = is_full_line and
             !isDocumentComment(source, comment_start, comment_end) and
             !isRegionComment(source, comment_start, comment_end);
