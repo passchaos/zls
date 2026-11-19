@@ -3934,6 +3934,21 @@ pub const Interpreter = struct {
     /// float type. Returns null for other expressions so callers keep the
     /// general result-location path.
     fn literalValueWithType(self: *Interpreter, handle: *Handle, node: Ast.Node.Index, destination: Type) Error!?Type {
+        // Wide bodies repeat the same literal in a row; answer the common case
+        // here so the resolver call stays on the cold path.
+        const tree = &handle.tree;
+        if (tree.nodeTag(node) == .number_literal) {
+            const destination_index = switch (destination.data) {
+                .ip_index => |payload| payload.index,
+                else => null,
+            };
+            if (destination_index) |index| {
+                const text = offsets.tokenToSlice(tree, tree.nodeMainToken(node));
+                if (self.analyser.last_literal_type) |last| {
+                    if (last.destination == index and std.mem.eql(u8, last.text, text)) return last.result;
+                }
+            }
+        }
         return self.analyser.resolveLiteralWithType(handle, node, destination);
     }
 
