@@ -485,3 +485,10 @@ before and 608.1 us and 599.0 us after; the global completion over the same
 source measured 1275.5 us and 1289.3 us before and 1170.4 us and 1184.1 us
 after. The generated `@Struct` and 512-field workloads stayed within
 run-to-run variation.
+
+Wide struct and union completions also formatted each field's type for the
+item detail, even when thousands of fields share one type. Each run of equal
+types is now formatted once and reused. The 2048-field constructor field
+completion measured 604.3 us and 605.8 us before and 589.2 us and 591.9 us
+after; the generated `@Struct` and global completion workloads stayed within
+run-to-run variation.
