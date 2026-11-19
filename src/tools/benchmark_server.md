@@ -439,3 +439,12 @@ it because the poison happens in `Allocator.alloc` after the vtable call, and
 storing items behind pointers would force a copy when the response is
 assembled. Removing it needs a custom item container or a build that does not
 poison undefined memory.
+
+The completion item buffer is now grown without the allocator's poison pass:
+`Completions` keeps items in insertion order and maps labels to their index,
+so the response still sees one contiguous slice while the large buffer is
+never zeroed. The 2048-field constructor field completion measured 1051.3 us
+and 1050.4 us before and 692.5 us and 693.8 us after; the global completion
+over the same source measured 1590.2 us and 1542.0 us before and 1546.8 us
+and 1530.1 us after. The 512-field source-struct workload measured 295.6 us
+and 293.9 us before and 292.7 us and 290.8 us after.
