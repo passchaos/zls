@@ -3054,6 +3054,10 @@ pub fn resolveDerefBinding(analyser: *Analyser, pointer: Type) error{OutOfMemory
             .pointee => |pointee| {
                 const pointer_instance = try comptime_value.ty.instanceUnchecked(analyser);
                 const child = try analyser.resolveDerefType(pointer_instance) orelse return null;
+                // A function value keeps its declaration node even when the
+                // pointer's pointee type is an anonymous prototype; prefer it
+                // so a call through the pointer can run the body.
+                if (pointee.value.isFunc() and child.isFunc()) return .{ .type = pointee.value, .is_const = true };
                 const child_type = try child.typeOf(analyser);
                 if ((try pointee.value.typeOf(analyser)).eql(child_type)) return .{ .type = pointee.value, .is_const = true };
                 const destination_size = analyser.resolveTypeByteSize(child_type) orelse return .{ .type = child, .is_const = true };
