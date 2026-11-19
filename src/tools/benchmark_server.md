@@ -261,3 +261,12 @@ and copies directly. The 512-field workload measured 599.5 us and 587.3 us
 before and 577.3 us and 567.1 us after; the 2048-field generated `@Struct`
 workload measured 952.6 us and 954.7 us before and 897.9 us and 862.4 us
 after.
+
+Evaluated expression results embedded an optional capture target, whose
+pointee snapshot is about 680 bytes. Every `statement` call returned that
+structure by value, so each statement moved about 856 bytes. The capture
+target is now stored in the arena and the result holds a pointer, shrinking
+the value to about 176 bytes. The 512-field workload measured 580.9 us and
+583.9 us before and 562.0 us and 565.5 us after; the 2048-field generated
+`@Struct` workload measured 866.4 us and 902.6 us before and 843.5 us and
+862.9 us after.
