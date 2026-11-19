@@ -341,3 +341,18 @@ when metadata exists but the position check failed. The 512-field workload
 measured 409.3 us and 405.0 us before and 389.4 us and 388.0 us after; the
 2048-field generated `@Struct` workload measured 760.6 us and 764.4 us before
 and 755.8 us and 753.6 us after.
+
+Write helpers also took the destination type by value, copying about 150
+bytes per call. The destination now stays a pointer, and tuple field accesses
+test the stored value's type in place. The 512-field workload measured 378.7
+us and 379.1 us before and 366.5 us and 366.9 us after; the 2048-field
+generated `@Struct` workload measured 746.9 us and 749.7 us before and 735.3
+us and 740.0 us after.
+
+Compound assignments passed both operands through `internVectorOperand` and
+the general binary resolver on every write, copying the operand types each
+time, although consecutive statements repeat the same interned operands. The
+interpreter now remembers the last (operation, left, right) result before any
+operand copy. The 512-field workload measured 368.0 us and 367.3 us before and
+330.1 us and 330.0 us after; the 2048-field generated `@Struct` workload
+measured 751.0 us and 746.3 us before and 713.0 us and 710.6 us after.
