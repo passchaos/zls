@@ -8052,6 +8052,9 @@ pub const Interpreter = struct {
         const analyser = self.analyser;
         const function = try analyser.resolveFuncProtoOfCallable(callable) orelse return .unknown;
         const info = function.data.function;
+        // A function value coerced to an anonymous function-pointer type keeps
+        // only the proto node, so a call through that pointer cannot run the
+        // declaration body and resolves to unknown.
         if (info.parameters.len != arguments.len() or info.handle.tree.nodeTag(info.fn_node) != .fn_decl) return .unknown;
         const is_mem_eql = info.parameters.len == 3 and
             if (info.name) |name| std.mem.eql(u8, name, "eql") and
