@@ -53,6 +53,8 @@ string_list_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStringList, St
 struct_attribute_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStructAttributes, StringListCacheKey.Context, 80) = .empty,
 /// Resolved field type lists for wide type tuples.
 tuple_type_cache: std.HashMapUnmanaged(StringListCacheKey, CachedTupleTypes, StringListCacheKey.Context, 80) = .empty,
+/// Resolved field alignment lists for wide union attribute tuples.
+union_alignment_cache: std.HashMapUnmanaged(StringListCacheKey, []const u16, StringListCacheKey.Context, 80) = .empty,
 /// Syntax-only verdict on whether a function body needs comptime evaluation.
 needs_evaluation_cache: std.HashMapUnmanaged(StringListCacheKey, bool, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
@@ -949,6 +951,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.struct_attribute_cache.deinit(self.allocator);
     self.clearTupleTypeCacheLocked();
     self.tuple_type_cache.deinit(self.allocator);
+    self.clearUnionAlignmentCacheLocked();
+    self.union_alignment_cache.deinit(self.allocator);
     self.needs_evaluation_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
@@ -1059,6 +1063,28 @@ fn clearTupleTypeCacheLocked(self: *DocumentStore) void {
         self.allocator.free(value.values);
     }
     self.tuple_type_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedUnionAlignments(self: *DocumentStore, key: StringListCacheKey) ?[]const u16 {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.union_alignment_cache.get(key);
+}
+
+/// Cache a resolved wide union alignment list. The store owns the array.
+pub fn putCachedUnionAlignments(self: *DocumentStore, key: StringListCacheKey, value: []const u16) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.union_alignment_cache.count() >= string_list_cache_limit) self.clearUnionAlignmentCacheLocked();
+    const gop = try self.union_alignment_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) self.allocator.free(gop.value_ptr.*);
+    gop.value_ptr.* = value;
+}
+
+fn clearUnionAlignmentCacheLocked(self: *DocumentStore) void {
+    var it = self.union_alignment_cache.valueIterator();
+    while (it.next()) |value| self.allocator.free(value.*);
+    self.union_alignment_cache.clearRetainingCapacity();
 }
 
 pub fn getCachedNeedsEvaluation(self: *DocumentStore, key: StringListCacheKey) ?bool {

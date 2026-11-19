@@ -10591,6 +10591,25 @@ fn resolveUnionFieldAlignments(
     const elements = anonymousSequenceLiteralElements(literal_options.node_handle, &literal_buffer) orelse return null;
     if (elements.len != expected_len) return null;
 
+    // Wide attribute lists resolve only from the source when there are no
+    // generic bindings, so the alignment list can be reused across requests.
+    const use_cache = elements.len >= string_list_cache_threshold and
+        literal_options.container_type == null and
+        (analyser.generic_bindings == null or analyser.generic_bindings.?.count() == 0);
+    var cache_key: ?DocumentStore.StringListCacheKey = null;
+    if (use_cache) {
+        const source = tree.source;
+        const key: DocumentStore.StringListCacheKey = .{
+            .uri_hash = handle.uri.hash(),
+            .node = @intFromEnum(literal_options.node_handle.node),
+            .source_ptr = @intFromPtr(source.ptr),
+            .source_len = source.len,
+            .source_hash = sourceHash(analyser, handle),
+        };
+        cache_key = key;
+        if (analyser.store.getCachedUnionAlignments(key)) |cached| return cached;
+    }
+
     const alignments = try analyser.arena.alloc(u16, expected_len);
     @memset(alignments, 0);
     for (elements, alignments) |element, *alignment| {
@@ -10612,6 +10631,13 @@ fn resolveUnionFieldAlignments(
             alignment.* = try analyser.resolveIntegerLiteral(u16, field_options) orelse return null;
             if (!std.math.isPowerOfTwo(alignment.*)) return null;
         }
+    }
+    if (cache_key) |key| {
+        const stored = analyser.gpa.alloc(u16, alignments.len) catch return alignments;
+        @memcpy(stored, alignments);
+        analyser.store.putCachedUnionAlignments(key, stored) catch {
+            analyser.gpa.free(stored);
+        };
     }
     return alignments;
 }
