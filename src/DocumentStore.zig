@@ -698,7 +698,6 @@ pub const Handle = struct {
         old_handle.line_index = handle.line_index;
         handle.line_index = .{};
         handle.source_hash.value = null;
-        handle.impl.store.bumpAnalysisGeneration();
         old_handle.trigram_store = handle.trigram_store;
         handle.trigram_store = .unset;
     }
@@ -2385,6 +2384,8 @@ fn createAndStoreDocument(
         if (useDocumentAnalysisArena(text.len)) store.document_arena_backing_allocator else null,
     );
     old_handle.deinit(store.allocator);
+    // Any document change invalidates analysis results keyed by generation.
+    store.bumpAnalysisGeneration();
 
     handle_future.err = null;
     return &handle_future.handle;
