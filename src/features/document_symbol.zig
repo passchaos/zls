@@ -282,8 +282,10 @@ fn convertSymbols(
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
 
-    var symbol_buffer: std.ArrayList(types.DocumentSymbol) = .empty;
-    try symbol_buffer.ensureTotalCapacityPrecise(arena, total_symbol_count);
+    // Every symbol is written below, so reserve the exact output slice without
+    // the allocator's uninitialized fill or per-slice clears.
+    const symbol_buffer = try analysis.allocUninitialized(types.DocumentSymbol, arena, total_symbol_count);
+    var symbol_count: usize = 0;
 
     const mapping_count = std.math.mul(usize, total_symbol_count, 4) catch return error.OutOfMemory;
     if (mapping_count > std.math.maxInt(u32)) return error.OutOfMemory;
@@ -296,7 +298,8 @@ fn convertSymbols(
     const mappings = heap_mappings orelse stack_mappings[0..mapping_count];
     var mapping_index: usize = 0;
 
-    const root_document_symbols = symbol_buffer.addManyAsSliceAssumeCapacity(root_symbols.len);
+    const root_document_symbols = symbol_buffer[0..root_symbols.len];
+    symbol_count = root_symbols.len;
 
     const QueueEntry = struct { symbols: []const Symbol, outputs: []types.DocumentSymbol, output_start: usize };
     var queue: std.ArrayList(QueueEntry) = .empty;
@@ -306,8 +309,9 @@ fn convertSymbols(
     while (queue.pop()) |item| {
         for (item.symbols, item.outputs, 0..) |symbol, *document_symbol, sibling_index| {
             const symbol_children = symbol.children.items;
-            const children_start = symbol_buffer.items.len;
-            const document_symbol_children = symbol_buffer.addManyAsSliceAssumeCapacity(symbol_children.len);
+            const children_start = symbol_count;
+            const document_symbol_children = symbol_buffer[symbol_count..][0..symbol_children.len];
+            symbol_count += symbol_children.len;
             try queue.append(arena, .{
                 .symbols = symbol_children,
                 .outputs = document_symbol_children,
@@ -333,10 +337,10 @@ fn convertSymbols(
             mapping_index += 4;
         }
     }
-    std.debug.assert(symbol_buffer.items.len == total_symbol_count);
+    std.debug.assert(symbol_count == total_symbol_count);
     std.debug.assert(mapping_index == mappings.len);
 
-    writePositions(tree.source, symbol_buffer.items, mappings, encoding);
+    writePositions(tree.source, symbol_buffer, mappings, encoding);
 
     return root_document_symbols;
 }
