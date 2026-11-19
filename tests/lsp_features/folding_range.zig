@@ -574,3 +574,22 @@ fn testFoldingRange(source: []const u8, expect: []const types.FoldingRange) !voi
 
     try zls.testing.expectEqual(expect, response);
 }
+
+test "folding range cache hit matches the first response" {
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+
+    const test_uri = try ctx.addDocument(.{ .source = 
+        \\fn main() void {
+        \\    if (true) {
+        \\        const value = 1;
+        \\        _ = value;
+        \\    }
+        \\}
+    });
+
+    const params: types.FoldingRange.Params = .{ .textDocument = .{ .uri = test_uri.raw } };
+    const first = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/foldingRange", params) orelse return error.InvalidResponse;
+    const second = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/foldingRange", params) orelse return error.InvalidResponse;
+    try zls.testing.expectEqual(first, second);
+}

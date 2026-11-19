@@ -1725,7 +1725,20 @@ fn foldingRangeHandler(server: *Server, arena: std.mem.Allocator, request: types
     };
     const handle = server.document_store.getHandle(document_uri) orelse return null;
 
-    return try folding_range.generateFoldingRanges(arena, &handle.tree, server.offset_encoding);
+    const store = &server.document_store;
+    const source = handle.tree.source;
+    const cache_key: DocumentStore.StringListCacheKey = .{
+        .uri_hash = document_uri.hash(),
+        .node = 0,
+        .source_ptr = @intFromPtr(source.ptr),
+        .source_len = source.len,
+        .source_hash = handle.getSourceHash(),
+        .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) | store.getAnalysisGeneration(),
+    };
+    if (store.getCachedFoldingRanges(cache_key)) |cached| return @constCast(cached);
+    const ranges = try folding_range.generateFoldingRanges(arena, &handle.tree, server.offset_encoding);
+    store.putCachedFoldingRanges(cache_key, ranges) catch {};
+    return ranges;
 }
 
 fn selectionRangeHandler(server: *Server, arena: std.mem.Allocator, request: types.SelectionRange.Params) Error!?[]types.SelectionRange {
