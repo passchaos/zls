@@ -216,7 +216,11 @@ const GeneratedContainerIdentity = struct {
                 a.names.len != b.names.len or a.types.len != b.types.len or
                 a.defaults.len != b.defaults.len or a.field_sources.len != b.field_sources.len) return false;
             if (a.tag) |tag| if (!tag.eql(b.tag.?)) return false;
-            for (a.names, b.names) |left, right| if (!std.mem.eql(u8, left, right)) return false;
+            // The pool interns equal names to equal indices, so comparing the
+            // index arrays is equivalent to comparing every name string.
+            if (a.interned_names != null and b.interned_names != null) {
+                if (!std.mem.eql(InternPool.String, a.interned_names.?, b.interned_names.?)) return false;
+            } else for (a.names, b.names) |left, right| if (!std.mem.eql(u8, left, right)) return false;
             for (a.types, b.types) |left, right| if (!left.*.eql(right.*)) return false;
             if (!std.mem.eql(u16, a.alignments, b.alignments) or
                 !std.mem.eql(bool, a.comptime_fields, b.comptime_fields) or
