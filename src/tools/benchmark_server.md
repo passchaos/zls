@@ -1064,3 +1064,16 @@ were validated against the field count) stayed within run-to-run variation:
 the constructor minima moved from 18.0 us and 18.1 us to 18.3 us and 18.4 us,
 while the union minima moved from 17.6 us and 17.7 us to 17.5 us and 17.6 us.
 The checks are predictable and free, so the loops keep them.
+
+Type functions that need the comptime interpreter were excluded from the
+type-function result cache, so every request re-ran bodies such as
+`@Struct`-based field tables. Interpreted results that are source containers
+are now cached too: the container's scope and its captured comptime bindings
+are stored by token, and a hit rebuilds the type with a request-local binding
+map. Only bindings interned in the pool and keyed in the function's own file
+are stored. The 512-field interpreted minima measured 197.5 us and 199.0 us
+before and 5.3 us and 5.3 us after; the 2048-field interpreted minima measured
+322.9 us and 322.7 us before and 13.6 us and 13.5 us after. The constructor,
+union, and global workloads stayed within run-to-run variation. The end-to-end
+LSP benchmark (1024 fields, asserted `items: [2]u8` on every request) measured
+34.3 us minimum and 43.2 us median, down from the previous 190.3 us minimum.
