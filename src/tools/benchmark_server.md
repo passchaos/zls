@@ -758,3 +758,12 @@ completion minima measured 106.7 us and 107.6 us before and 100.0 us and
 99.0 us after; the union completion minima measured 143.0 us and 141.9 us
 before and 135.5 us and 133.0 us after. The global and 512-field workloads
 stayed within run-to-run variation.
+
+The generated-field completion loop confirmed each item by comparing its
+label against the field name, even when `dotCompletions` had just appended one
+item per field in order. `dotCompletions` now reports that layout, so the
+loop indexes the item array directly. The 2048-field constructor field
+completion minima measured 97.3 us and 96.9 us before and 93.5 us and 93.2 us
+after; the union completion minima measured 131.8 us and 131.7 us before and
+126.5 us and 129.0 us after. The global and 512-field workloads stayed within
+run-to-run variation.
