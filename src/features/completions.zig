@@ -2095,10 +2095,26 @@ fn completionAtIndexInternal(
         .end = offsets.advancePosition(source, start_position, identifier_loc.start, identifier_loc.end, server.offset_encoding),
     };
 
+    // The edit ranges are shared by every item; validate them once instead of
+    // repeating the assertions (and the client-capability branch) per item.
+    std.debug.assert(insert_range.start.line == insert_range.end.line);
+    std.debug.assert(replace_range.start.line == replace_range.end.line);
+    std.debug.assert(offsets.orderPosition(insert_range.start, replace_range.start) == .eq);
+    std.debug.assert(insert_range.end.character <= replace_range.end.character);
+    const supports_insert_replace = server.client_capabilities.supports_completion_insert_replace_support;
+
     var sort_text_buffer: SortTextBuffer = .{ .allocator = arena };
     for (completions) |*item| {
         if (item.textEdit == null) {
-            item.textEdit = createTextEdit(&builder, .{ .newText = item.insertText orelse item.label, .insert = insert_range, .replace = replace_range });
+            const new_text = item.insertText orelse item.label;
+            item.textEdit = if (supports_insert_replace)
+                .{ .insert_replace_edit = .{
+                    .newText = new_text,
+                    .insert = insert_range,
+                    .replace = replace_range,
+                } }
+            else
+                .{ .text_edit = .{ .newText = new_text, .range = insert_range } };
         }
         item.insertText = null;
         // https://github.com/microsoft/language-server-protocol/issues/898#issuecomment-593968008
