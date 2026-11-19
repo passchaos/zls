@@ -386,3 +386,9 @@ text) case itself and only calls the resolver on a miss. The 512-field
 workload measured 290.7 us and 290.0 us before and 281.5 us and 284.0 us
 after; the 2048-field generated `@Struct` workload measured 638.0 us and
 651.1 us before and 641.5 us and 634.5 us after.
+
+Blocks without `defer` or `errdefer` still scanned every executed statement a
+second time to look for deferred expressions. The block loop now records
+whether any defer exists and skips that unwind scan entirely. The 512-field
+workload measured 282.3 us and 281.1 us before and 279.1 us and 278.8 us
+after (800-round alternating pairs under high host load).
