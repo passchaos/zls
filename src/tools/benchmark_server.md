@@ -1318,3 +1318,25 @@ to 135.1-135.4 us (about 9%). Hover (16.1-16.5 us), the 2048-field
 constructor (18.1-18.4 us), and the document symbol cache-hit path stayed
 within noise. The full suite stays at 1370/1372 with the two known failures
 and no leaks.
+
+## Paged node binding cache
+
+The resolution caches still paid to grow a hash map from empty on every
+request: a global completion inserts 844 entries, and doubling growth
+rehashes about 2040 entries in total. Sampling attributed roughly half of
+the request to that growth because the request arena keeps every replaced
+array. Node indexes are dense, so the three caches are now a paged direct
+table: a page table keyed by `(uri id, page index)` holds 512-entry pages
+that map a node index to a dense value index, and pages are materialized on
+first insert (2 KB each).
+
+Global completion on the 966-line/360-declaration file, three-way ABBA
+interleaved (baseline / packed-key hash map / paged table), 21 rounds per
+run: minima 684.7/683.6/682.8/684.3/705.6/680.8 us, 597.9/598.1/598.8/
+597.7/601.2/597.3 us, and 567.0/566.3/566.5/569.7/567.8/565.8 us (averages
+687.0, 598.5, 567.2 us). The paged table is about 17% faster than the
+original baseline and 5% faster than the packed-key hash map. A full-file
+inlay hint request moved from 135.0-135.3 us to 127.0-127.5 us. Hover
+(16.3-16.8 us) and the 2048-field constructor (18.0-18.5 us) stayed within
+noise. The full suite stays at 1370/1372 with the two known failures and no
+leaks.

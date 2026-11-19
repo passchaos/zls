@@ -48,9 +48,9 @@ resolved_callsites: std.HashMapUnmanaged(ParameterWithUri, ?Type, ParameterWithU
 /// with the node index keeps cache lookups to 8-byte keys instead of a node
 /// plus the URI string.
 uri_ids: std.HashMapUnmanaged(Uri, u32, UriIdContext, std.hash_map.default_max_load_percentage) = .empty,
-resolved_nodes: std.AutoHashMapUnmanaged(u64, ?Binding) = .empty,
-resolved_values: std.AutoHashMapUnmanaged(u64, ?Binding) = .empty,
-resolved_control_flow_values: std.AutoHashMapUnmanaged(u64, ?Binding) = .empty,
+resolved_nodes: NodeBindingCache = .{},
+resolved_values: NodeBindingCache = .{},
+resolved_control_flow_values: NodeBindingCache = .{},
 resolved_specialized_nodes: specialization_cache.Map(?Binding) = .{},
 generated_container_types: specialization_cache.Map(Type) = .{},
 /// Nominal identity depends on constructor position and concrete operands.
@@ -17187,6 +17187,49 @@ const UriIdContext = struct {
     }
 };
 
+/// Resolved bindings indexed by `(uri id, node index)`. Node indexes are
+/// dense, so a paged direct table avoids hashing and the rehash cost of a
+/// growing hash map while still only materializing pages that are touched.
+const NodeBindingCache = struct {
+    const page_bits = 9;
+    const page_len = 1 << page_bits;
+    const page_mask = page_len - 1;
+
+    /// Keyed by `(uri id, page index)`. Each page maps a node index to the
+    /// index in `values` plus one, with zero meaning "not resolved".
+    pages: std.AutoHashMapUnmanaged(u64, *[page_len]u32) = .empty,
+    values: std.ArrayListUnmanaged(?Binding) = .empty,
+
+    fn lookup(cache: *const NodeBindingCache, key: u64) ?usize {
+        const page = cache.pages.get(key >> page_bits) orelse return null;
+        const slot = page[@intCast(key & page_mask)];
+        return if (slot == 0) null else slot - 1;
+    }
+
+    fn insert(cache: *NodeBindingCache, allocator: std.mem.Allocator, key: u64) error{OutOfMemory}!usize {
+        const gop = try cache.pages.getOrPut(allocator, key >> page_bits);
+        if (!gop.found_existing) {
+            const page = try allocator.create([page_len]u32);
+            @memset(page, 0);
+            gop.value_ptr.* = page;
+        }
+        const page = gop.value_ptr.*;
+        const slot = &page[@intCast(key & page_mask)];
+        if (slot.* != 0) return slot.* - 1;
+        const index = cache.values.items.len;
+        try cache.values.append(allocator, null);
+        slot.* = @intCast(index + 1);
+        return index;
+    }
+
+    fn deinit(cache: *NodeBindingCache, allocator: std.mem.Allocator) void {
+        var pages = cache.pages.valueIterator();
+        while (pages.next()) |page| allocator.destroy(page.*);
+        cache.pages.deinit(allocator);
+        cache.values.deinit(allocator);
+    }
+};
+
 pub fn resolveBindingOfNode(analyser: *Analyser, options: ResolveOptions) Error!?Binding {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
@@ -17319,15 +17362,14 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
     else
         &analyser.resolved_nodes;
     const cache_key = try analyser.nodeResolutionKey(node_handle.handle.uri, node_handle.node);
-    const gop = try cache.getOrPut(analyser.cache_allocator, cache_key);
-    if (gop.found_existing) return gop.value_ptr.*;
+    if (cache.lookup(cache_key)) |index| return cache.values.items[index];
 
     // we insert null before resolving the type so that a recursive definition doesn't result in an infinite loop
-    gop.value_ptr.* = null;
+    const index = try cache.insert(analyser.cache_allocator, cache_key);
 
     const binding = try analyser.resolveBindingOfNodeUncached(options);
     if (binding != null) {
-        cache.getPtr(cache_key).?.* = binding;
+        cache.values.items[index] = binding;
     }
 
     return binding;
