@@ -286,6 +286,8 @@ pub const Handle = struct {
     document_scope_override: ?*DocumentScopeLazy = null,
     /// Line index for `tree.source` when it is shared with a cached snapshot.
     line_starts: ?[]const usize = null,
+    /// Lazily built line index of `tree.source`, owned by this handle.
+    line_index: LineIndex = .{},
     trigram_store: Lazy(TrigramStore, TrigramStoreContext) = .unset,
 
     /// private field
@@ -298,6 +300,27 @@ pub const Handle = struct {
         associated_build_file: AssociatedBuildFile.State = .init,
         associated_compilation_units: GetAssociatedCompilationUnitsResult = .unresolved,
     },
+
+    pub const LineIndex = struct {
+        mutex: std.Io.Mutex = .init,
+        value: ?[]const usize = null,
+
+        /// **Thread safe** builds the index once and shares it.
+        pub fn get(index: *LineIndex, handle: *Handle) error{OutOfMemory}![]const usize {
+            const store = handle.impl.store;
+            index.mutex.lockUncancelable(store.io);
+            defer index.mutex.unlock(store.io);
+            if (index.value) |value| return value;
+            const value = try offsets.lineStarts(store.allocator, handle.tree.source);
+            index.value = value;
+            return value;
+        }
+
+        fn deinit(index: *LineIndex, allocator: std.mem.Allocator) void {
+            if (index.value) |value| allocator.free(value);
+            index.value = null;
+        }
+    };
 
     /// Creates a short-lived handle for analysis that must not mutate document-store state.
     /// The caller owns `tree` and must deinitialize it after this handle is no longer used.
@@ -318,6 +341,7 @@ pub const Handle = struct {
 
     pub fn deinitAnalysisSnapshot(snapshot: *Handle, allocator: std.mem.Allocator) void {
         snapshot.document_scope.deinit(allocator);
+        snapshot.line_index.deinit(allocator);
         snapshot.trigram_store.deinit(allocator);
         snapshot.impl.associated_build_file.deinit(allocator);
         snapshot.impl.associated_compilation_units.deinit(allocator);
@@ -620,6 +644,8 @@ pub const Handle = struct {
 
         old_handle.document_scope = handle.document_scope;
         handle.document_scope = .unset;
+        old_handle.line_index = handle.line_index;
+        handle.line_index = .{};
         old_handle.trigram_store = handle.trigram_store;
         handle.trigram_store = .unset;
     }
@@ -770,6 +796,7 @@ pub const Handle = struct {
 
         const analysis_allocator = self.analysisAllocator(allocator);
         self.document_scope.deinit(analysis_allocator);
+        self.line_index.deinit(allocator);
         self.trigram_store.deinit(analysis_allocator);
         if (self.impl.has_tree_and_source) {
             allocator.free(self.tree.source);

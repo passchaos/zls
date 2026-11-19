@@ -1404,7 +1404,7 @@ fn completionHandler(server: *Server, arena: std.mem.Allocator, request: types.c
     const handle = server.document_store.getHandle(document_uri) orelse return null;
     if (handle.tree.mode == .zon) return null;
 
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position, server.offset_encoding);
+    const source_index = offsets.positionToIndexIndexed(try handle.line_index.get(handle), handle.tree.source, request.position, server.offset_encoding);
 
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
@@ -1422,7 +1422,7 @@ fn signatureHelpHandler(server: *Server, arena: std.mem.Allocator, request: type
     const handle = server.document_store.getHandle(document_uri) orelse return null;
     if (handle.tree.mode == .zon) return null;
 
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position, server.offset_encoding);
+    const source_index = offsets.positionToIndexIndexed(try handle.line_index.get(handle), handle.tree.source, request.position, server.offset_encoding);
 
     const markup_kind: types.MarkupKind = if (server.client_capabilities.signature_help_supports_md) .markdown else .plaintext;
 
@@ -1486,7 +1486,7 @@ fn hoverHandler(server: *Server, arena: std.mem.Allocator, request: types.Hover.
     };
     const handle = server.document_store.getHandle(document_uri) orelse return null;
     if (handle.tree.mode == .zon) return null;
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position, server.offset_encoding);
+    const source_index = offsets.positionToIndexIndexed(try handle.line_index.get(handle), handle.tree.source, request.position, server.offset_encoding);
 
     const markup_kind: types.MarkupKind = if (server.client_capabilities.hover_supports_md) .markdown else .plaintext;
 
@@ -1545,7 +1545,7 @@ fn prepareRenameHandler(server: *Server, arena: std.mem.Allocator, request: type
         else => return error.InvalidParams,
     };
     const handle = server.document_store.getHandle(document_uri) orelse return null;
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position, server.offset_encoding);
+    const source_index = offsets.positionToIndexIndexed(try handle.line_index.get(handle), handle.tree.source, request.position, server.offset_encoding);
     const name_loc = try references.prepareRenameLoc(server, arena, handle, source_index) orelse return null;
     const name = offsets.locToSlice(handle.tree.source, name_loc);
     return .{

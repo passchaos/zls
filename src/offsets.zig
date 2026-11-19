@@ -90,6 +90,21 @@ pub fn positionToIndex(text: []const u8, position: Position, encoding: Encoding)
     return line_start + getNCodeUnitByteCount(line_text, position.character, encoding);
 }
 
+/// Like `positionToIndex`, but uses a precomputed line index instead of
+/// scanning the document prefix.
+pub fn positionToIndexIndexed(
+    line_starts: []const usize,
+    text: []const u8,
+    position: Position,
+    encoding: Encoding,
+) usize {
+    if (line_starts.len == 0) return positionToIndex(text, position, encoding);
+    if (position.line >= line_starts.len) return text.len;
+    const line_start = line_starts[position.line];
+    const line_text = std.mem.sliceTo(text[line_start..], '\n');
+    return line_start + getNCodeUnitByteCount(line_text, position.character, encoding);
+}
+
 pub const orderPosition = offsets.orderPosition;
 
 pub const locLength = offsets.locLength;
