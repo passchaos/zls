@@ -70,6 +70,10 @@ pub fn handler(server: *Server, arena: std.mem.Allocator, request: types.workspa
 
         var last_index: usize = 0;
         var last_position: offsets.Position = .{ .line = 0, .character = 0 };
+        // The cached declaration line gives the line start directly; scanning
+        // back from the file start for every symbol is quadratic. Build the
+        // line index only when a cached position is actually used.
+        var line_starts: ?[]const usize = null;
 
         try symbols.ensureUnusedCapacity(arena, declarations.len);
         for (declarations) |declaration| {
@@ -102,7 +106,12 @@ pub fn handler(server: *Server, arena: std.mem.Allocator, request: types.workspa
             };
 
             const start_position: offsets.Position = if (cached_position.line) |line| blk: {
-                const line_start = if (std.mem.findScalarLast(u8, handle.tree.source[0..loc.start], '\n')) |newline| newline + 1 else 0;
+                if (line_starts == null) line_starts = try handle.getLineStarts();
+                const starts = line_starts.?;
+                const line_start = if (@as(usize, line) < starts.len and starts[line] <= loc.start)
+                    starts[line]
+                else
+                    if (std.mem.findScalarLast(u8, handle.tree.source[0..loc.start], '\n')) |newline| newline + 1 else 0;
                 break :blk offsets.advancePosition(
                     handle.tree.source,
                     .{ .line = line, .character = 0 },
