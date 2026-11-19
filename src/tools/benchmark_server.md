@@ -1002,3 +1002,10 @@ comptime, and short existing lists filter them with a linear label scan
 instead of hash inserts. The global completion minima measured 20.2 us and
 20.2 us before and 19.3 us and 19.0 us after. The constructor, union, and
 512-field workloads stayed within run-to-run variation.
+
+For error-containing sources `completionAtIndex` computed the position
+context again after the regular completion, which had already computed it
+for the same tree and cursor. The context is now computed once and passed
+into the internal completion. The 2048-field constructor minima measured
+24.7 us and 24.6 us before and 24.5 us and 24.5 us after; the global, union,
+and 512-field workloads stayed within run-to-run variation.
