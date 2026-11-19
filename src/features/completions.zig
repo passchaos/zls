@@ -18,6 +18,7 @@ const partial_calls = @import("completion_partial_call.zig");
 const recovery = @import("completion_recovery.zig");
 const member_names = @import("../analyser/member_names.zig");
 
+const InternPool = @import("../analyser/InternPool.zig");
 const version_data = @import("version_data");
 const snippets = @import("../snippets.zig");
 
@@ -264,18 +265,31 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                 payload.index orelse try builder.analyser.ip.getUnknown(payload.type),
             );
             if (builder.analyser.generatedFields(payload.type)) |fields| {
+                // Wide generated structs repeat the same field type thousands
+                // of times; format each run of equal interned types once.
+                var last_type: ?InternPool.Index = null;
+                var last_type_text: []const u8 = &.{};
                 for (fields) |field| {
                     if (builder.completions.getPtr(field.name)) |item| {
+                        const type_text = if (field.ty.ipIndex()) |type_index| blk: {
+                            if (last_type) |cached_index| {
+                                if (cached_index == type_index) break :blk last_type_text;
+                            }
+                            const text = try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true });
+                            last_type = type_index;
+                            last_type_text = text;
+                            break :blk text;
+                        } else try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true });
                         item.detail = if (field.alignment != 0)
                             try std.fmt.allocPrint(builder.arena, "{s}: align({d}) {s}", .{
                                 field.name,
                                 field.alignment,
-                                try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true }),
+                                type_text,
                             })
                         else
                             try std.fmt.allocPrint(builder.arena, "{s}: {s}", .{
                                 field.name,
-                                try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true }),
+                                type_text,
                             });
                     }
                 }
