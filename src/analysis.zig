@@ -156,6 +156,10 @@ const GeneratedContainerIdentity = struct {
     backing: InternPool.Index = .none,
     tag: ?Type = null,
     names: []const []const u8,
+    /// Canonical interning of `names`. Equal name lists intern to equal
+    /// indices in one pool, so the hash can use the indices instead of
+    /// rehashing every name string.
+    interned_names: ?[]const InternPool.String = null,
     types: []const *const Type = &.{},
     alignments: []const u16 = &.{},
     defaults: []const ?Type = &.{},
@@ -173,7 +177,10 @@ const GeneratedContainerIdentity = struct {
             std.hash.autoHash(&hasher, key.backing);
             std.hash.autoHash(&hasher, key.tag != null);
             if (key.tag) |tag| tag.hashWithHasher(&hasher);
-            for (key.names) |name| {
+            if (key.interned_names) |interned| {
+                std.hash.autoHash(&hasher, interned.len);
+                for (interned) |name| std.hash.autoHash(&hasher, name);
+            } else for (key.names) |name| {
                 std.hash.autoHash(&hasher, name.len);
                 hasher.update(name);
             }
@@ -240,6 +247,14 @@ fn generatedFieldSources(analyser: *Analyser, name_values: ?[]const Type) error{
     const sources = try allocUninitialized(?TokenWithHandle, analyser.arena, values.len);
     for (values, sources) |value, *source| source.* = if (value.data == .string_value) value.data.string_value.source else null;
     return sources;
+}
+
+/// Canonical interning of a container's field names. The identity hash uses
+/// these indices instead of rehashing every name string.
+fn internContainerNames(analyser: *Analyser, names: []const []const u8) error{OutOfMemory}![]const InternPool.String {
+    const interned = try allocUninitialized(InternPool.String, analyser.arena, names.len);
+    for (names, interned) |name, *index| index.* = try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
+    return interned;
 }
 
 const NodeSet = std.HashMapUnmanaged(NodeWithUri, void, NodeWithUri.Context, std.hash_map.default_max_load_percentage);
@@ -10136,6 +10151,7 @@ fn createComptimeStructType(
     if (comptime_fields.len != names.len) return null;
     if (defaults) |values| if (values.len != names.len) return null;
     if (interned_names) |indices| if (indices.len != names.len) return null;
+    const interned = interned_names orelse try internContainerNames(analyser, names);
     for (comptime_fields, 0..) |is_comptime, index| {
         if (!is_comptime) continue;
         if (layout != .auto) return null;
@@ -10152,6 +10168,7 @@ fn createComptimeStructType(
         .layout = layout,
         .backing = initial_backing_type,
         .names = names,
+        .interned_names = interned,
         .types = resolved_types,
         .alignments = alignments,
         .defaults = if (defaults) |values| values else &.{},
@@ -10198,9 +10215,8 @@ fn createComptimeStructType(
         var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Struct.Field) = .empty;
         errdefer fields.deinit(analyser.gpa);
         try fields.ensureTotalCapacity(analyser.gpa, names.len);
-        for (names, alignments, 0..) |name, alignment, index| {
-            const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
-            fields.putAssumeCapacityNoClobber(name_index, .{
+        for (names, alignments, 0..) |_, alignment, index| {
+            fields.putAssumeCapacityNoClobber(interned[index], .{
                 .ty = resolved_types[index].*.ipIndex() orelse .unknown_type,
                 .alignment = alignment,
                 .default_value = if (defaults) |values| if (values[index]) |value| value.ipIndex() orelse .none else .none else .none,
@@ -10412,12 +10428,14 @@ fn createComptimeUnionType(
 ) Error!?Type {
     if (names.len != field_types.len or names.len != alignments.len) return null;
     if (interned_names) |indices| if (indices.len != names.len) return null;
+    const interned = interned_names orelse try internContainerNames(analyser, names);
     const identity: GeneratedContainerIdentity = .{
         .source = source,
         .layout = layout,
         .backing = initial_backing_int_ty,
         .tag = original_tag orelse if (tag_type != .none) Type.fromIP(analyser, .type_type, tag_type) else null,
         .names = names,
+        .interned_names = interned,
         .types = field_types,
         .alignments = alignments,
         .field_sources = try analyser.generatedFieldSources(name_values),
@@ -10483,9 +10501,8 @@ fn createComptimeUnionType(
         var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Union.Field) = .empty;
         errdefer fields.deinit(analyser.gpa);
         try fields.ensureTotalCapacity(analyser.gpa, names.len);
-        for (names, field_types, alignments, 0..) |name, field_type, alignment, index| {
-            const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
-            fields.putAssumeCapacityNoClobber(name_index, .{ .ty = field_type.*.ipIndex() orelse .unknown_type, .alignment = alignment });
+        for (names, field_types, alignments, 0..) |_, field_type, alignment, index| {
+            fields.putAssumeCapacityNoClobber(interned[index], .{ .ty = field_type.*.ipIndex() orelse .unknown_type, .alignment = alignment });
         }
         union_index = try analyser.ip.createUnion(.{
             .tag_type = tag_type,
@@ -10694,10 +10711,12 @@ fn createComptimeEnumType(
 ) Error!?Type {
     if (names.len != raw_values.len) return null;
     if (interned_names) |indices| if (indices.len != names.len) return null;
+    const interned = interned_names orelse try internContainerNames(analyser, names);
     const identity: ?GeneratedContainerIdentity = if (source) |node_handle| .{
         .source = node_handle,
         .backing = tag_type,
         .names = names,
+        .interned_names = interned,
         .enum_values = raw_values,
         .is_exhaustive = mode == .exhaustive,
     } else null;
@@ -10733,10 +10752,9 @@ fn createComptimeEnumType(
         errdefer values.deinit(analyser.gpa);
         try fields.ensureTotalCapacity(analyser.gpa, names.len);
         try values.ensureTotalCapacity(analyser.gpa, names.len);
-        for (names, raw_values, 0..) |name, value, index| {
+        for (names, raw_values, 0..) |_, value, index| {
             if (values.contains(value)) return null;
-            const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
-            fields.putAssumeCapacityNoClobber(name_index, {});
+            fields.putAssumeCapacityNoClobber(interned[index], {});
             values.putAssumeCapacityNoClobber(value, {});
         }
         enum_index = try analyser.ip.createEnum(.{
