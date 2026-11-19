@@ -1009,3 +1009,9 @@ for the same tree and cursor. The context is now computed once and passed
 into the internal completion. The 2048-field constructor minima measured
 24.7 us and 24.6 us before and 24.5 us and 24.5 us after; the global, union,
 and 512-field workloads stayed within run-to-run variation.
+
+The analysis-generation bump added earlier lived in `Handle.refresh`, which
+unit tests call with a hand-built handle whose store pointer is undefined;
+three `DocumentStore` tests segfaulted in the full suite. The bump now runs
+at the store-backed refresh call site, and a full `zig build test` passes
+with only the three known failures (1359/1362).
