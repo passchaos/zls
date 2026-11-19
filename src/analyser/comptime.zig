@@ -827,6 +827,9 @@ pub const Interpreter = struct {
     /// have none, which lets field writes skip the per-field default lookup.
     container_comptime_fields: std.HashMapUnmanaged(ComptimeContainerKey, bool, ComptimeContainerKey.Context, 80) = .empty,
     last_comptime_fields: ?struct { key: ComptimeContainerKey, value: bool } = null,
+    /// Consecutive compound assignments target the same aggregate type.
+    last_compound_operand: ?struct { destination: InternPool.Index, operand: ?Type } = null,
+    last_vector_operand_check: ?struct { type_index: InternPool.Index, is_vector: bool } = null,
     budget: *Budget,
     return_type: ?Type = null,
     interpreting_function: bool = false,
@@ -6730,9 +6733,17 @@ pub const Interpreter = struct {
     fn internVectorOperand(self: *Interpreter, value: Type) Error!?Type {
         if (value.data != .comptime_value) return value;
         const type_index = value.data.comptime_value.ty.ipIndex() orelse return value;
+        // Scalar operands repeat across fields of one aggregate. Remember the
+        // last non-vector answer so the pool lookup only runs once.
+        if (self.last_vector_operand_check) |last| {
+            if (last.type_index == type_index and !last.is_vector) return value;
+        }
         const vector = switch (self.analyser.ip.indexToKey(type_index)) {
             .vector_type => |vector| vector,
-            else => return value,
+            else => {
+                self.last_vector_operand_check = .{ .type_index = type_index, .is_vector = false };
+                return value;
+            },
         };
         const items = Value.elements(value) orelse return null;
         if (items.len != vector.len) return null;
@@ -6767,6 +6778,21 @@ pub const Interpreter = struct {
             } });
             return Type.fromIP(self.analyser, .type_type, shift_type);
         }
+        // Consecutive writes target the same aggregate, so the operand type
+        // for the same destination only needs to be computed once.
+        if (destination.data == .ip_index) {
+            const index = destination.data.ip_index.index orelse return destination;
+            if (self.last_compound_operand) |last| {
+                if (last.destination == index) return last.operand;
+            }
+            const operand = self.pointerCompoundOperandType(destination, operation);
+            self.last_compound_operand = .{ .destination = index, .operand = operand };
+            return operand;
+        }
+        return self.pointerCompoundOperandType(destination, operation);
+    }
+
+    fn pointerCompoundOperandType(self: *Interpreter, destination: Type, operation: Ast.Node.Tag) ?Type {
         const pointer_size = switch (destination.data) {
             .pointer => |pointer| pointer.size,
             .ip_index => |payload| switch (self.analyser.ip.indexToKey(payload.index orelse return destination)) {
