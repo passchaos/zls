@@ -138,3 +138,10 @@ checksums matched. A live stdio session against a `ReleaseSafe` build
 returned the expected completion and document-highlight payloads; the
 references request did not complete in this environment even on a pre-change
 binary, so only the byte-equality tests cover that path here.
+
+`textDocument/publishDiagnostics` notifications now use the same writer. A
+512-diagnostic notification (135,084 bytes, including tags and related
+information on one quarter of the entries) measured 120.1 us standard,
+121.0 us stack prefix, and 38.9 us direct (3.1x), with matching size and
+checksum. Diagnostics are serialized while the collection mutex is held, so
+the shorter path also shortens that critical section.
