@@ -923,3 +923,11 @@ other in the direct-mapped table. The table is now scaled for the token span
 (still capped), so later loop iterations hit. The 512-field source-struct
 workload minima measured 215.3 us and 211.3 us before and 209.2 us and
 210.8 us after.
+
+Compound assignments to a local aggregate field built a heap reference
+bundle for every statement, even though a known field position writes
+directly through the cell. The fast path now uses the cell and position and
+only builds a reference for the name-based fallback. The 512-field
+source-struct workload minima measured 215.4 us and 212.4 us before and
+202.3 us and 200.8 us after. The constructor, global, and union workloads
+stayed within run-to-run variation.
