@@ -329,19 +329,28 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
         .ip_index => |payload| {
             const generated = builder.analyser.generatedFields(payload.type);
             const first_item = builder.completions.count();
-            const appended_in_order = try analyser_completions.dotCompletions(
+            // Generated containers keep a cached presentation block; passing
+            // it lets dot completions finish each item in one pass.
+            const presentation = if (generated != null)
+                builder.analyser.store.getCachedGeneratedDetails(@intFromEnum(payload.type))
+            else
+                null;
+            const result = try analyser_completions.dotCompletions(
                 builder.arena,
                 &builder.completions,
                 builder.analyser.ip,
                 payload.index orelse try builder.analyser.ip.getUnknown(payload.type),
                 generated != null,
                 first_item == 0,
+                presentation,
             );
             if (generated) |fields| {
-                // A plain struct appends exactly one item per field, in field
-                // order, so the label index lookup can be skipped.
-                const zipped = appended_in_order and builder.completions.count() - first_item == fields.len;
-                try generatedFieldDetails(builder, payload.type, fields, zipped, first_item);
+                if (!result.presentation_applied) {
+                    // A plain struct appends exactly one item per field, in
+                    // field order, so the label index lookup can be skipped.
+                    const zipped = result.appended_fields_in_order and builder.completions.count() - first_item == fields.len;
+                    try generatedFieldDetails(builder, payload.type, fields, zipped, first_item);
+                }
             }
         },
         .either => |either_entries| {

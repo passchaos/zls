@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const InternPool = @import("InternPool.zig");
+const DocumentStore = @import("../DocumentStore.zig");
 const types = @import("lsp").types;
 const Completions = @import("../features/completions.zig").Completions;
 
@@ -48,7 +49,13 @@ fn ensureFieldCapacity(completions: *Completions, arena: std.mem.Allocator, coun
 
 /// Append a field item, filling a reserved slot for unique-label lists so the
 /// wide generated-field loops do not copy a large temporary item.
-fn appendFieldCompletion(completions: *Completions, unique: bool, label: []const u8, detail: ?[]const u8) void {
+fn appendFieldCompletion(
+    completions: *Completions,
+    unique: bool,
+    label: []const u8,
+    detail: ?[]const u8,
+    sort_text: ?[]const u8,
+) void {
     if (unique) {
         // Unique field slots were zeroed when reserved; write only the fields
         // this item uses instead of a full `Item` literal.
@@ -56,10 +63,43 @@ fn appendFieldCompletion(completions: *Completions, unique: bool, label: []const
         slot.label = label;
         slot.kind = .Field;
         slot.detail = detail;
+        slot.sortText = sort_text;
     } else {
-        completions.appendAssumeCapacity(.{ .label = label, .kind = .Field, .detail = detail });
+        completions.appendAssumeCapacity(.{ .label = label, .kind = .Field, .detail = detail, .sortText = sort_text });
     }
 }
+
+/// Cached presentation of a generated container: per-field detail and sort
+/// text, so dot completions can finish items in the same pass.
+const FieldPresentation = struct {
+    detail: []const u8,
+    sort_text: []const u8,
+};
+
+inline fn presentationValid(presentation: ?DocumentStore.CachedGeneratedDetails, field_count: usize) bool {
+    const block = presentation orelse return false;
+    return block.starts.len == field_count + 1 and block.sort_starts.len == field_count + 1;
+}
+
+inline fn fieldPresentationAt(
+    presentation: ?DocumentStore.CachedGeneratedDetails,
+    index: usize,
+    field_count: usize,
+) ?FieldPresentation {
+    if (!presentationValid(presentation, field_count)) return null;
+    const block = presentation.?;
+    return .{
+        .detail = block.bytes[block.starts[index]..block.starts[index + 1]],
+        .sort_text = block.sort_bytes[block.sort_starts[index]..block.sort_starts[index + 1]],
+    };
+}
+
+pub const DotCompletionsResult = struct {
+    /// One item was appended per container field, in field order.
+    appended_fields_in_order: bool = false,
+    /// Cached detail and sort text were written for the container's fields.
+    presentation_applied: bool = false,
+};
 
 /// generates a list of dot completions for the given typed-value in `index`
 /// the given `index` must belong to the given InternPool
@@ -73,11 +113,14 @@ pub fn dotCompletions(
     /// Set when the produced labels are unique within the whole list, which
     /// lets the label index be rebuilt lazily instead of on every append.
     unique_labels: bool,
-) error{OutOfMemory}!bool {
+    /// Cached detail and sort text for a generated container's fields.
+    presentation: ?DocumentStore.CachedGeneratedDetails,
+) error{OutOfMemory}!DotCompletionsResult {
     std.debug.assert(index != .none);
     // Set when one item was appended per container field, in field order, so
     // callers can pair generated fields with items without comparing labels.
     var appended_fields_in_order = false;
+    var presentation_applied = false;
 
     const val: InternPool.Index = index;
     const ty: InternPool.Index = ip.typeOf(index);
@@ -100,7 +143,7 @@ pub fn dotCompletions(
     switch (ip.indexToKey(inner_ty)) {
         .simple_type => |simple| switch (simple) {
             .type => {
-                if (val == .none) return false;
+                if (val == .none) return .{};
 
                 const namespace = ip.getNamespace(val);
                 if (namespace != .none) {
@@ -184,6 +227,7 @@ pub fn dotCompletions(
             const struct_info = ip.getStruct(struct_index);
             try ensureFieldCapacity(completions, arena, struct_info.fields.count(), unique_labels);
             appended_fields_in_order = unique_labels;
+            presentation_applied = presentationValid(presentation, struct_info.fields.count());
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == struct_info.fields.count()) block else null
             else
@@ -197,14 +241,15 @@ pub fn dotCompletions(
                     .{ .label = block.labels[i], .raw = block.names[i] }
                 else
                     try fieldNameStrings(arena, ip, name);
-                const detail: ?[]const u8 = if (skip_field_details) null else if (!field.is_comptime and field.alignment == 0 and field.default_value == .none) blk: {
+                const cached = fieldPresentationAt(presentation, i, struct_info.fields.count());
+                const detail: ?[]const u8 = if (cached) |fields| fields.detail else if (skip_field_details) null else if (!field.is_comptime and field.alignment == 0 and field.default_value == .none) blk: {
                     if (field.ty != last_type) {
                         last_type = field.ty;
                         last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
                     }
                     break :blk try fieldDetail(arena, strings.raw, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: {f}", .{ strings.raw, fmtFieldDetail(ip, field) });
-                appendFieldCompletion(completions, unique_labels, strings.label, detail);
+                appendFieldCompletion(completions, unique_labels, strings.label, detail, if (cached) |fields| fields.sort_text else null);
             }
         },
         .optional_type => |optional_info| {
@@ -218,6 +263,7 @@ pub fn dotCompletions(
             const enum_info = ip.getEnum(enum_index);
             try ensureFieldCapacity(completions, arena, enum_info.fields.count(), unique_labels);
             appended_fields_in_order = unique_labels;
+            presentation_applied = presentationValid(presentation, enum_info.fields.count());
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == enum_info.fields.count()) block else null
             else
@@ -227,13 +273,16 @@ pub fn dotCompletions(
                     .{ .label = block.labels[i], .raw = block.names[i] }
                 else
                     try fieldNameStrings(arena, ip, name);
-                appendFieldCompletion(completions, unique_labels, strings.label, try std.fmt.allocPrint(arena, "{f}", .{field_value.fmt(ip)}));
+                const cached = fieldPresentationAt(presentation, i, enum_info.fields.count());
+                const detail: ?[]const u8 = if (cached) |fields| fields.detail else try std.fmt.allocPrint(arena, "{f}", .{field_value.fmt(ip)});
+                appendFieldCompletion(completions, unique_labels, strings.label, detail, if (cached) |fields| fields.sort_text else null);
             }
         },
         .union_type => |union_index| {
             const union_info = ip.getUnion(union_index);
             try ensureFieldCapacity(completions, arena, union_info.fields.count(), unique_labels);
             appended_fields_in_order = unique_labels;
+            presentation_applied = presentationValid(presentation, union_info.fields.count());
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == union_info.fields.count()) block else null
             else
@@ -245,14 +294,15 @@ pub fn dotCompletions(
                     .{ .label = block.labels[i], .raw = block.names[i] }
                 else
                     try fieldNameStrings(arena, ip, name);
-                const detail: ?[]const u8 = if (skip_field_details) null else if (field.alignment == 0) blk: {
+                const cached = fieldPresentationAt(presentation, i, union_info.fields.count());
+                const detail: ?[]const u8 = if (cached) |fields| fields.detail else if (skip_field_details) null else if (field.alignment == 0) blk: {
                     if (field.ty != last_type) {
                         last_type = field.ty;
                         last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
                     }
                     break :blk try fieldDetail(arena, strings.label, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: align({d}) {f}", .{ strings.label, field.alignment, field.ty.fmt(ip) });
-                appendFieldCompletion(completions, unique_labels, strings.label, detail);
+                appendFieldCompletion(completions, unique_labels, strings.label, detail, if (cached) |fields| fields.sort_text else null);
             }
         },
         .tuple_type => |tuple_info| {
@@ -298,7 +348,10 @@ pub fn dotCompletions(
         .unknown_value,
         => {},
     }
-    return appended_fields_in_order;
+    return .{
+        .appended_fields_in_order = appended_fields_in_order,
+        .presentation_applied = presentation_applied,
+    };
 }
 
 const FormatFieldDetail = struct {
@@ -555,7 +608,7 @@ fn testCompletion(
     const arena = arena_allocator.allocator();
     var completions: Completions = .empty;
 
-    _ = try dotCompletions(arena, &completions, ip, index, false, false);
+    _ = try dotCompletions(arena, &completions, ip, index, false, false, null);
 
     try std.testing.expectEqualDeep(expected, completions.items());
 }
