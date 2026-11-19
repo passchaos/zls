@@ -99,3 +99,30 @@ original `a4b4b06d` baseline of 19143.72 us, the 1024-field case is now
 Validation: the full suite remains at 1173 pass / 3 known failures, and the
 existing comptime field, array, and storage benchmarks are unchanged by this
 path.
+
+## Interpreter and allocation fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The baseline is
+`f5445883`, the build from the previous end-to-end record. The same script,
+source generator, warmups, and measured request count were used, with
+baseline/candidate/candidate/baseline order after all compilation and tests
+finished.
+
+The analyser now caches whether a container declares any `comptime` fields,
+remembers the last comptime-field answer and the last integer binary result,
+scans plain identifier names without re-tokenizing, resolves bare primitive
+field types directly, skips cell child-map removals for childless cells, and
+avoids the allocator's poison pass for arrays that are fully initialized or
+copied. It also remembers the last interned value type so repeated `typeOf`
+queries skip the intern-pool validation.
+
+| Fields | Baseline (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 599.30 | 477.33 | 1.26x |
+
+The baseline run medians were 596.83 us and 601.65 us; the current run
+medians were 476.42 us and 478.23 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 40.11x faster. Process
+peak resident memory remained about 30 MiB.
+
+Validation: the full suite remains at 1173 pass / 3 known failures.
