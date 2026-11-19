@@ -1111,3 +1111,13 @@ disabling declaration type resolution inside the walk removed 154 us.
 Document symbols spent all 249 us in the symbol build. Both profiles place
 roughly 40-50% of the time in `memset` with inlined callers, so the next step
 is attributing those calls before changing the builders.
+
+Document symbols converted their output through an `ArrayList` that poisoned
+the whole buffer on allocation and again for every child slice. The converter
+now reserves the exact `[]DocumentSymbol` with an uninitialized allocation and
+fills it through a cursor. The 966-line/360-declaration file measured
+225.3 us and 224.5 us minimum before and 207.5 us and 207.3 us after
+(medians 228.4/226.7 us to 211.7/215.2 us); a 3002-line file with about 4000
+symbols measured 1546.1 us, 1582.5 us, and 1585.7 us before and 1452.2 us,
+1455.7 us, and 1450.7 us after. The full suite stays at 1366/1369 with the
+three known failures.
