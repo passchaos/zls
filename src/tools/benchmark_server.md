@@ -278,3 +278,11 @@ destination and value type. The 512-field workload measured 583.6 us and
 588.8 us before and 571.3 us and 578.0 us after; the 2048-field generated
 `@Struct` workload measured 922.4 us and 876.4 us before and 876.3 us and
 874.3 us after.
+
+Statement execution asked `blockStatements` and `fullVarDecl` about every
+statement before switching on the node tag, so each statement parsed its tag
+three times. The tag is now read once and block statements and variable
+declarations dispatch from it directly. The 512-field workload measured
+536.9 us and 539.0 us before and 522.3 us and 524.4 us after; the 2048-field
+generated `@Struct` workload measured 835.8 us and 835.1 us before and
+821.3 us and 821.6 us after.
