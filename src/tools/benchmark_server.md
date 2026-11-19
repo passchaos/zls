@@ -597,3 +597,15 @@ analyser's field completions. The 2048-field constructor field completion
 measured 457.2 us, 458.3 us, and 459.2 us before and 431.7 us, 436.0 us, and
 432.1 us after. The union and global completions improved by a similar amount
 and the source-struct workloads stayed within run-to-run variation.
+
+Wide `@Struct` and `@Union` name lists were scanned and interned on every
+analysis, even though the document bytes were unchanged. The document store
+now caches resolved lists of 64 or more names, keyed by the literal node and
+the document source allocation, length, and hash; the cache keeps at most 16
+lists and drops them wholesale. The 2048-field constructor field completion
+measured 445.7 us and 442.7 us before and 346.4 us and 345.6 us after; the
+global completion measured 734.8 us and 734.0 us before and 480.6 us and
+484.0 us after; the generated union completion measured 577.4 us before and
+446.3 us after; the generated `@Struct` workload measured 605.6 us before and
+532.5 us after. Peak resident memory stayed about 31 MiB, and a new test
+covers that edited documents resolve the new names.
