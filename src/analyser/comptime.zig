@@ -6681,10 +6681,15 @@ pub const Interpreter = struct {
         var buffer: [2]Ast.Node.Index = undefined;
         const statements = tree.blockStatements(&buffer, node) orelse return .unknown;
         var executed_count: usize = 0;
+        var has_deferred = false;
         var block_flow: Flow = .next;
         for (statements) |child| {
             executed_count += 1;
-            if (tree.nodeTag(child) == .@"defer" or tree.nodeTag(child) == .@"errdefer") continue;
+            const child_tag = tree.nodeTag(child);
+            if (child_tag == .@"defer" or child_tag == .@"errdefer") {
+                has_deferred = true;
+                continue;
+            }
             const flow = try self.statement(handle, child);
             switch (flow) {
                 .next => {},
@@ -6716,7 +6721,7 @@ pub const Interpreter = struct {
             } else null,
             else => null,
         };
-        while (executed_count > 0) {
+        while (has_deferred and executed_count > 0) {
             executed_count -= 1;
             const child = statements[executed_count];
             const deferred = switch (tree.nodeTag(child)) {
