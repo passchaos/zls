@@ -1268,3 +1268,13 @@ the result cache disabled for measurement, the 966-line file medians moved
 from 83.1/85.7/84.5 us to 81.3/82.0/82.6 us (minima stayed within run-to-run
 variation). The full suite stays at 1370/1372 with the two known failures and
 no leaks.
+
+Workspace symbols located each declaration's line start by scanning from the
+file start to the declaration, once per declaration with a cached line —
+quadratic in the number of declarations per file. The handle's line index now
+provides the start directly and is built lazily for files that actually
+match; the backward scan remains only as a fallback when the cached line is
+out of range or starts after the declaration. The workspace symbol tests
+pass (7/7) and the full suite stays at 1370/1372 with the two known failures.
+The single-file benchmark harness has no workspace trigram store, so this
+change is validated structurally rather than with a timing run.
