@@ -830,13 +830,13 @@ pub const Interpreter = struct {
     /// variable in a wide generated body. The enclosing scope disambiguates
     /// shadowing, so the result is stable for the interpreter's lifetime.
     cell_declarations: std.HashMapUnmanaged(CellDeclarationKey, ?CellDeclaration, CellDeclarationKey.Context, 80) = .empty,
-    /// The last resolved local declaration. Consecutive statements resolve the
-    /// same variable name in the same scope.
+    /// The last resolved local declaration and its cell. Consecutive
+    /// statements resolve the same variable name in the same scope.
     last_cell_decl: ?struct {
         handle: *Handle,
         scope: Analyser.Scope.Index,
         name: []const u8,
-        value: ?CellDeclaration,
+        cell: ?*Value.Cell,
     } = null,
     /// Whether a container declares any `comptime` fields. Most wide structs
     /// have none, which lets field writes skip the per-field default lookup.
@@ -4843,41 +4843,41 @@ pub const Interpreter = struct {
         const name = offsets.identifierTokenToNameSlice(tree, token);
         const source_index = tree.tokenStart(token);
         const scope_info = try self.scopeAt(handle, source_index);
+        // A loop body resolves the same variable through a different
+        // identifier node on every iteration; the previous declaration and
+        // its cell usually apply without hashing either key again.
+        if (self.last_cell_decl) |last| {
+            if (last.handle == handle and last.scope == scope_info.scope and
+                std.mem.eql(u8, last.name, name))
+                return last.cell;
+        }
         const key: CellDeclarationKey = .{ .handle = handle, .scope = scope_info.scope, .name = name };
-        const decl: ?CellDeclaration = blk: {
-            // A loop body resolves the same variable through a different
-            // identifier node on every iteration; the previous declaration
-            // usually applies without hashing the key again.
-            if (self.last_cell_decl) |last| {
-                if (last.handle == handle and last.scope == scope_info.scope and
-                    std.mem.eql(u8, last.name, name))
-                    break :blk last.value;
-            }
-            const found = (if (self.cell_declarations.get(key)) |cached| cached else cached: {
-                const lookup = try self.analyser.lookupSymbolGlobalFromScope(
-                    handle,
-                    scope_info.document_scope,
-                    scope_info.scope,
-                    name,
-                    source_index,
-                );
-                const entry: ?CellDeclaration = if (lookup) |declaration|
-                    .{ .decl = declaration, .token = declaration.nameToken() }
-                else
-                    null;
-                try self.cell_declarations.put(self.analyser.arena, key, entry);
-                break :cached entry;
-            });
-            self.last_cell_decl = .{
-                .handle = handle,
-                .scope = scope_info.scope,
-                .name = name,
-                .value = found,
-            };
-            break :blk found;
+        const decl: ?CellDeclaration = (if (self.cell_declarations.get(key)) |cached| cached else cached: {
+            const lookup = try self.analyser.lookupSymbolGlobalFromScope(
+                handle,
+                scope_info.document_scope,
+                scope_info.scope,
+                name,
+                source_index,
+            );
+            const entry: ?CellDeclaration = if (lookup) |declaration|
+                .{ .decl = declaration, .token = declaration.nameToken() }
+            else
+                null;
+            try self.cell_declarations.put(self.analyser.arena, key, entry);
+            break :cached entry;
+        });
+        const storage: ?*Value.Cell = if (decl) |declaration|
+            self.cells.get(.{ .handle = declaration.decl.handle, .token = declaration.token })
+        else
+            null;
+        self.last_cell_decl = .{
+            .handle = handle,
+            .scope = scope_info.scope,
+            .name = name,
+            .cell = storage,
         };
-        const declaration = decl orelse return null;
-        return self.cells.get(.{ .handle = declaration.decl.handle, .token = declaration.token });
+        return storage;
     }
 
     pub fn read(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?Type {
@@ -6747,6 +6747,9 @@ pub const Interpreter = struct {
             const storage = try analyser.arena.create(Value.Cell);
             storage.* = .{ .value = value };
             try self.cells.put(analyser.arena, .{ .handle = handle, .token = token }, storage);
+            // A `var` redeclared by a loop body gets a fresh cell, so a memo
+            // entry that captured the previous cell is no longer valid.
+            self.last_cell_decl = null;
         }
         try self.bind(handle, token, value);
         return true;
