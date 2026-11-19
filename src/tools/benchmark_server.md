@@ -1226,3 +1226,14 @@ repeated request measured 197.8/199.7 us minimum before and 0.08 us after,
 with identical trees. A new test requests document symbols twice and compares
 the trees element by element; the full suite stays at 1368/1370 with the two
 known failures and no leaks.
+
+## Folding range result cache
+
+`textDocument/foldingRange` is a whole-document request whose payload is a
+flat array of scalar structs. The handler now caches it in the document store
+with the same key shape as the semantic token and document symbol caches
+(source allocation and hash, analysis generation, offset encoding) and keeps
+up to sixteen versions. On the 966-line/360-declaration file a repeated
+request measured 150.8 us before and 0.08 us after. A new test requests
+folding ranges twice and compares the results; the full suite stays at
+1369/1371 with the two known failures and no leaks.
