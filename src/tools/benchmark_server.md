@@ -1040,3 +1040,21 @@ completion minima measured 24.0 us and 24.4 us before and 20.5 us and 20.4 us
 after (medians 25.0/25.2 us to 20.8/20.9 us); the union completion minima
 measured 23.5 us and 23.3 us before and 20.0 us and 20.0 us after. The global
 and 512-field workloads stayed within run-to-run variation.
+
+Writing whole prepared items into uninitialized slots (skipping the zeroing
+memset) regressed the 2048-field constructor minima from 20.8 us and 20.8 us
+to 21.3 us and 22.3 us; the union minima moved from 20.0 us and 20.1 us to
+21.0 us and 21.4 us. The vectorized clear is cheaper than the extra scalar
+stores, so the reserved slots stay zeroed and prepared items keep writing
+only the fields they use.
+
+Field access completions resolved the receiver type from scratch on every
+request because each request starts with an empty analyser binding cache. The
+resolved type is now cached in the document store, keyed by the cursor, the
+edit location, the source allocation and hash, and the analysis generation.
+Only interned results are stored, and a hit rebuilds the generated-container
+field maps before completions run. The 2048-field constructor minima measured
+20.2 us and 21.4 us before and 18.3 us and 18.9 us after (medians 21.0/21.8
+us to 18.6/22.2 us under load); the union minima measured 19.6 us and 21.4 us
+before and 18.0 us and 18.5 us after. The global and 512-field workloads
+stayed within run-to-run variation.
