@@ -9393,7 +9393,8 @@ fn resolveSyntacticTupleElements(
     var last_type: ?*const Type = null;
     for (elements, element_types) |element_node, *element_type| {
         if (tree.nodeTag(element_node) == .identifier) {
-            const name = tree.tokenSlice(tree.nodeMainToken(element_node));
+            const name = try analyser.identifierTokenName(tree, tree.nodeMainToken(element_node)) orelse
+                return null;
             if (last_type) |cached| {
                 if (std.mem.eql(u8, last_name, name)) {
                     element_type.* = cached;
@@ -9648,10 +9649,21 @@ fn tryResolveSimpleStringList(
     const interned = try analyser.arena.alloc(InternPool.String, elements.len);
     for (elements, strings, interned) |element, *string, *name_index| {
         if (tree.nodeTag(element) != .string_literal) return null;
-        const token = tree.tokenSlice(tree.nodeMainToken(element));
-        if (std.mem.indexOfScalar(u8, token, '\\') != null) return null;
+        // Scan the literal directly: `Ast.tokenSlice` re-runs the tokenizer
+        // for string literals, and wide name lists repeat this thousands of
+        // times. Escapes keep the general path.
+        const source = tree.source;
+        const start = tree.tokenStart(tree.nodeMainToken(element));
+        var end = start + 1;
+        const content_end: usize = while (true) : (end += 1) {
+            switch (source[end]) {
+                0, '\n', '\\' => return null,
+                '"' => break end,
+                else => {},
+            }
+        };
         // The token between the quotes is already the resolved name.
-        string.* = token[1 .. token.len - 1];
+        string.* = source[start + 1 .. content_end];
         name_index.* = try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, string.*);
     }
     // Duplicate detection compares interned indexes, which also lets the
