@@ -1174,3 +1174,11 @@ The 966-line/360-declaration file measured: semantic tokens 1243.1/1244.6/
 workload 5.21/5.25/5.17 us before and 4.63/4.63/4.67 us after. Document
 symbols and the 2048-field constructor stayed within run-to-run variation.
 The full suite passes 1366/1369 with the three known failures and no leaks.
+
+The harness also accepts `inlayHint` (the requested line is used as the range
+end, so the whole file is covered) and `signatureHelp`. On the same 966-line
+file, a full-file inlay hint request measured 564.2 us minimum and 583.4 us
+median, and signature help inside a call argument measured 19.0 us. Sampling
+the inlay hint request places about half of its time in the same binding and
+type resolution path as semantic tokens, so no separate optimization was
+attempted; clients normally request only the visible range.
