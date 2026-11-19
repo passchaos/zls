@@ -126,3 +126,27 @@ baseline of 19143.72 us, the 1024-field case is now 40.11x faster. Process
 peak resident memory remained about 30 MiB.
 
 Validation: the full suite remains at 1173 pass / 3 known failures.
+
+## Scope, dispatch, and token fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`3b327567`.
+
+Statement execution now reads the node tag once, evaluated results store
+their capture target out of line, compound operands remember their last
+answers, number literal tokens are scanned instead of re-tokenized, and local
+variable lookups cache the innermost scope together with the source range
+where it stays innermost.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 477.33 | 435.87 | 1.10x |
+
+The four stable run medians were 433.17 us, 439.13 us, 440.79 us, and 430.25
+us; a first cold run measured 692.50 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 43.92x faster. Process
+peak resident memory remained about 30 MiB.
+
+Validation: the full suite remains at 1352 pass / 3 known failures (1355
+total, including the new number literal location test).
