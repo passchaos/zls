@@ -371,3 +371,11 @@ scans are now inline, with escaped identifiers keeping the decoding path. The
 512-field workload measured 317.8 us and 319.0 us before and 307.8 us and
 310.5 us after; the 2048-field generated `@Struct` workload measured 696.1 us
 and 706.3 us before and 682.7 us and 690.7 us after.
+
+The per-write comptime-field answer check now inlines: the cached-answer
+comparison stays small and the container scan moved to a cold helper. The
+literal destination tag query also moved behind the literal memo, whose
+entries are only stored after validation. The 512-field workload measured
+306.0 us and 306.5 us before and 292.7 us and 293.3 us after; the 2048-field
+generated `@Struct` workload measured 678.4 us and 676.1 us before and 660.3
+us and 655.5 us after.
