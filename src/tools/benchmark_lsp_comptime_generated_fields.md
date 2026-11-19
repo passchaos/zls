@@ -357,3 +357,25 @@ peak resident memory dropped from about 31 MiB to about 29.6 MiB.
 
 Validation: the completion suite is at 726 pass / 2 known failures and the
 comptime suite at 528 pass / 3 known failures.
+
+## Snapshot scope, type-list hash, and line indexes
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`e064eff9`; each run measured 50 requests.
+
+Completion snapshots now share a cached document scope and line index, and
+generated-container identities reuse the cached wide type-list hash. The
+request is transport-bound, so the end-to-end minimum improved modestly.
+
+| Fields | Previous record minimum (us) | Current minimum (us) |
+| ---: | ---: | ---: |
+| 1024 | 205.50 | 201.08 |
+
+The three run minima were 203.12 us, 203.54 us, and 201.08 us; the medians
+were 214.27 us, 208.94 us, and 210.81 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 95.21x faster by minimum.
+Process peak resident memory remained about 29.5 MiB.
+
+Validation: the completion suite is at 726 pass / 2 known failures and the
+comptime suite at 528 pass / 3 known failures.
