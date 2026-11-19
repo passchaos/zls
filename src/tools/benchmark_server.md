@@ -286,3 +286,12 @@ declarations dispatch from it directly. The 512-field workload measured
 536.9 us and 539.0 us before and 522.3 us and 524.4 us after; the 2048-field
 generated `@Struct` workload measured 835.8 us and 835.1 us before and
 821.3 us and 821.6 us after.
+
+`tokenToLoc` also re-ran the tokenizer for number literals, which every
+literal operand lookup and completion path pays for. Number literals now
+reuse the tokenizer's `int`/`float` scanning rules directly, with an
+equivalence test covering integers, hex, binary, octal, floats, exponents,
+and range-operator boundaries. The 512-field workload measured 529.6 us and
+526.6 us before and 526.7 us and 525.3 us after; the 2048-field generated
+`@Struct` workload measured 822.8 us and 823.0 us before and 809.7 us and
+817.5 us after.
