@@ -1847,10 +1847,7 @@ pub fn resolveReturnValueOfFuncNode(
         if (analyser.generic_bindings != null) {
             if (needs_interpreter) {
                 if (try comptime_eval.Interpreter.evaluate(analyser, handle, body)) |value| {
-                    if (cache_key) |key| {
-                        if (cacheableInterpretedTypeFunctionResult(handle, value)) |cached|
-                            try analyser.store.putCachedTypeFunctionResult(key, cached);
-                    }
+                    if (cache_key) |key| try analyser.cacheTypeFunctionResult(handle, key, value);
                     return value;
                 }
             }
@@ -1858,9 +1855,7 @@ pub fn resolveReturnValueOfFuncNode(
                 .expression => |expression| try analyser.resolveTypeOfNodeInternal(.of(expression, handle)) orelse .unknown_type,
                 .continues, .unknown => .unknown_type,
             };
-            if (cache_key) |key| {
-                if (analyser.cacheableTypeFunctionResult(result)) |cached| try analyser.store.putCachedTypeFunctionResult(key, cached);
-            }
+            if (cache_key) |key| try analyser.cacheTypeFunctionResult(handle, key, result);
             return result;
         }
         // If this is a type function and it only contains a single return statement that returns
@@ -1870,9 +1865,7 @@ pub fn resolveReturnValueOfFuncNode(
             const return_expr = tree.nodeData(return_node).opt_node.unwrap() orelse break :blk .unknown_type;
             break :blk try analyser.resolveTypeOfNodeInternal(.of(return_expr, handle)) orelse .unknown_type;
         };
-        if (cache_key) |key| {
-            if (analyser.cacheableTypeFunctionResult(result)) |cached| try analyser.store.putCachedTypeFunctionResult(key, cached);
-        }
+        if (cache_key) |key| try analyser.cacheTypeFunctionResult(handle, key, result);
         return result;
     }
 
@@ -2133,6 +2126,22 @@ pub fn cacheableTypeFunctionResult(analyser: *Analyser, result: Type) ?DocumentS
         };
     }
     return .{ .result = result };
+}
+
+/// Store a type-function result when it can be rebuilt from persistent data.
+fn cacheTypeFunctionResult(
+    analyser: *Analyser,
+    handle: *DocumentStore.Handle,
+    key: DocumentStore.StringListCacheKey,
+    result: Type,
+) Error!void {
+    if (analyser.cacheableTypeFunctionResult(result)) |cached| {
+        try analyser.store.putCachedTypeFunctionResult(key, cached);
+        return;
+    }
+    if (cacheableInterpretedTypeFunctionResult(handle, result)) |cached| {
+        try analyser.store.putCachedTypeFunctionResult(key, cached);
+    }
 }
 
 /// Describe a field-access result that can outlive the request. The value
