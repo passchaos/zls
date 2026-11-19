@@ -830,6 +830,14 @@ pub const Interpreter = struct {
     /// Consecutive compound assignments target the same aggregate type.
     last_compound_operand: ?struct { destination: InternPool.Index, operand: ?Type } = null,
     last_vector_operand_check: ?struct { type_index: InternPool.Index, is_vector: bool } = null,
+    /// The last compound assignment binary result. Wide bodies repeat the
+    /// same operation on the same interned operands in a row.
+    last_compound_result: ?struct {
+        tag: Ast.Node.Tag,
+        lhs: InternPool.Index,
+        rhs: InternPool.Index,
+        result: Type,
+    } = null,
     scope_at: ?ScopeAt = null,
     budget: *Budget,
     return_type: ?Type = null,
@@ -7221,12 +7229,34 @@ pub const Interpreter = struct {
                     const evaluated = try self.evalSourceWithType(handle, rhs, operand_type) orelse return .unknown;
                     break :blk evaluated.value;
                 };
-                const value = try analyser.resolveComptimeBinaryValue(
-                    operation_tag,
-                    try self.internVectorOperand(lhs_value) orelse return .unknown,
-                    try self.internVectorOperand(rhs_value) orelse return .unknown,
-                    .{},
-                ) orelse return .unknown;
+                const value: Type = blk: {
+                    // Consecutive statements apply the same operation to the
+                    // same interned operands, so the previous answer usually
+                    // applies before any operand interning or dispatch.
+                    const lhs_index = lhs_value.ipIndex();
+                    const rhs_index = rhs_value.ipIndex();
+                    if (lhs_index != null and rhs_index != null) {
+                        if (self.last_compound_result) |last| {
+                            if (last.tag == operation_tag and last.lhs == lhs_index.? and last.rhs == rhs_index.?)
+                                break :blk last.result;
+                        }
+                    }
+                    const result = try analyser.resolveComptimeBinaryValue(
+                        operation_tag,
+                        try self.internVectorOperand(lhs_value) orelse return .unknown,
+                        try self.internVectorOperand(rhs_value) orelse return .unknown,
+                        .{},
+                    ) orelse return .unknown;
+                    if (lhs_index != null and rhs_index != null) {
+                        self.last_compound_result = .{
+                            .tag = operation_tag,
+                            .lhs = lhs_index.?,
+                            .rhs = rhs_index.?,
+                            .result = result,
+                        };
+                    }
+                    break :blk result;
+                };
                 if (field_position) |position| {
                     if (!try self.writeReferenceAtField(handle, target, field_name.?, position, value)) return .unknown;
                 } else if (!try self.writeReferenceAlreadyTyped(handle, target, value, null)) return .unknown;
