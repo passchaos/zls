@@ -523,3 +523,13 @@ standard library uses. The 512-field workload measured 239.8 us and 236.8 us
 before and 235.4 us and 233.0 us after; the 2048-field generated `@Struct`
 workload measured 524.0 us before and 498.7 us after. The 2048-field
 constructor field completion stayed within run-to-run variation.
+
+Loop bodies resolved every field token from scratch on each iteration: the
+identifier text was scanned again and its name hashed into the aggregate's
+field index. A direct-mapped table now remembers the name range and field
+position per token while evaluation is inside a loop; the table is sized from
+the aggregate width and skips straight-line bodies entirely. The 512-field
+workload measured 232.6 us and 233.1 us before and 224.6 us and 224.0 us
+after. The 2048-field generated `@Struct` workload has no loop, so its tokens
+are visited once; it measured 496.5 us and 495.1 us before and 505.1 us and
+503.6 us after, the cost of the extra branch on a single pass.
