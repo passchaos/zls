@@ -856,3 +856,11 @@ now rendered once into persistent storage and sliced for later requests. The
 before and 49.6 us and 47.1 us after; the union completion minima measured
 75.5 us and 75.5 us before and 59.4 us and 59.3 us after. The global and
 512-field workloads stayed within run-to-run variation.
+
+Generated field items still received their sort text in the response loop.
+The cached presentation block now also stores each field's sort text, so
+later requests assign both detail and sort text directly. The 2048-field
+constructor field completion minima measured 50.0 us and 50.0 us before and
+43.1 us and 43.0 us after; the union completion minima measured 63.3 us and
+63.1 us before and 57.0 us and 57.5 us after. The global and 512-field
+workloads stayed within run-to-run variation.
