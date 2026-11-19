@@ -916,3 +916,10 @@ iterations skip the token-to-name conversion. The 512-field source-struct
 workload minima measured 218.5 us and 222.2 us before and 214.3 us and
 214.5 us after. The constructor and union workloads stayed within run-to-run
 variation.
+
+The loop field-token cache was sized from the aggregate width, but a field
+statement spans several tokens, so distinct field tokens kept evicting each
+other in the direct-mapped table. The table is now scaled for the token span
+(still capped), so later loop iterations hit. The 512-field source-struct
+workload minima measured 215.3 us and 211.3 us before and 209.2 us and
+210.8 us after.
