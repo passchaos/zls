@@ -287,10 +287,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                                 type_text,
                             })
                         else
-                            try std.fmt.allocPrint(builder.arena, "{s}: {s}", .{
-                                field.name,
-                                type_text,
-                            });
+                            try analyser_completions.fieldDetail(builder.arena, field.name, type_text);
                     }
                 }
             }

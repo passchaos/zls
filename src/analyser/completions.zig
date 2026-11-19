@@ -19,7 +19,7 @@ fn fieldNameStrings(
 }
 
 /// Join a field name and its formatted type as `name: type`.
-fn fieldDetail(arena: std.mem.Allocator, name: []const u8, type_text: []const u8) error{OutOfMemory}![]const u8 {
+pub fn fieldDetail(arena: std.mem.Allocator, name: []const u8, type_text: []const u8) error{OutOfMemory}![]const u8 {
     const text = try arena.alloc(u8, name.len + 2 + type_text.len);
     @memcpy(text[0..name.len], name);
     text[name.len] = ':';
