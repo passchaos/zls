@@ -258,6 +258,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
             }
         },
         .ip_index => |payload| {
+            const first_item = builder.completions.count();
             try analyser_completions.dotCompletions(
                 builder.arena,
                 &builder.completions,
@@ -269,8 +270,16 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                 // of times; format each run of equal interned types once.
                 var last_type: ?InternPool.Index = null;
                 var last_type_text: []const u8 = &.{};
-                for (fields) |field| {
-                    if (builder.completions.getPtr(field.name)) |item| {
+                // A plain struct appends exactly one item per field, in field
+                // order, so the label index lookup can be skipped.
+                const zipped = builder.completions.count() - first_item == fields.len;
+                for (fields, 0..) |field, index| {
+                    const item: ?*types.completion.Item = if (zipped) blk: {
+                        const candidate = &builder.completions.items()[first_item + index];
+                        if (!std.mem.eql(u8, candidate.label, field.name)) break :blk null;
+                        break :blk candidate;
+                    } else builder.completions.getPtr(field.name);
+                    if (item) |found| {
                         const type_text = if (field.ty.ipIndex()) |type_index| blk: {
                             if (last_type) |cached_index| {
                                 if (cached_index == type_index) break :blk last_type_text;
@@ -280,7 +289,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                             last_type_text = text;
                             break :blk text;
                         } else try field.ty.stringifyTypeVal(builder.analyser, .{ .truncate_container_decls = true });
-                        item.detail = if (field.alignment != 0)
+                        found.detail = if (field.alignment != 0)
                             try std.fmt.allocPrint(builder.arena, "{s}: align({d}) {s}", .{
                                 field.name,
                                 field.alignment,
