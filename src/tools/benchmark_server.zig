@@ -1,5 +1,7 @@
 //! Measure in-process LSP requests without a JSON-RPC client.
-//! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds`.
+//! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method]`.
+//! `method` defaults to `completion`; `hover`, `definition`, `documentSymbol`,
+//! `semanticTokens`, and `references` are also accepted.
 const std = @import("std");
 const zls = @import("zls");
 const test_options = @import("test_options");
@@ -16,6 +18,7 @@ pub fn main(init: std.process.Init) !void {
     const character = try std.fmt.parseInt(u32, args[3], 10);
     const rounds = try std.fmt.parseInt(usize, args[4], 10);
     if (rounds == 0) return error.InvalidRounds;
+    const method = if (args.len >= 6) args[5] else "completion";
 
     const source = try std.Io.Dir.cwd().readFileAllocOptions(
         init.io,
@@ -79,10 +82,7 @@ pub fn main(init: std.process.Init) !void {
     for (0..warmup + rounds) |index| {
         _ = arena.reset(.retain_capacity);
         const start = std.Io.Clock.awake.now(init.io);
-        _ = try server.sendRequestSync(arena.allocator(), "textDocument/completion", types.completion.Params{
-            .textDocument = .{ .uri = uri.raw },
-            .position = .{ .line = line, .character = character },
-        });
+        try sendBenchmarkRequest(server, arena.allocator(), method, uri.raw, line, character);
         const elapsed: u64 = @intCast(start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds());
         if (index >= warmup) try samples.append(allocator, elapsed);
     }
@@ -98,4 +98,48 @@ pub fn main(init: std.process.Init) !void {
         .{ rounds, @as(f64, @floatFromInt(min)) / 1000.0, @as(f64, @floatFromInt(median)) / 1000.0, @as(f64, @floatFromInt(p90)) / 1000.0 },
     );
     try stdout.interface.flush();
+}
+
+fn sendBenchmarkRequest(
+    server: *zls.Server,
+    arena: std.mem.Allocator,
+    method: []const u8,
+    uri: []const u8,
+    line: u32,
+    character: u32,
+) !void {
+    const position: types.Position = .{ .line = line, .character = character };
+    const text_document: types.TextDocument.Identifier = .{ .uri = uri };
+    if (std.mem.eql(u8, method, "completion")) {
+        _ = try server.sendRequestSync(arena, "textDocument/completion", types.completion.Params{
+            .textDocument = text_document,
+            .position = position,
+        });
+    } else if (std.mem.eql(u8, method, "hover")) {
+        _ = try server.sendRequestSync(arena, "textDocument/hover", types.Hover.Params{
+            .textDocument = text_document,
+            .position = position,
+        });
+    } else if (std.mem.eql(u8, method, "definition")) {
+        _ = try server.sendRequestSync(arena, "textDocument/definition", types.Definition.Params{
+            .textDocument = text_document,
+            .position = position,
+        });
+    } else if (std.mem.eql(u8, method, "documentSymbol")) {
+        _ = try server.sendRequestSync(arena, "textDocument/documentSymbol", types.DocumentSymbol.Params{
+            .textDocument = text_document,
+        });
+    } else if (std.mem.eql(u8, method, "semanticTokens")) {
+        _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
+            .textDocument = text_document,
+        });
+    } else if (std.mem.eql(u8, method, "references")) {
+        _ = try server.sendRequestSync(arena, "textDocument/references", types.reference.Params{
+            .textDocument = text_document,
+            .position = position,
+            .context = .{ .includeDeclaration = true },
+        });
+    } else {
+        return error.UnknownMethod;
+    }
 }
