@@ -767,3 +767,12 @@ completion minima measured 97.3 us and 96.9 us before and 93.5 us and 93.2 us
 after; the union completion minima measured 131.8 us and 131.7 us before and
 126.5 us and 129.0 us after. The global and 512-field workloads stayed within
 run-to-run variation.
+
+Wide field completion appended each item by value, copying a full
+`completion.Item` out of a temporary for every field. Unique-label field
+lists now reserve the array slot and fill it directly. The 2048-field
+constructor field completion minima measured 87.8 us and 88.9 us before and
+81.2 us and 83.2 us after; the union completion minima measured 129.3 us and
+128.7 us before and 112.0 us and 113.3 us after; the generated `@Struct`
+workload measured 338.7 us and 355.8 us before and 334.4 us and 336.0 us
+after. The global and 512-field workloads stayed within run-to-run variation.
