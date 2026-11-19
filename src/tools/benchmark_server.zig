@@ -133,6 +133,19 @@ fn sendBenchmarkRequest(
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
             .textDocument = text_document,
         });
+    } else if (std.mem.eql(u8, method, "inlayHint")) {
+        _ = try server.sendRequestSync(arena, "textDocument/inlayHint", types.InlayHint.Params{
+            .textDocument = text_document,
+            .range = .{
+                .start = .{ .line = 0, .character = 0 },
+                .end = .{ .line = line, .character = character },
+            },
+        });
+    } else if (std.mem.eql(u8, method, "signatureHelp")) {
+        _ = try server.sendRequestSync(arena, "textDocument/signatureHelp", types.SignatureHelp.Params{
+            .textDocument = text_document,
+            .position = position,
+        });
     } else if (std.mem.eql(u8, method, "references")) {
         _ = try server.sendRequestSync(arena, "textDocument/references", types.reference.Params{
             .textDocument = text_document,
