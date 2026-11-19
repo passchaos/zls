@@ -1030,3 +1030,13 @@ and 24.1 us before and 24.2 us and 23.8 us after (medians 25.5 us to
 25.0 us); the union completion minima measured 24.0 us and 23.5 us before
 and 24.1 us and 23.1 us after. The global and 512-field workloads stayed
 within run-to-run variation.
+
+Generated field items used to be filled by the response loop after the dot
+completion pass: every item got its edit, filter text, detail truncation, and
+sort text there. The dot pass now writes the cached detail and sort text plus
+the shared edit directly into reserved item slots, so the response loop skips
+those items when they cover the whole list. The 2048-field constructor field
+completion minima measured 24.0 us and 24.4 us before and 20.5 us and 20.4 us
+after (medians 25.0/25.2 us to 20.8/20.9 us); the union completion minima
+measured 23.5 us and 23.3 us before and 20.0 us and 20.0 us after. The global
+and 512-field workloads stayed within run-to-run variation.
