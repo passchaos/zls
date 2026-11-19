@@ -823,3 +823,11 @@ line-start index, and the range helpers use a binary search plus a short
 within-line scan. The global completion minima measured 49.5 us and 49.2 us
 before and 45.9 us and 45.9 us after; the 2048-field constructor, union, and
 512-field workloads stayed within run-to-run variation.
+
+The wide field completion loops write one detail and one sort text per item;
+the small length and write helpers are now inlined. Unique-label field lists
+also reserve item slots without allocating label-index capacity they never
+query. The 2048-field constructor field completion medians measured 71.5 us
+and 72.1 us before and 71.4 us and 70.9 us after; the global completion
+minima measured 45.8 us and 45.9 us before and 46.5 us and 48.6 us after.
+The union and 512-field workloads stayed within run-to-run variation.
