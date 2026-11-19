@@ -1058,3 +1058,9 @@ field maps before completions run. The 2048-field constructor minima measured
 us to 18.6/22.2 us under load); the union minima measured 19.6 us and 21.4 us
 before and 18.0 us and 18.5 us after. The global and 512-field workloads
 stayed within run-to-run variation.
+
+Disabling bounds checks in the prepared field loops (the cached start arrays
+were validated against the field count) stayed within run-to-run variation:
+the constructor minima moved from 18.0 us and 18.1 us to 18.3 us and 18.4 us,
+while the union minima moved from 17.6 us and 17.7 us to 17.5 us and 17.6 us.
+The checks are predictable and free, so the loops keep them.
