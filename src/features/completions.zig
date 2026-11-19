@@ -1196,25 +1196,13 @@ fn generatedFieldDetails(
 ) error{OutOfMemory}!void {
     const key: u32 = @intFromEnum(container);
     if (builder.analyser.store.getCachedGeneratedDetails(key)) |cached| {
-        if (cached.starts.len == fields.len + 1) {
-            for (fields, 0..) |field, index| {
-                const item: ?*types.completion.Item = if (zipped)
-                    &builder.completions.items()[first_item + index]
-                else
-                    builder.completions.getPtr(builder.arena, field.name);
-                if (item) |found| found.detail = cached.bytes[cached.starts[index]..cached.starts[index + 1]];
-            }
+        if (cached.starts.len == fields.len + 1 and cached.sort_starts.len == fields.len + 1) {
+            assignGeneratedFieldPresentation(builder, fields, cached, zipped, first_item);
             return;
         }
     }
     if (try cacheGeneratedFieldDetails(builder, key, fields)) |cached| {
-        for (fields, 0..) |field, index| {
-            const item: ?*types.completion.Item = if (zipped)
-                &builder.completions.items()[first_item + index]
-            else
-                builder.completions.getPtr(builder.arena, field.name);
-            if (item) |found| found.detail = cached.bytes[cached.starts[index]..cached.starts[index + 1]];
-        }
+        assignGeneratedFieldPresentation(builder, fields, cached, zipped, first_item);
         return;
     }
 
@@ -1242,8 +1230,28 @@ fn generatedFieldDetails(
     }
 }
 
-/// Render generated field details into persistent storage and cache them.
-/// Returns null when the fields are not cacheable or caching failed.
+fn assignGeneratedFieldPresentation(
+    builder: *Builder,
+    fields: []const Analyser.GeneratedField,
+    cached: DocumentStore.CachedGeneratedDetails,
+    zipped: bool,
+    first_item: usize,
+) void {
+    for (fields, 0..) |field, index| {
+        const item: ?*types.completion.Item = if (zipped)
+            &builder.completions.items()[first_item + index]
+        else
+            builder.completions.getPtr(builder.arena, field.name);
+        if (item) |found| {
+            found.detail = cached.bytes[cached.starts[index]..cached.starts[index + 1]];
+            found.sortText = cached.sort_bytes[cached.sort_starts[index]..cached.sort_starts[index + 1]];
+        }
+    }
+}
+
+/// Render generated field details and sort texts into persistent storage and
+/// cache them. Returns null when the fields are not cacheable or caching
+/// failed.
 fn cacheGeneratedFieldDetails(
     builder: *Builder,
     key: u32,
@@ -1253,37 +1261,73 @@ fn cacheGeneratedFieldDetails(
     for (fields) |field| {
         if (field.ty.ipIndex() == null) return null;
     }
+    const score = kindToSortScore(.Field);
     var last_type: ?InternPool.Index = null;
     var last_type_text: []const u8 = &.{};
-    var total: usize = 0;
+    var detail_total: usize = 0;
+    var sort_total: usize = 0;
     for (fields) |field| {
         const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
-        total += fieldDetailLength(field.name, type_text, field.alignment);
+        detail_total += fieldDetailLength(field.name, type_text, field.alignment);
+        sort_total += sortTextLength(score, try generatedFieldLabel(builder.arena, field.name));
     }
     const gpa = builder.analyser.gpa;
-    const bytes = gpa.alloc(u8, total) catch return null;
-    errdefer gpa.free(bytes);
-    const starts = gpa.alloc(usize, fields.len + 1) catch {
-        gpa.free(bytes);
+    const detail_bytes = gpa.alloc(u8, detail_total) catch return null;
+    errdefer gpa.free(detail_bytes);
+    const detail_starts = gpa.alloc(usize, fields.len + 1) catch {
+        gpa.free(detail_bytes);
         return null;
     };
-    errdefer gpa.free(starts);
-    var offset: usize = 0;
+    errdefer gpa.free(detail_starts);
+    const sort_bytes = gpa.alloc(u8, sort_total) catch {
+        gpa.free(detail_bytes);
+        gpa.free(detail_starts);
+        return null;
+    };
+    errdefer gpa.free(sort_bytes);
+    const sort_starts = gpa.alloc(usize, fields.len + 1) catch {
+        gpa.free(detail_bytes);
+        gpa.free(detail_starts);
+        gpa.free(sort_bytes);
+        return null;
+    };
+    errdefer gpa.free(sort_starts);
+    var detail_offset: usize = 0;
+    var sort_offset: usize = 0;
     last_type = null;
     last_type_text = &.{};
     for (fields, 0..) |field, index| {
-        starts[index] = offset;
+        detail_starts[index] = detail_offset;
+        sort_starts[index] = sort_offset;
         const type_text = try generatedFieldTypeText(builder, field, &last_type, &last_type_text);
-        offset = writeFieldDetail(bytes, offset, field.name, type_text, field.alignment);
+        detail_offset = writeFieldDetail(detail_bytes, detail_offset, field.name, type_text, field.alignment);
+        const label = try generatedFieldLabel(builder.arena, field.name);
+        const sort_length = sortTextLength(score, label);
+        writeSortText(sort_bytes[sort_offset..][0..sort_length], score, label);
+        sort_offset += sort_length;
     }
-    starts[fields.len] = offset;
-    const block: DocumentStore.CachedGeneratedDetails = .{ .bytes = bytes, .starts = starts };
+    detail_starts[fields.len] = detail_offset;
+    sort_starts[fields.len] = sort_offset;
+    const block: DocumentStore.CachedGeneratedDetails = .{
+        .bytes = detail_bytes,
+        .starts = detail_starts,
+        .sort_bytes = sort_bytes,
+        .sort_starts = sort_starts,
+    };
     builder.analyser.store.putCachedGeneratedDetails(key, block) catch {
-        gpa.free(bytes);
-        gpa.free(starts);
+        gpa.free(detail_bytes);
+        gpa.free(detail_starts);
+        gpa.free(sort_bytes);
+        gpa.free(sort_starts);
         return null;
     };
     return block;
+}
+
+/// Completion label for a raw field name, matching the label the dot
+/// completion produced.
+fn generatedFieldLabel(arena: std.mem.Allocator, name: []const u8) error{OutOfMemory}![]const u8 {
+    return if (std.zig.isValidId(name)) name else try std.fmt.allocPrint(arena, "{f}", .{std.zig.fmtId(name)});
 }
 
 /// Type text for a generated field, reusing the previous text for runs of the

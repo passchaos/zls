@@ -121,11 +121,15 @@ pub const CachedTupleTypes = struct {
     hash: u64 = 0,
 };
 
-/// Rendered detail strings of a generated container, stored contiguously.
+/// Rendered detail and sort strings of a generated container, stored
+/// contiguously.
 pub const CachedGeneratedDetails = struct {
     bytes: []const u8,
     /// `starts[index]..starts[index + 1]` slices `bytes`.
     starts: []const usize,
+    sort_bytes: []const u8,
+    /// `sort_starts[index]..sort_starts[index + 1]` slices `sort_bytes`.
+    sort_starts: []const usize,
 };
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.
@@ -1141,6 +1145,8 @@ pub fn putCachedGeneratedDetails(self: *DocumentStore, container: u32, value: Ca
     if (gop.found_existing) {
         self.allocator.free(gop.value_ptr.bytes);
         self.allocator.free(gop.value_ptr.starts);
+        self.allocator.free(gop.value_ptr.sort_bytes);
+        self.allocator.free(gop.value_ptr.sort_starts);
     }
     gop.value_ptr.* = value;
 }
@@ -1150,6 +1156,8 @@ fn clearGeneratedDetailCacheLocked(self: *DocumentStore) void {
     while (it.next()) |value| {
         self.allocator.free(value.bytes);
         self.allocator.free(value.starts);
+        self.allocator.free(value.sort_bytes);
+        self.allocator.free(value.sort_starts);
     }
     self.generated_detail_cache.clearRetainingCapacity();
 }
