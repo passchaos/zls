@@ -628,3 +628,12 @@ completion minima measured 320.5 us and 319.1 us before and 316.1 us and
 318.0 us after; the global completion measured 465.9 us and 464.7 us before
 and 447.9 us and 451.9 us after. The union and source-struct workloads stayed
 within run-to-run variation.
+
+The generated-container identity hash updated the hasher once per interned
+name, alignment, comptime flag, and enum value. Those arrays are tightly
+packed, so they are now hashed in one pass each. The 2048-field constructor
+field completion minima measured 324.8 us and 318.5 us before and 298.4 us and
+300.5 us after; the global completion minima measured 370.8 us and 379.8 us
+before and 334.6 us and 342.0 us after. The union and generated `@Struct`
+workloads improved by a similar amount and the source-struct workload stayed
+within run-to-run variation.
