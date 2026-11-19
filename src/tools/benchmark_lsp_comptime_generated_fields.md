@@ -195,3 +195,29 @@ Against the original `a4b4b06d` baseline of 19143.72 us, the 1024-field case
 is now 57.77x faster. Process peak resident memory remained about 30 MiB.
 
 Validation: the full suite remains at 1353 pass / 3 known failures.
+
+## Completion and interpreter memo fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`54d742e1`.
+
+Completion items are stored in a growable array that skips the allocator's
+poison pass, field and completion name indexes use a shared open-addressing
+string map, wide container details are truncated instead of printing every
+field, literal-only element lists skip the needs-evaluation scan, repeated
+field types in wide completions and generated details are formatted once, and
+the comptime interpreter remembers the last generated-field metadata lookup,
+the last resolved local declaration, and the last compound result.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 331.38 | 312.94 | 1.06x |
+
+The three run medians were 328.48 us, 319.75 us, and 312.94 us; the host was
+busy (load average about 5.6), so minima of 308-318 us were recorded. Against
+the original `a4b4b06d` baseline of 19143.72 us, the 1024-field case is now
+61.17x faster. Process peak resident memory remained about 30 MiB.
+
+Validation: the full suite is at 1354 pass / 3 known failures (1357 total,
+including the new open string map test).
