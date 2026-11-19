@@ -909,3 +909,10 @@ bytes, so it is now cached with both in the key (parameterless contexts
 only). The union completion minima measured 48.6 us and 47.7 us before and
 37.8 us and 37.0 us after. The constructor, global, and 512-field workloads
 stayed within run-to-run variation.
+
+The comptime interpreter re-sliced the same variable token whenever a loop
+body resolved a cell. Identifier names are now cached by node, so repeated
+iterations skip the token-to-name conversion. The 512-field source-struct
+workload minima measured 218.5 us and 222.2 us before and 214.3 us and
+214.5 us after. The constructor and union workloads stayed within run-to-run
+variation.
