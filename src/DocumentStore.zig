@@ -63,12 +63,18 @@ generated_detail_cache: std.AutoHashMapUnmanaged(u32, CachedGeneratedDetails) = 
 /// Runtime-safety verdicts for union declarations. The value is optional
 /// because resolution can fail to determine the build mode.
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
+/// Interned return types of type functions, valid for one analysis
+/// generation. The value lives in the intern pool.
+type_function_result_cache: std.HashMapUnmanaged(StringListCacheKey, analysis.Type, StringListCacheKey.Context, 80) = .empty,
 /// Syntax-only verdict on whether a function body needs comptime evaluation.
 needs_evaluation_cache: std.HashMapUnmanaged(StringListCacheKey, bool, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
 cimports: if (supports_build_system) std.array_hash_map.Auto(CImportHash, translate_c.Result) else void = if (supports_build_system) .empty else {},
 diagnostics_collection: *DiagnosticsCollection,
 builds_in_progress: std.atomic.Value(i32) = .init(0),
+/// Incremented whenever a document, build configuration, or server config
+/// changes, so cached analysis results keyed by it cannot go stale.
+analysis_generation: std.atomic.Value(u32) = .init(0),
 transport: ?*lsp.Transport = null,
 lsp_capabilities: struct {
     supports_work_done_progress: bool = false,
@@ -684,6 +690,7 @@ pub const Handle = struct {
         old_handle.line_index = handle.line_index;
         handle.line_index = .{};
         handle.source_hash.value = null;
+        handle.impl.store.bumpAnalysisGeneration();
         old_handle.trigram_store = handle.trigram_store;
         handle.trigram_store = .unset;
     }
@@ -1039,6 +1046,7 @@ pub fn deinit(self: *DocumentStore) void {
     self.clearGeneratedDetailCacheLocked();
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
+    self.type_function_result_cache.deinit(self.allocator);
     self.needs_evaluation_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
@@ -1240,6 +1248,28 @@ pub fn putCachedUnionSafety(self: *DocumentStore, key: StringListCacheKey, value
     if (self.union_safety_cache.count() >= string_list_cache_limit)
         self.union_safety_cache.clearRetainingCapacity();
     try self.union_safety_cache.put(self.allocator, key, value);
+}
+
+pub fn bumpAnalysisGeneration(self: *DocumentStore) void {
+    _ = self.analysis_generation.fetchAdd(1, .monotonic);
+}
+
+pub fn getAnalysisGeneration(self: *DocumentStore) u32 {
+    return self.analysis_generation.load(.monotonic);
+}
+
+pub fn getCachedTypeFunctionResult(self: *DocumentStore, key: StringListCacheKey) ?analysis.Type {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.type_function_result_cache.get(key);
+}
+
+pub fn putCachedTypeFunctionResult(self: *DocumentStore, key: StringListCacheKey, value: analysis.Type) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.type_function_result_cache.count() >= string_list_cache_limit)
+        self.type_function_result_cache.clearRetainingCapacity();
+    try self.type_function_result_cache.put(self.allocator, key, value);
 }
 
 pub fn getCachedNeedsEvaluation(self: *DocumentStore, key: StringListCacheKey) ?bool {
@@ -1888,6 +1918,7 @@ fn invalidateBuildFileWorker(self: *DocumentStore, build_file: *BuildFile) std.I
 
     while (true) {
         build_file.impl.version += 1;
+        self.bumpAnalysisGeneration();
         const new_version = build_file.impl.version;
 
         const build_config = loadBuildConfiguration(self, build_file.uri, new_version) catch |err| switch (err) {

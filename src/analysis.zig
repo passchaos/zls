@@ -1822,14 +1822,38 @@ pub fn resolveReturnValueOfFuncNode(
                 .continues, .unknown => .unknown_type,
             };
         }
+        // The static path depends only on the source and the analysis
+        // generation, so its interned result can outlive the request.
+        var cache_key: ?DocumentStore.StringListCacheKey = null;
+        if (analyser.comptime_interpreter == null and
+            analyser.typeof_comptime_values == null and
+            !analyser.evaluate_comptime_values and
+            !analyser.resolve_number_literal_values and
+            !analyser.evaluate_comptime_control_flow)
+        {
+            const source = tree.source;
+            const key: DocumentStore.StringListCacheKey = .{
+                .uri_hash = handle.uri.hash(),
+                .node = @intFromEnum(func_node),
+                .source_ptr = @intFromPtr(source.ptr),
+                .source_len = source.len,
+                .source_hash = sourceHash(analyser, handle),
+                .extra = analyser.store.getAnalysisGeneration(),
+            };
+            cache_key = key;
+            if (analyser.store.getCachedTypeFunctionResult(key)) |cached| return cached;
+        }
         // If this is a type function and it only contains a single return statement that returns
         // a container declaration, we will return that declaration.
-        const return_node = findReturnStatement(tree, body) orelse return .unknown_type;
-        if (tree.nodeData(return_node).opt_node.unwrap()) |return_expr| {
-            return try analyser.resolveTypeOfNodeInternal(.of(return_expr, handle)) orelse .unknown_type;
+        const result: Type = blk: {
+            const return_node = findReturnStatement(tree, body) orelse break :blk .unknown_type;
+            const return_expr = tree.nodeData(return_node).opt_node.unwrap() orelse break :blk .unknown_type;
+            break :blk try analyser.resolveTypeOfNodeInternal(.of(return_expr, handle)) orelse .unknown_type;
+        };
+        if (cache_key) |key| {
+            if (result.data == .ip_index) try analyser.store.putCachedTypeFunctionResult(key, result);
         }
-
-        return .unknown_type;
+        return result;
     }
 
     const return_type = fn_proto.ast.return_type.unwrap() orelse return null;

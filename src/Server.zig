@@ -1071,6 +1071,8 @@ pub fn resolveConfiguration(server: *Server) error{ Canceled, OutOfMemory }!void
     const new_force_autofix: bool = result.did_change.force_autofix;
 
     server.document_store.config = createDocumentStoreConfig(server.config_manager);
+    // Cached analysis results may depend on the resolved configuration.
+    server.document_store.bumpAnalysisGeneration();
 
     if (BuildOnSaveSupport.isSupportedComptime() and
         // If the client supports the `workspace/configuration` request, defer
