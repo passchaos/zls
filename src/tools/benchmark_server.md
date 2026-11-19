@@ -901,3 +901,11 @@ and 31.8 us before and 29.8 us and 30.1 us after; the global completion
 minima measured 39.2 us and 39.5 us before and 34.0 us and 34.2 us after; the
 union completion minima measured 47.2 us and 47.2 us before and 45.3 us and
 45.4 us after. The 512-field workload stayed within run-to-run variation.
+
+Creating an untagged generated union resolved `builtin.mode` through the
+comptime interpreter on every request to decide the default runtime safety.
+The verdict depends only on the declaration context and the builtin module's
+bytes, so it is now cached with both in the key (parameterless contexts
+only). The union completion minima measured 48.6 us and 47.7 us before and
+37.8 us and 37.0 us after. The constructor, global, and 512-field workloads
+stayed within run-to-run variation.
