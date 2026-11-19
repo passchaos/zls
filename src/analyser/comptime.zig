@@ -5075,11 +5075,21 @@ pub const Interpreter = struct {
     /// Resolve a field access on a local variable cell. The value obtained
     /// while validating the field is returned so compound assignments do not
     /// resolve the same path twice.
-    fn localFieldReference(
+    const FieldReferenceParts = struct {
+        storage: *Value.Cell,
+        value: Type,
+        name: []const u8,
+        position: ?usize,
+    };
+
+    /// Resolve a field access on a local variable cell without allocating a
+    /// reference. Compound assignments write through the known position and
+    /// only need the bundle for the rare name-based fallback.
+    fn localFieldReferenceParts(
         self: *Interpreter,
         handle: *Handle,
         node: Ast.Node.Index,
-    ) Error!?FieldReference {
+    ) Error!?FieldReferenceParts {
         const tree = &handle.tree;
         if (tree.nodeTag(node) != .field_access) return null;
         const base, const field_token = tree.nodeData(node).node_and_token;
@@ -5116,10 +5126,19 @@ pub const Interpreter = struct {
             }
         }
         const field_value = value orelse try self.analyser.resolveFieldAccess(stored, field_name) orelse return null;
+        return .{ .storage = storage, .value = field_value, .name = field_name, .position = position };
+    }
+
+    fn localFieldReference(
+        self: *Interpreter,
+        handle: *Handle,
+        node: Ast.Node.Index,
+    ) Error!?FieldReference {
+        const parts = try self.localFieldReferenceParts(handle, node) orelse return null;
         const bundle = try self.analyser.arena.create(FieldReferenceBundle);
-        bundle.path[0] = .{ .field = field_name };
-        bundle.reference = .{ .storage = storage, .path = &bundle.path };
-        return .{ .target = &bundle.reference, .value = field_value, .name = field_name, .position = position };
+        bundle.path[0] = .{ .field = parts.name };
+        bundle.reference = .{ .storage = parts.storage, .path = &bundle.path };
+        return .{ .target = &bundle.reference, .value = parts.value, .name = parts.name, .position = parts.position };
     }
 
     fn referenceForNode(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?*Value.Reference {
@@ -5818,12 +5837,14 @@ pub const Interpreter = struct {
     fn writeReferenceAtField(
         self: *Interpreter,
         handle: *Handle,
-        target: *Value.Reference,
+        target: ?*Value.Reference,
+        storage: *Value.Cell,
+        fallback_node: Ast.Node.Index,
         field_name: []const u8,
         position: usize,
         value: Type,
     ) Error!bool {
-        const stored = target.storage.value;
+        const stored = storage.value;
         var destination_buffer: Type = undefined;
         const destination: *const Type = if (stored.data == .comptime_value)
             &stored.data.comptime_value.ty
@@ -5845,8 +5866,9 @@ pub const Interpreter = struct {
                 }
             }
         }
-        if (try target.storage.writePathIndex(self.analyser, position, value)) return true;
-        return self.writeReferenceAlreadyTyped(handle, target, value, null);
+        if (try storage.writePathIndex(self.analyser, position, value)) return true;
+        const reference = target orelse try self.referenceForNode(handle, fallback_node) orelse return false;
+        return self.writeReferenceAlreadyTyped(handle, reference, value, null);
     }
 
     /// When the aggregate shares the generated container's field index its
@@ -7493,20 +7515,33 @@ pub const Interpreter = struct {
                     .assign_sub_sat => .sub_sat,
                     else => unreachable,
                 };
-                const target, const lhs_value, const field_name, const field_position = blk: {
-                    if (try self.localFieldReference(handle, lhs)) |pair| {
+                var storage: *Value.Cell = undefined;
+                var target: ?*Value.Reference = null;
+                var lhs_value: Type = undefined;
+                var field_name: ?[]const u8 = null;
+                var field_position: ?usize = null;
+                if (try self.localFieldReferenceParts(handle, lhs)) |pair| {
+                    if (pair.position) |position| {
                         // Match readReference: detach the snapshot path before
                         // the value can escape into the binary operation.
-                        if (pair.position) |position| {
-                            pair.target.storage.freezeFieldPath(position);
-                        } else {
-                            pair.target.storage.freezePath(pair.target.path);
-                        }
-                        break :blk .{ pair.target, pair.value, @as(?[]const u8, pair.name), pair.position };
+                        pair.storage.freezeFieldPath(position);
+                        storage = pair.storage;
+                        lhs_value = pair.value;
+                        field_name = pair.name;
+                        field_position = pair.position;
+                    } else {
+                        const reference = try self.referenceForNode(handle, lhs) orelse return .unknown;
+                        reference.storage.freezePath(reference.path);
+                        storage = reference.storage;
+                        target = reference;
+                        lhs_value = pair.value;
                     }
-                    const target = try self.referenceForNode(handle, lhs) orelse return .unknown;
-                    break :blk .{ target, try self.readReference(target) orelse return .unknown, null, null };
-                };
+                } else {
+                    const reference = try self.referenceForNode(handle, lhs) orelse return .unknown;
+                    storage = reference.storage;
+                    target = reference;
+                    lhs_value = try self.readReference(reference) orelse return .unknown;
+                }
                 const destination = try lhs_value.typeOf(analyser);
                 const operand_type = try self.compoundOperandType(destination, operation_tag);
                 const rhs_value = if (operand_type) |ty| blk: {
@@ -7546,8 +7581,8 @@ pub const Interpreter = struct {
                     break :blk result;
                 };
                 if (field_position) |position| {
-                    if (!try self.writeReferenceAtField(handle, target, field_name.?, position, value)) return .unknown;
-                } else if (!try self.writeReferenceAlreadyTyped(handle, target, value, null)) return .unknown;
+                    if (!try self.writeReferenceAtField(handle, target, storage, lhs, field_name.?, position, value)) return .unknown;
+                } else if (!try self.writeReferenceAlreadyTyped(handle, target.?, value, null)) return .unknown;
                 return .next;
             },
             .call, .call_comma, .call_one, .call_one_comma => return self.call(handle, node),
