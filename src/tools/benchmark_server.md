@@ -1131,3 +1131,17 @@ and 1376.9 us after; the 966-line file moved from 204.6/206.5/203.9 us to
 30,949,376 bytes). Writing list slots by hand instead of `append` to skip the
 allocator's uninitialized fill stayed within run-to-run variation and was
 reverted.
+
+## Memset attribution attempts
+
+`sample` attributes 40-60% of the semantic token, document symbol, and global
+completion profiles to `memset`, but the callers are hidden by inlining. A
+link-time `memset` interceptor was attempted to count calls and sizes; the
+byte-loop implementation was rewritten by the compiler into a `memset` call,
+so the instrumented binary stalled and the approach was abandoned. A counting
+allocator showed global completion making only 22 allocations per request but
+about 1 MiB in total, so the profile is not small-allocation fill overhead.
+Routing the analyser's request-scoped maps through the request arena (to
+avoid malloc/free churn) measured within run-to-run variation and was
+reverted. The next attribution attempt needs a profiler with inline stacks
+(for example a symbolized Tracy capture) rather than `sample`.
