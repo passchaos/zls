@@ -981,6 +981,15 @@ pub const Interpreter = struct {
     fn isLiteralLeaf(tree: *const Ast, node: Ast.Node.Index) bool {
         return switch (tree.nodeTag(unwrapGroupedSource(tree, node))) {
             .string_literal, .multiline_string_literal, .number_literal, .char_literal, .identifier, .enum_literal => true,
+            // An empty struct literal carries no values; checking the node
+            // shape avoids building the full struct-init view per element.
+            .struct_init_dot_two, .struct_init_dot_two_comma => blk: {
+                const nodes = tree.nodeData(node).opt_node_and_opt_node;
+                break :blk nodes[0].unwrap() == null and nodes[1].unwrap() == null;
+            },
+            .struct_init_dot, .struct_init_dot_comma => blk: {
+                break :blk tree.extraDataSlice(tree.nodeData(node).extra_range, Ast.Node.Index).len == 0;
+            },
             else => false,
         };
     }
