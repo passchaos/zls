@@ -174,6 +174,12 @@ fn sendToClientResponse(server: *Server, id: lsp.JsonRPCMessage.ID, result: anyt
     // TODO validate response is from a client to server request
     // TODO validate result type
 
+    if (@TypeOf(result) == ?types.completion.Result) {
+        if (try response_buffer.completionResponseStringify(server.allocator, id, result)) |message_stringified| {
+            return try sendSerializedToClient(server, message_stringified);
+        }
+    }
+
     const response: lsp.TypedJsonRPCResponse(@TypeOf(result)) = .{
         .id = id,
         .result_or_error = .{ .result = result },
@@ -239,6 +245,20 @@ fn sendToClientInternal(
     );
     errdefer allocator.free(message_stringified);
 
+    return writeSerialized(io, transport, message_stringified);
+}
+
+/// Send an already serialized message, taking ownership of its memory.
+fn sendSerializedToClient(server: *Server, message_stringified: []u8) error{ Canceled, OutOfMemory }![]u8 {
+    errdefer server.allocator.free(message_stringified);
+    return writeSerialized(server.io, server.transport, message_stringified);
+}
+
+fn writeSerialized(
+    io: std.Io,
+    transport: ?*lsp.Transport,
+    message_stringified: []u8,
+) error{ Canceled, OutOfMemory }![]u8 {
     if (transport) |t| {
         const tracy_zone = tracy.traceNamed(@src(), "Transport.writeJsonMessage");
         defer tracy_zone.end();

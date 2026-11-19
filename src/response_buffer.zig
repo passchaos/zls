@@ -1,5 +1,6 @@
 const std = @import("std");
-const types = @import("lsp").types;
+const lsp = @import("lsp");
+const types = lsp.types;
 
 const stack_buffer_size = 4096;
 
@@ -55,8 +56,356 @@ pub fn workspaceSymbolCapacityHint(result: ?types.workspace.Symbol.Result) usize
     return capacity;
 }
 
+/// Upper-bound estimate for a completion response. Items carry label, kind,
+/// detail, sort text, and an insert/replace edit in the common case.
+pub fn completionCapacityHint(result: ?types.completion.Result) usize {
+    const completion = result orelse return 0;
+    const items: []const types.completion.Item = switch (completion) {
+        .completion_items => |items| items,
+        .completion_list => |list| list.items,
+    };
+    var capacity: usize = 64;
+    for (items) |item| {
+        capacity +|= 96 +| item.label.len;
+        if (item.detail) |detail| capacity +|= 32 +| detail.len;
+        if (item.sortText) |sort| capacity +|= 32 +| sort.len;
+        if (item.filterText) |filter| capacity +|= 32 +| filter.len;
+        if (item.insertText) |insert| capacity +|= 32 +| insert.len;
+        if (item.labelDetails) |details| {
+            if (details.detail) |detail| capacity +|= 16 +| detail.len;
+            if (details.description) |description| capacity +|= 16 +| description.len;
+        }
+        if (item.textEdit) |edit| switch (edit) {
+            .text_edit => |text_edit| capacity +|= 96 +| text_edit.newText.len,
+            .insert_replace_edit => |insert_replace| capacity +|= 128 +| insert_replace.newText.len,
+        };
+    }
+    return capacity;
+}
+
+const JsonBuffer = struct {
+    bytes: []u8,
+    len: usize = 0,
+    allocator: std.mem.Allocator,
+
+    fn deinit(buffer: *JsonBuffer) void {
+        buffer.allocator.free(buffer.bytes);
+        buffer.* = undefined;
+    }
+
+    fn append(buffer: *JsonBuffer, data: []const u8) error{OutOfMemory}!void {
+        if (buffer.len + data.len > buffer.bytes.len) return buffer.appendSlow(data);
+        @memcpy(buffer.bytes[buffer.len..][0..data.len], data);
+        buffer.len += data.len;
+    }
+
+    fn appendSlow(buffer: *JsonBuffer, data: []const u8) error{OutOfMemory}!void {
+        try buffer.reserve(data.len);
+        return buffer.append(data);
+    }
+
+    fn reserve(buffer: *JsonBuffer, additional: usize) error{OutOfMemory}!void {
+        const needed = buffer.len + additional;
+        if (needed <= buffer.bytes.len) return;
+        const new_capacity = @max(needed, buffer.bytes.len + buffer.bytes.len / 2 + 64);
+        buffer.bytes = try buffer.allocator.realloc(buffer.bytes, new_capacity);
+    }
+
+    fn byte(buffer: *JsonBuffer, value: u8) error{OutOfMemory}!void {
+        if (buffer.len == buffer.bytes.len) try buffer.reserve(1);
+        buffer.bytes[buffer.len] = value;
+        buffer.len += 1;
+    }
+
+    fn number(buffer: *JsonBuffer, value: anytype) error{OutOfMemory}!void {
+        if (@typeInfo(@TypeOf(value)).int.signedness == .signed) {
+            var signed: i64 = value;
+            if (signed < 0) {
+                try buffer.byte('-');
+                signed = -signed;
+            }
+            return buffer.unsignedNumber(@intCast(signed));
+        }
+        return buffer.unsignedNumber(@intCast(value));
+    }
+
+    fn unsignedNumber(buffer: *JsonBuffer, value: u64) error{OutOfMemory}!void {
+        var text_buffer: [20]u8 = undefined;
+        var index: usize = text_buffer.len;
+        var remaining = value;
+        while (true) {
+            index -= 1;
+            text_buffer[index] = '0' + @as(u8, @intCast(remaining % 10));
+            remaining /= 10;
+            if (remaining == 0) break;
+        }
+        try buffer.append(text_buffer[index..]);
+    }
+
+    fn boolean(buffer: *JsonBuffer, value: bool) error{OutOfMemory}!void {
+        try buffer.append(if (value) "true" else "false");
+    }
+
+    fn string(buffer: *JsonBuffer, value: []const u8) error{OutOfMemory}!void {
+        try buffer.reserve(value.len + 2);
+        buffer.bytes[buffer.len] = '"';
+        buffer.len += 1;
+        var write_cursor: usize = 0;
+        for (value, 0..) |c, i| {
+            switch (c) {
+                0x20...0x21, 0x23...0x5B, 0x5D...0xFF => {},
+                0x00...0x1F, '\\', '"' => {
+                    const run = value[write_cursor..i];
+                    @memcpy(buffer.bytes[buffer.len..][0..run.len], run);
+                    buffer.len += run.len;
+                    try buffer.specialEscape(c);
+                    write_cursor = i + 1;
+                },
+            }
+        }
+        const run = value[write_cursor..];
+        @memcpy(buffer.bytes[buffer.len..][0..run.len], run);
+        buffer.len += run.len;
+        buffer.bytes[buffer.len] = '"';
+        buffer.len += 1;
+    }
+
+    fn specialEscape(buffer: *JsonBuffer, c: u8) error{OutOfMemory}!void {
+        switch (c) {
+            '\\' => try buffer.append("\\\\"),
+            '"' => try buffer.append("\\\""),
+            0x08 => try buffer.append("\\b"),
+            0x0C => try buffer.append("\\f"),
+            '\n' => try buffer.append("\\n"),
+            '\r' => try buffer.append("\\r"),
+            '\t' => try buffer.append("\\t"),
+            else => {
+                var text_buffer: [6]u8 = undefined;
+                const text = std.fmt.bufPrint(&text_buffer, "\\u{x:0>4}", .{c}) catch unreachable;
+                try buffer.append(text);
+            },
+        }
+    }
+};
+
+/// Consecutive completion items usually share their edit ranges, so the
+/// serialized range bytes are reused from the output buffer instead of
+/// formatting the same numbers again.
+const RangeCache = struct {
+    const Entry = struct { range: types.Range, start: usize, end: usize };
+
+    first: ?Entry = null,
+    second: ?Entry = null,
+
+    fn append(cache: *RangeCache, buffer: *JsonBuffer, range: types.Range) error{OutOfMemory}!void {
+        if (cache.first) |entry| {
+            if (std.meta.eql(entry.range, range)) {
+                // Reserve before slicing: growing the buffer may move it.
+                try buffer.reserve(entry.end - entry.start);
+                try buffer.append(buffer.bytes[entry.start..entry.end]);
+                return;
+            }
+        }
+        if (cache.second) |entry| {
+            if (std.meta.eql(entry.range, range)) {
+                try buffer.reserve(entry.end - entry.start);
+                try buffer.append(buffer.bytes[entry.start..entry.end]);
+                return;
+            }
+        }
+        const start = buffer.len;
+        try appendRange(buffer, range);
+        cache.second = cache.first;
+        cache.first = .{ .range = range, .start = start, .end = buffer.len };
+    }
+};
+
+/// Serialize a `textDocument/completion` response directly. Reflection
+/// serialization spends most of a wide response on per-field writer calls, so
+/// this path writes the envelope and the item fields into one buffer. Returns
+/// null when the result uses fields this path does not emit.
+pub fn completionResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?types.completion.Result,
+) error{OutOfMemory}!?[]u8 {
+    return completionResponseStringifyCapacity(allocator, id, result, completionCapacityHint(result) + 64);
+}
+
+fn completionResponseStringifyCapacity(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?types.completion.Result,
+    capacity: usize,
+) error{OutOfMemory}!?[]u8 {
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try buffer.append("{\"jsonrpc\":\"2.0\",\"id\":");
+    switch (id) {
+        .number => |number| try buffer.number(number),
+        .string => |string| try buffer.string(string),
+    }
+    try buffer.append(",\"result\":");
+    var range_cache: RangeCache = .{};
+    if (!try appendCompletionResult(&buffer, &range_cache, result)) {
+        buffer.deinit();
+        return null;
+    }
+    try buffer.byte('}');
+    if (buffer.len == buffer.bytes.len) return buffer.bytes;
+    return try allocator.realloc(buffer.bytes, buffer.len);
+}
+
+fn appendCompletionResult(buffer: *JsonBuffer, cache: *RangeCache, result: ?types.completion.Result) error{OutOfMemory}!bool {
+    const completion = result orelse {
+        try buffer.append("null");
+        return true;
+    };
+    switch (completion) {
+        .completion_items => |items| return appendCompletionItems(buffer, cache, items),
+        .completion_list => |list| {
+            if (list.itemDefaults != null or list.applyKind != null) return false;
+            try buffer.append("{\"isIncomplete\":");
+            try buffer.boolean(list.isIncomplete);
+            try buffer.append(",\"items\":");
+            if (!try appendCompletionItems(buffer, cache, list.items)) return false;
+            try buffer.byte('}');
+        },
+    }
+    return true;
+}
+
+fn appendCompletionItems(buffer: *JsonBuffer, cache: *RangeCache, items: []const types.completion.Item) error{OutOfMemory}!bool {
+    try buffer.byte('[');
+    for (items, 0..) |item, index| {
+        if (index != 0) try buffer.byte(',');
+        if (!try appendCompletionItem(buffer, cache, item)) return false;
+    }
+    try buffer.byte(']');
+    return true;
+}
+
+fn appendCompletionItem(buffer: *JsonBuffer, cache: *RangeCache, item: types.completion.Item) error{OutOfMemory}!bool {
+    // Fields this path does not emit must stay empty so the generic
+    // serializer can take over instead of dropping data.
+    if (item.preselect != null or item.insertTextMode != null or item.textEditText != null or
+        item.additionalTextEdits != null or item.commitCharacters != null or
+        item.command != null or item.data != null) return false;
+
+    try buffer.append("{\"label\":");
+    try buffer.string(item.label);
+
+    if (item.labelDetails) |details| {
+        try buffer.append(",\"labelDetails\":{");
+        var has_field = false;
+        if (details.detail) |detail| {
+            try buffer.append("\"detail\":");
+            try buffer.string(detail);
+            has_field = true;
+        }
+        if (details.description) |description| {
+            if (has_field) try buffer.byte(',');
+            try buffer.append("\"description\":");
+            try buffer.string(description);
+            has_field = true;
+        }
+        try buffer.byte('}');
+    }
+    if (item.kind) |kind| {
+        try buffer.append(",\"kind\":");
+        try buffer.number(@intFromEnum(kind));
+    }
+    if (item.tags) |tags| {
+        try buffer.append(",\"tags\":[");
+        for (tags, 0..) |tag, index| {
+            if (index != 0) try buffer.byte(',');
+            try buffer.number(@intFromEnum(tag));
+        }
+        try buffer.byte(']');
+    }
+    if (item.detail) |detail| {
+        try buffer.append(",\"detail\":");
+        try buffer.string(detail);
+    }
+    if (item.documentation) |documentation| switch (documentation) {
+        .string => |string| {
+            try buffer.append(",\"documentation\":");
+            try buffer.string(string);
+        },
+        .markup_content => |content| {
+            try buffer.append(",\"documentation\":{\"kind\":");
+            try buffer.string(@tagName(content.kind));
+            try buffer.append(",\"value\":");
+            try buffer.string(content.value);
+            try buffer.byte('}');
+        },
+    };
+    if (item.deprecated) |deprecated| {
+        try buffer.append(",\"deprecated\":");
+        try buffer.boolean(deprecated);
+    }
+    if (item.sortText) |sort_text| {
+        try buffer.append(",\"sortText\":");
+        try buffer.string(sort_text);
+    }
+    if (item.filterText) |filter_text| {
+        try buffer.append(",\"filterText\":");
+        try buffer.string(filter_text);
+    }
+    if (item.insertText) |insert_text| {
+        try buffer.append(",\"insertText\":");
+        try buffer.string(insert_text);
+    }
+    if (item.insertTextFormat) |format| {
+        try buffer.append(",\"insertTextFormat\":");
+        try buffer.number(@intFromEnum(format));
+    }
+    if (item.textEdit) |edit| {
+        try buffer.append(",\"textEdit\":");
+        switch (edit) {
+            .text_edit => |text_edit| {
+                try buffer.append("{\"range\":");
+                try cache.append(buffer, text_edit.range);
+                try buffer.append(",\"newText\":");
+                try buffer.string(text_edit.newText);
+                try buffer.byte('}');
+            },
+            .insert_replace_edit => |insert_replace| {
+                try buffer.append("{\"newText\":");
+                try buffer.string(insert_replace.newText);
+                try buffer.append(",\"insert\":");
+                try cache.append(buffer, insert_replace.insert);
+                try buffer.append(",\"replace\":");
+                try cache.append(buffer, insert_replace.replace);
+                try buffer.byte('}');
+            },
+        }
+    }
+    try buffer.byte('}');
+    return true;
+}
+
+fn appendRange(buffer: *JsonBuffer, range: types.Range) error{OutOfMemory}!void {
+    try buffer.append("{\"start\":");
+    try appendPosition(buffer, range.start);
+    try buffer.append(",\"end\":");
+    try appendPosition(buffer, range.end);
+    try buffer.byte('}');
+}
+
+fn appendPosition(buffer: *JsonBuffer, position: types.Position) error{OutOfMemory}!void {
+    try buffer.append("{\"line\":");
+    try buffer.number(position.line);
+    try buffer.append(",\"character\":");
+    try buffer.number(position.character);
+    try buffer.byte('}');
+}
+
 pub fn responseCapacityHint(result: anytype) usize {
     const Result = @TypeOf(result);
+    if (Result == ?types.completion.Result) {
+        return completionCapacityHint(result);
+    }
     if (Result == ?types.workspace.Symbol.Result) {
         return workspaceSymbolCapacityHint(result);
     }
@@ -212,4 +561,89 @@ test "workspace symbol result representations serialize identically" {
 
     try std.testing.expectEqualStrings(workspace_json, information_json);
     try std.testing.expect(@sizeOf(types.SymbolInformation) < @sizeOf(types.workspace.Symbol));
+}
+
+test "completion response json" {
+    const items = [_]types.completion.Item{
+        .{
+            .label = "field",
+            .kind = .Field,
+            .detail = "usize",
+            .sortText = "0field",
+            .textEdit = .{ .text_edit = .{
+                .newText = "field",
+                .range = .{
+                    .start = .{ .line = 1, .character = 2 },
+                    .end = .{ .line = 1, .character = 7 },
+                },
+            } },
+        },
+        .{
+            .label = "other",
+            .documentation = .{ .markup_content = .{ .kind = .plaintext, .value = "docs" } },
+            .deprecated = true,
+            .tags = &.{.Deprecated},
+            .insertText = "other",
+            .insertTextFormat = .Snippet,
+        },
+        .{
+            .label = "third",
+            .labelDetails = .{ .detail = "(x: usize)", .description = "fn" },
+            .kind = .Function,
+            .textEdit = .{ .insert_replace_edit = .{
+                .newText = "third()",
+                .insert = .{
+                    .start = .{ .line = 2, .character = 3 },
+                    .end = .{ .line = 2, .character = 3 },
+                },
+                .replace = .{
+                    .start = .{ .line = 2, .character = 3 },
+                    .end = .{ .line = 2, .character = 8 },
+                },
+            } },
+        },
+        .{
+            .label = "escaped \"quoted\"\n\ttabbed \\ value",
+            .documentation = .{ .string = "plain \"docs\"" },
+        },
+    };
+    const result: ?types.completion.Result = .{ .completion_list = .{
+        .isIncomplete = false,
+        .items = &items,
+    } };
+    const Response = lsp.TypedJsonRPCResponse(?types.completion.Result);
+    const response: Response = .{ .id = .{ .number = 1 }, .result_or_error = .{ .result = result } };
+    const generic = try stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = (try completionResponseStringify(std.testing.allocator, .{ .number = 1 }, result)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
+
+    // A result that uses fields the fast path does not emit must fall back.
+    const unsupported = [_]types.completion.Item{.{
+        .label = "with_command",
+        .command = .{ .title = "run", .command = "zls.run" },
+    }};
+    try std.testing.expectEqual(
+        @as(?[]u8, null),
+        try completionResponseStringify(std.testing.allocator, .{ .number = 1 }, .{ .completion_list = .{
+            .isIncomplete = false,
+            .items = &unsupported,
+        } }),
+    );
+
+    // Null results and string ids keep the envelope shape.
+    const null_generic = try stringifyAlloc(std.testing.allocator, Response{
+        .id = .{ .string = "req-1" },
+        .result_or_error = .{ .result = null },
+    }, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(null_generic);
+    const null_fast = (try completionResponseStringify(std.testing.allocator, .{ .string = "req-1" }, null)).?;
+    defer std.testing.allocator.free(null_fast);
+    try std.testing.expectEqualStrings(null_generic, null_fast);
+
+    // An undersized buffer must grow without invalidating cached range bytes.
+    const grown = (try completionResponseStringifyCapacity(std.testing.allocator, .{ .number = 1 }, result, 8)).?;
+    defer std.testing.allocator.free(grown);
+    try std.testing.expectEqualStrings(generic, grown);
 }

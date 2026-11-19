@@ -95,8 +95,9 @@ const WorkspaceResponse = lsp.TypedJsonRPCResponse(types.workspace.Symbol.Result
 const LocationResponse = lsp.TypedJsonRPCResponse(?[]types.Location);
 const HighlightResponse = lsp.TypedJsonRPCResponse(?[]types.DocumentHighlight);
 const WorkspaceEditResponse = lsp.TypedJsonRPCResponse(?types.WorkspaceEdit);
+const CompletionResponse = lsp.TypedJsonRPCResponse(?types.completion.Result);
 const DiagnosticNotification = lsp.TypedJsonRPCNotification(types.publish_diagnostics.Params);
-const SerializationMode = enum { standard, stack_prefix, capacity_hint };
+const SerializationMode = enum { standard, stack_prefix, capacity_hint, manual };
 
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
@@ -136,6 +137,10 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkHighlights(io, allocator, large_symbol_count, rounds, .capacity_hint);
     try benchmarkWorkspaceEdit(io, allocator, large_symbol_count, rounds, .stack_prefix);
     try benchmarkWorkspaceEdit(io, allocator, large_symbol_count, rounds, .capacity_hint);
+    try benchmarkCompletions(io, allocator, "completions-standard", large_symbol_count, rounds, .standard);
+    try benchmarkCompletions(io, allocator, "completions-stack", large_symbol_count, rounds, .stack_prefix);
+    try benchmarkCompletions(io, allocator, "completions-hinted", large_symbol_count, rounds, .capacity_hint);
+    try benchmarkCompletions(io, allocator, "completions-manual", large_symbol_count, rounds, .manual);
 
     try benchmarkDiagnostics(io, allocator, "diagnostics-empty-standard", 0, rounds, .standard);
     try benchmarkDiagnostics(io, allocator, "diagnostics-empty-stack", 0, rounds, .stack_prefix);
@@ -234,6 +239,51 @@ fn benchmarkWorkspaceEdit(
     const time_ns, const checksum_value = try measureTime(WorkspaceEditSerialization, io, allocator, response, rounds, mode);
     if (checksum_value != response_bytes *% rounds *% sample_count) return error.UnstableChecksum;
     printResult("workspace-edit", mode, edit_count, response_bytes, time_ns, checksum_value, allocation_stats);
+}
+
+fn benchmarkCompletions(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    name: []const u8,
+    item_count: usize,
+    rounds: usize,
+    mode: SerializationMode,
+) !void {
+    const items = try allocator.alloc(types.completion.Item, item_count);
+    defer allocator.free(items);
+    const insert: types.Range = .{
+        .start = .{ .line = 9, .character = 23 },
+        .end = .{ .line = 9, .character = 23 },
+    };
+    const replace: types.Range = .{
+        .start = .{ .line = 9, .character = 23 },
+        .end = .{ .line = 9, .character = 40 },
+    };
+    for (items) |*item| {
+        item.* = .{
+            .label = "representative_field_name",
+            .kind = .Field,
+            .detail = "usize",
+            .sortText = "0representative_field_name",
+            .textEdit = .{ .insert_replace_edit = .{
+                .newText = "representative_field_name",
+                .insert = insert,
+                .replace = replace,
+            } },
+        };
+    }
+    const result: ?types.completion.Result = .{ .completion_list = .{
+        .isIncomplete = false,
+        .items = items,
+    } };
+    const response: CompletionResponse = .{
+        .id = .{ .number = 1 },
+        .result_or_error = .{ .result = result },
+    };
+    const allocation_stats, const response_bytes = try measureAllocations(CompletionSerialization, allocator, response, mode);
+    const time_ns, const checksum_value = try measureTime(CompletionSerialization, io, allocator, response, rounds, mode);
+    if (checksum_value != response_bytes *% rounds *% sample_count) return error.UnstableChecksum;
+    printResult(name, mode, item_count, response_bytes, time_ns, checksum_value, allocation_stats);
 }
 
 fn printResult(
@@ -407,6 +457,7 @@ const WorkspaceSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.workspaceSymbolCapacityHint(response.result_or_error.result),
             ),
+            .manual => unreachable,
         };
     }
 };
@@ -424,6 +475,7 @@ const LocationSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
+            .manual => unreachable,
         };
     }
 };
@@ -441,6 +493,7 @@ const HighlightSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
+            .manual => unreachable,
         };
     }
 };
@@ -458,6 +511,29 @@ const WorkspaceEditSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.responseCapacityHint(response.result_or_error.result),
             ),
+            .manual => unreachable,
+        };
+    }
+};
+
+const CompletionSerialization = struct {
+    const Value = CompletionResponse;
+
+    fn stringify(allocator: std.mem.Allocator, response: Value, mode: SerializationMode) error{OutOfMemory}![]u8 {
+        return switch (mode) {
+            .standard => try std.json.Stringify.valueAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
+            .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, response, .{ .emit_null_optional_fields = false }),
+            .capacity_hint => try zls.response_buffer.stringifyAllocCapacity(
+                allocator,
+                response,
+                .{ .emit_null_optional_fields = false },
+                zls.response_buffer.responseCapacityHint(response.result_or_error.result),
+            ),
+            .manual => (try zls.response_buffer.completionResponseStringify(
+                allocator,
+                .{ .number = 1 },
+                response.result_or_error.result,
+            )) orelse unreachable,
         };
     }
 };
@@ -469,7 +545,7 @@ const DiagnosticSerialization = struct {
         return switch (mode) {
             .standard => try std.json.Stringify.valueAlloc(allocator, notification, .{ .emit_null_optional_fields = false }),
             .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, notification, .{ .emit_null_optional_fields = false }),
-            .capacity_hint => unreachable,
+            .capacity_hint, .manual => unreachable,
         };
     }
 };
