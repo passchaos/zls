@@ -86,12 +86,11 @@ pub const Completions = struct {
         completions.labels_indexed = true;
     }
 
-    pub fn ensureUnusedCapacity(
-        completions: *Completions,
+    fn ensureItemCapacity(
+        list: *std.ArrayListUnmanaged(types.completion.Item),
         allocator: std.mem.Allocator,
         additional_count: usize,
     ) !void {
-        const list = &completions.items_list;
         const needed = list.items.len + additional_count;
         if (list.capacity < needed) {
             // Every slot is written before it is read, so skip the poison pass
@@ -105,8 +104,27 @@ pub const Completions = struct {
             }
             list.* = .{ .items = new_items[0..list.items.len], .capacity = new_capacity };
         }
+    }
+
+    pub fn ensureUnusedCapacity(
+        completions: *Completions,
+        allocator: std.mem.Allocator,
+        additional_count: usize,
+    ) !void {
+        try ensureItemCapacity(&completions.items_list, allocator, additional_count);
         if (!completions.labels_indexed) try completions.ensureLabelIndex(allocator);
         try completions.label_index.ensureUnusedCapacity(allocator, @intCast(additional_count));
+    }
+
+    /// Reserve item slots for labels that are unique within the list. The
+    /// label index stays untouched, so a wide unique list never allocates it;
+    /// queries rebuild the index on demand.
+    pub fn ensureUnusedCapacityUnique(
+        completions: *Completions,
+        allocator: std.mem.Allocator,
+        additional_count: usize,
+    ) !void {
+        try ensureItemCapacity(&completions.items_list, allocator, additional_count);
     }
 
     pub fn append(
@@ -1210,18 +1228,18 @@ fn generatedFieldTypeText(
     return text;
 }
 
-fn decimalDigits(value: u32) usize {
+inline fn decimalDigits(value: u32) usize {
     var remaining = value;
     var digits: usize = 1;
     while (remaining >= 10) : (remaining /= 10) digits += 1;
     return digits;
 }
 
-fn fieldDetailLength(name: []const u8, type_text: []const u8, alignment: u16) usize {
+inline fn fieldDetailLength(name: []const u8, type_text: []const u8, alignment: u16) usize {
     return name.len + 2 + type_text.len + if (alignment != 0) 8 + decimalDigits(alignment) else 0;
 }
 
-fn writeFieldDetail(buffer: []u8, offset: usize, name: []const u8, type_text: []const u8, alignment: u16) usize {
+inline fn writeFieldDetail(buffer: []u8, offset: usize, name: []const u8, type_text: []const u8, alignment: u16) usize {
     var at = offset;
     @memcpy(buffer[at..][0..name.len], name);
     at += name.len;
@@ -1244,11 +1262,11 @@ fn writeFieldDetail(buffer: []u8, offset: usize, name: []const u8, type_text: []
     return at + type_text.len;
 }
 
-fn sortTextLength(score: usize, label: []const u8) usize {
+inline fn sortTextLength(score: usize, label: []const u8) usize {
     return (if (score < 10) 1 else decimalDigits(@intCast(score))) + 1 + label.len;
 }
 
-fn writeSortText(text: []u8, score: usize, label: []const u8) void {
+inline fn writeSortText(text: []u8, score: usize, label: []const u8) void {
     var at: usize = 0;
     if (score < 10) {
         // Scores are kind ranks; nearly every item has a single digit.

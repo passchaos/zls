@@ -36,6 +36,16 @@ fn appendCompletion(completions: *Completions, unique: bool, item: types.complet
     if (unique) completions.appendUniqueAssumeCapacity(item) else completions.appendAssumeCapacity(item);
 }
 
+/// Reserve field item slots. Unique-label lists skip the label index, which
+/// they never query.
+fn ensureFieldCapacity(completions: *Completions, arena: std.mem.Allocator, count: usize, unique: bool) !void {
+    if (unique) {
+        try completions.ensureUnusedCapacityUnique(arena, count);
+    } else {
+        try completions.ensureUnusedCapacity(arena, count);
+    }
+}
+
 /// Append a field item, filling a reserved slot for unique-label lists so the
 /// wide generated-field loops do not copy a large temporary item.
 fn appendFieldCompletion(completions: *Completions, unique: bool, label: []const u8, detail: ?[]const u8) void {
@@ -167,7 +177,7 @@ pub fn dotCompletions(
         },
         .struct_type => |struct_index| {
             const struct_info = ip.getStruct(struct_index);
-            try completions.ensureUnusedCapacity(arena, struct_info.fields.count());
+            try ensureFieldCapacity(completions, arena, struct_info.fields.count(), unique_labels);
             appended_fields_in_order = unique_labels;
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == struct_info.fields.count()) block else null
@@ -201,7 +211,7 @@ pub fn dotCompletions(
         },
         .enum_type => |enum_index| {
             const enum_info = ip.getEnum(enum_index);
-            try completions.ensureUnusedCapacity(arena, enum_info.fields.count());
+            try ensureFieldCapacity(completions, arena, enum_info.fields.count(), unique_labels);
             appended_fields_in_order = unique_labels;
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == enum_info.fields.count()) block else null
@@ -217,7 +227,7 @@ pub fn dotCompletions(
         },
         .union_type => |union_index| {
             const union_info = ip.getUnion(union_index);
-            try completions.ensureUnusedCapacity(arena, union_info.fields.count());
+            try ensureFieldCapacity(completions, arena, union_info.fields.count(), unique_labels);
             appended_fields_in_order = unique_labels;
             const stable_names = if (ip.generatedFieldNames(inner_ty)) |block|
                 if (block.names.len == union_info.fields.count()) block else null
