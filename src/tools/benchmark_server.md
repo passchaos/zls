@@ -498,3 +498,10 @@ the field type again, once per field. Equal interned types now share one
 formatted string. The 2048-field constructor field completion measured 591.0
 us and 599.3 us before and 546.8 us and 563.2 us after. The generated
 `@Struct` workload stayed within run-to-run variation.
+
+Local variable lookups hashed the declaration key (handle, enclosing scope,
+name) for every identifier use. A one-entry memo now compares those fields
+directly, which consecutive statements in a loop body usually match. The
+512-field workload measured 289.6 us and 289.1 us before and 272.4 us and
+272.9 us after; the 2048-field generated `@Struct` workload measured 554.6 us
+and 556.8 us before and 543.6 us and 541.0 us after.
