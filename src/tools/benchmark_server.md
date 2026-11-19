@@ -421,3 +421,12 @@ alternating pairs measured 283.0 us and 283.1 us before and 290.9 us and
 291.5 us after, a code-layout side effect; the isolated call dropped from
 2648 ns to 111 ns in a debug-build comparison, and the generated and
 constructor workloads measured within one percent of the previous build.
+
+Constructor name and type lists also allocated their output arrays with the
+allocator's poison pass before filling every element. Those arrays, the
+interned-name array, and the generated field-source array now skip the poison.
+The 2048-field constructor field completion measured 1069.5 us and 1072.5 us
+before and 1035.9 us and 1038.2 us after; the global completion over the same
+source measured 1593.8 us and 1580.4 us before and 1525.7 us and 1530.4 us
+after. The 2048-field generated `@Struct` workload measured 590.8 us and
+584.8 us before and 575.7 us and 574.3 us after.
