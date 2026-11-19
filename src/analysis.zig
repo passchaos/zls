@@ -220,7 +220,7 @@ fn generatedFieldSources(analyser: *Analyser, name_values: ?[]const Type) error{
         if (value.data == .string_value and value.data.string_value.source != null) break true;
     } else false;
     if (!has_source) return &.{};
-    const sources = try analyser.arena.alloc(?TokenWithHandle, values.len);
+    const sources = try allocUninitialized(?TokenWithHandle, analyser.arena, values.len);
     for (values, sources) |value, *source| source.* = if (value.data == .string_value) value.data.string_value.source else null;
     return sources;
 }
@@ -9382,7 +9382,7 @@ fn resolveSyntacticTupleElements(
 ) Error!?[]const *const Type {
     const handle = literal_options.node_handle.handle;
     const tree = &handle.tree;
-    const element_types = try analyser.arena.alloc(*const Type, elements.len);
+    const element_types = try allocUninitialized(*const Type, analyser.arena, elements.len);
     // Sibling elements share one lexical scope, so repeated identifier texts
     // resolve to the same declaration. Wide generated type lists repeat the
     // same primitive name thousands of times; check the previous name first
@@ -9645,8 +9645,8 @@ fn tryResolveSimpleStringList(
     elements: []const Ast.Node.Index,
 ) Error!?StringListLiteral {
     const tree = &literal_options.node_handle.handle.tree;
-    const strings = try analyser.arena.alloc([]const u8, elements.len);
-    const interned = try analyser.arena.alloc(InternPool.String, elements.len);
+    const strings = try allocUninitialized([]const u8, analyser.arena, elements.len);
+    const interned = try allocUninitialized(InternPool.String, analyser.arena, elements.len);
     for (elements, strings, interned) |element, *string, *name_index| {
         if (tree.nodeTag(element) != .string_literal) return null;
         // Scan the literal directly: `Ast.tokenSlice` re-runs the tokenizer
