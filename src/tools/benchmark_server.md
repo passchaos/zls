@@ -718,3 +718,12 @@ field completion minima measured 156.8 us, 158.2 us, and 157.8 us before and
 159.3 us before and 145.2 us after; the union completion minima measured
 185.8 us before and 174.8 us after. The generated `@Struct` and
 source-struct workloads stayed within run-to-run variation.
+
+The comptime needs-evaluation scan ran on every request for each type
+function body even though it only inspects syntax. Verdicts are now cached on
+the document store, keyed by URI, body node, and source bytes. The 2048-field
+constructor field completion minima measured 150.9 us and 153.3 us before and
+140.5 us and 140.2 us after; the global completion minima measured 148.1 us
+and 145.9 us before and 128.9 us and 125.4 us after; the union completion
+minima measured 181.8 us and 180.7 us before and 168.0 us and 170.3 us after.
+The 512-field workload stayed within run-to-run variation.
