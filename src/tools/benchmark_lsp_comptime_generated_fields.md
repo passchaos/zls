@@ -221,3 +221,25 @@ the original `a4b4b06d` baseline of 19143.72 us, the 1024-field case is now
 
 Validation: the full suite is at 1354 pass / 3 known failures (1357 total,
 including the new open string map test).
+
+## Loop field token and name map fast paths
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`c7e2e984`.
+
+The shared name map compares keys up to 16 bytes inline instead of calling
+`mem.eql` out of line, and loop bodies remember each field token's name range
+and field position in a direct-mapped table, so later iterations skip the
+identifier scan and the name hash.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 312.94 | 287.02 | 1.09x |
+
+The three run medians were 312.83 us, 297.73 us, and 287.02 us; the minima
+were 307.50 us, 281.00 us, and 282.29 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 66.70x faster. Process
+peak resident memory remained about 31 MiB.
+
+Validation: the full suite remains at 1354 pass / 3 known failures.
