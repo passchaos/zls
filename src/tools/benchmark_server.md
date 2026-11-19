@@ -571,3 +571,13 @@ generated union completion measured 530.9 us and 540.8 us before and 515.0 us
 and 505.3 us after, and its peak resident memory for 2000 requests dropped
 from about 144 MiB to about 31 MiB. The struct and field workloads stayed
 within run-to-run variation.
+
+The generated-container identity hash rehashed every field name string on
+each analysis, even though the field map needs interned names anyway. The
+identity now carries the interned names (interning them up front when a
+caller did not provide them) and hashes the indices instead of the text. The
+2048-field constructor field completion measured 605.4 us and 608.0 us before
+and 591.6 us and 589.4 us after; the global completion over the same source
+measured 741.0 us and 729.0 us before and 719.1 us and 695.5 us after; the
+generated `@Struct` workload measured 497.5 us before and 468.4 us after. The
+source-struct workloads stayed within run-to-run variation.
