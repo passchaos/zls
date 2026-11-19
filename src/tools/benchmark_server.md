@@ -553,3 +553,12 @@ after; the global completion over the same source measured 701.2 us before and
 619.1 us after; the generated `@Struct` workload measured 501.9 us before and
 469.8 us after. Process peak resident memory for 3000 constructor field
 completion requests dropped from about 270 MiB to about 31 MiB.
+
+Editing text above a wide constructor shifts its token indices, so the
+identity hash changes and the previous request's interned struct would not be
+found. Generated structs are now also indexed by field content, and a reuse
+only considers structs interned before the current analysis started, so
+distinct constructs in one request stay separate. The 2048-field constructor
+field completion stayed within run-to-run variation of the identity cache
+result, and its peak resident memory remains about 31 MiB instead of growing
+with every edited request.
