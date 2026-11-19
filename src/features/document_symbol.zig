@@ -294,7 +294,7 @@ fn convertSymbols(
     if (mapping_count > std.math.maxInt(u32)) return error.OutOfMemory;
     var stack_mappings: [stack_mapping_capacity]PositionTarget = undefined;
     const heap_mappings = if (mapping_count > stack_mappings.len)
-        try arena.alloc(PositionTarget, mapping_count)
+        try analysis.allocUninitialized(PositionTarget, arena, mapping_count)
     else
         null;
     defer if (heap_mappings) |mappings| arena.free(mappings);
