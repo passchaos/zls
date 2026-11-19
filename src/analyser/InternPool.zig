@@ -20,6 +20,10 @@ unions: SegmentedList(InternPool.Union, 0),
 /// construct reuses the interned struct instead of appending a copy, which
 /// otherwise grows the pool on every request.
 generated_structs_by_identity: std.AutoHashMapUnmanaged(u64, Struct.Index) = .empty,
+/// Generated unions keyed by constructor identity, for the same reason.
+generated_unions_by_identity: std.AutoHashMapUnmanaged(u64, Union.Index) = .empty,
+/// Generated enums keyed by constructor identity, for the same reason.
+generated_enums_by_identity: std.AutoHashMapUnmanaged(u64, Enum.Index) = .empty,
 /// Generated structs keyed by field content, so an edited document whose
 /// constructor identity changed (shifted tokens) still reuses the struct
 /// interned by an earlier request.
@@ -1193,6 +1197,8 @@ pub fn deinit(ip: *InternPool, gpa: Allocator) void {
     ip.enums.deinit(gpa);
     ip.unions.deinit(gpa);
     ip.generated_structs_by_identity.deinit(gpa);
+    ip.generated_unions_by_identity.deinit(gpa);
+    ip.generated_enums_by_identity.deinit(gpa);
     var content_it = ip.generated_structs_by_content.valueIterator();
     while (content_it.next()) |indices| indices.deinit(gpa);
     ip.generated_structs_by_content.deinit(gpa);
@@ -1548,6 +1554,30 @@ pub fn putGeneratedStructByIdentity(ip: *InternPool, identity_hash: u64, index: 
     ip.lock.lockUncancelable(ip.io);
     defer ip.lock.unlock(ip.io);
     try ip.generated_structs_by_identity.put(ip.gpa, identity_hash, index);
+}
+
+pub fn generatedUnionByIdentity(ip: *InternPool, identity_hash: u64) ?Union.Index {
+    ip.lock.lockSharedUncancelable(ip.io);
+    defer ip.lock.unlockShared(ip.io);
+    return ip.generated_unions_by_identity.get(identity_hash);
+}
+
+pub fn putGeneratedUnionByIdentity(ip: *InternPool, identity_hash: u64, index: Union.Index) Allocator.Error!void {
+    ip.lock.lockUncancelable(ip.io);
+    defer ip.lock.unlock(ip.io);
+    try ip.generated_unions_by_identity.put(ip.gpa, identity_hash, index);
+}
+
+pub fn generatedEnumByIdentity(ip: *InternPool, identity_hash: u64) ?Enum.Index {
+    ip.lock.lockSharedUncancelable(ip.io);
+    defer ip.lock.unlockShared(ip.io);
+    return ip.generated_enums_by_identity.get(identity_hash);
+}
+
+pub fn putGeneratedEnumByIdentity(ip: *InternPool, identity_hash: u64, index: Enum.Index) Allocator.Error!void {
+    ip.lock.lockUncancelable(ip.io);
+    defer ip.lock.unlock(ip.io);
+    try ip.generated_enums_by_identity.put(ip.gpa, identity_hash, index);
 }
 
 /// The number of interned structs. Generated-struct reuse only considers

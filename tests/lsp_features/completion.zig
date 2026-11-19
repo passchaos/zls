@@ -29525,6 +29525,44 @@ test "comptime condition reads untyped anonymous struct field" {
     , &.{.{ .label = "matched", .kind = .Field, .detail = "u8" }});
 }
 
+test "repeated completion reuses generated struct and union containers" {
+    const cases = [_][]const u8{
+        \\fn Select() type {
+        \\    return @Struct(.auto, null, &.{ "alpha", "beta" }, &.{ usize, usize }, &.{ .{}, .{} });
+        \\}
+        \\const selected: Select() = undefined;
+        \\const field = selected.
+        ,
+        \\fn Select() type {
+        \\    return @Union(.auto, null, &.{ "alpha", "beta" }, &.{ usize, usize }, &.{ .{}, .{} });
+        \\}
+        \\const selected: Select() = undefined;
+        \\const field = selected.
+        ,
+    };
+    for (cases) |source| {
+        var ctx: Context = try .init();
+        defer ctx.deinit();
+        ctx.server.config_manager.config.enable_snippets = false;
+
+        const test_uri = try ctx.addDocument(.{ .source = source });
+        const params: types.completion.Params = .{
+            .textDocument = .{ .uri = test_uri.raw },
+            .position = offsets.indexToPosition(source, source.len, ctx.server.offset_encoding),
+        };
+
+        var previous_len: ?usize = null;
+        for (0..2) |_| {
+            const response = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/completion", params);
+            const completion_list: types.completion.List = (response orelse return error.MissingCompletions).completion_list;
+            _ = try searchCompletionItemWithLabel(completion_list, "alpha");
+            _ = try searchCompletionItemWithLabel(completion_list, "beta");
+            if (previous_len) |len| try std.testing.expectEqual(len, completion_list.items.len);
+            previous_len = completion_list.items.len;
+        }
+    }
+}
+
 fn searchCompletionItemWithLabel(completion_list: types.completion.List, label: []const u8) !types.completion.Item {
     for (completion_list.items) |item| {
         if (std.mem.eql(u8, item.label, label)) return item;

@@ -10422,16 +10422,8 @@ fn createComptimeUnionType(
         .alignments = alignments,
         .field_sources = try analyser.generatedFieldSources(name_values),
     };
-    if (analyser.generated_container_identities.get(identity)) |ty| {
-        if (layout == .auto and tag_type == .none and original_tag == null and
-            (analyser.generated_union_safety.get(ty.ipIndex().?) orelse null) == null)
-        {
-            if (try analyser.runtimeSafetyAtUnionCreation(source)) |safety| {
-                try analyser.generated_union_safety.put(analyser.gpa, ty.ipIndex().?, safety);
-            }
-        }
-        return ty;
-    }
+    // Packed layout and tag validation can reject the type; run them before
+    // the identity lookup so a miss can reserve its slot without cleanup.
     var backing_int_ty = initial_backing_int_ty;
     if (layout == .@"packed") {
         if (field_types.len == 0) return null;
@@ -10459,25 +10451,53 @@ fn createComptimeUnionType(
             if (enum_name != interned_union_name) return null;
         }
     }
+    for (field_types) |field_type| if (!field_type.*.is_type_val) return null;
 
-    var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Union.Field) = .empty;
-    errdefer fields.deinit(analyser.gpa);
-    try fields.ensureTotalCapacity(analyser.gpa, names.len);
-    for (names, field_types, alignments, 0..) |name, field_type, alignment, index| {
-        const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
-        if (!field_type.*.is_type_val) return null;
-        fields.putAssumeCapacityNoClobber(name_index, .{ .ty = field_type.*.ipIndex() orelse .unknown_type, .alignment = alignment });
+    const identity_hash = GeneratedContainerIdentity.Context.hash(.{}, identity);
+    const gop = try analyser.generated_container_identities.getOrPutContextAdapted(
+        analyser.gpa,
+        identity,
+        GeneratedContainerIdentity.PrecomputedHashContext{ .hash_value = identity_hash },
+        .{},
+    );
+    if (gop.found_existing) {
+        const ty = gop.value_ptr.*;
+        if (layout == .auto and tag_type == .none and original_tag == null and
+            (analyser.generated_union_safety.get(ty.ipIndex().?) orelse null) == null)
+        {
+            if (try analyser.runtimeSafetyAtUnionCreation(source)) |safety| {
+                try analyser.generated_union_safety.put(analyser.gpa, ty.ipIndex().?, safety);
+            }
+        }
+        return ty;
     }
+    // Nothing below inserts into this map, so the reserved slot stays valid.
+    gop.key_ptr.* = identity;
 
-    const union_index = try analyser.ip.createUnion(.{
-        .tag_type = tag_type,
-        .backing_int_ty = backing_int_ty,
-        .fields = fields,
-        .namespace = .none,
-        .layout = layout,
-        .status = .fully_resolved,
-    });
-    fields = .empty;
+    var union_index: InternPool.Union.Index = undefined;
+    if (analyser.ip.generatedUnionByIdentity(identity_hash)) |cached| {
+        // The same construct was analyzed before (for example on an earlier
+        // completion request); reuse its interned union.
+        union_index = cached;
+    } else {
+        var fields: std.array_hash_map.Auto(InternPool.String, InternPool.Union.Field) = .empty;
+        errdefer fields.deinit(analyser.gpa);
+        try fields.ensureTotalCapacity(analyser.gpa, names.len);
+        for (names, field_types, alignments, 0..) |name, field_type, alignment, index| {
+            const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
+            fields.putAssumeCapacityNoClobber(name_index, .{ .ty = field_type.*.ipIndex() orelse .unknown_type, .alignment = alignment });
+        }
+        union_index = try analyser.ip.createUnion(.{
+            .tag_type = tag_type,
+            .backing_int_ty = backing_int_ty,
+            .fields = fields,
+            .namespace = .none,
+            .layout = layout,
+            .status = .fully_resolved,
+        });
+        fields = .empty;
+        try analyser.ip.putGeneratedUnionByIdentity(identity_hash, union_index);
+    }
     const union_type = try analyser.ip.get(.{ .union_type = union_index });
     const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
@@ -10488,13 +10508,15 @@ fn createComptimeUnionType(
     };
     try analyser.generated_union_fields.put(analyser.gpa, union_type, generated_fields);
     try analyser.cacheGeneratedFieldIndex(union_type, generated_fields);
+    const result = Type.fromIP(analyser, .type_type, union_type);
+    gop.value_ptr.* = result;
+    // The safety check can re-enter generated-container creation, so the
+    // identity is stored before it runs.
     const safety = if (layout == .auto and tag_type == .none and original_tag == null)
         try analyser.runtimeSafetyAtUnionCreation(source)
     else
         null;
     try analyser.generated_union_safety.put(analyser.gpa, union_type, safety);
-    const result = Type.fromIP(analyser, .type_type, union_type);
-    try analyser.generated_container_identities.put(analyser.gpa, identity, result);
     return result;
 }
 
@@ -10679,31 +10701,58 @@ fn createComptimeEnumType(
         .enum_values = raw_values,
         .is_exhaustive = mode == .exhaustive,
     } else null;
-    if (identity) |key| if (analyser.generated_container_identities.get(key)) |ty| return ty;
-    var fields: std.array_hash_map.Auto(InternPool.String, void) = .empty;
-    errdefer fields.deinit(analyser.gpa);
-    var values: std.array_hash_map.Auto(InternPool.Index, void) = .empty;
-    errdefer values.deinit(analyser.gpa);
-    try fields.ensureTotalCapacity(analyser.gpa, names.len);
-    try values.ensureTotalCapacity(analyser.gpa, names.len);
-    for (names, raw_values, 0..) |name, value, index| {
-        if (values.contains(value)) return null;
-        const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
-        fields.putAssumeCapacityNoClobber(name_index, {});
-        values.putAssumeCapacityNoClobber(value, {});
+    const identity_hash: ?u64 = if (identity) |key| GeneratedContainerIdentity.Context.hash(.{}, key) else null;
+    const IdentityMap = @TypeOf(analyser.generated_container_identities);
+    var reserved: ?IdentityMap.GetOrPutResult = null;
+    if (identity) |key| {
+        const gop = try analyser.generated_container_identities.getOrPutContextAdapted(
+            analyser.gpa,
+            key,
+            GeneratedContainerIdentity.PrecomputedHashContext{ .hash_value = identity_hash.? },
+            .{},
+        );
+        if (gop.found_existing) return gop.value_ptr.*;
+        gop.key_ptr.* = key;
+        reserved = gop;
+    }
+    var committed = false;
+    defer {
+        if (!committed) {
+            if (reserved) |gop| analyser.generated_container_identities.removeByPtr(gop.key_ptr);
+        }
     }
 
-    const enum_index = try analyser.ip.createEnum(.{
-        .tag_type = tag_type,
-        .fields = fields,
-        .values = values,
-        .namespace = .none,
-        .is_exhaustive = mode == .exhaustive,
-    });
-    fields = .empty;
-    values = .empty;
+    var enum_index: InternPool.Enum.Index = undefined;
+    const cached = if (identity_hash) |hash| analyser.ip.generatedEnumByIdentity(hash) else null;
+    if (cached) |index| {
+        enum_index = index;
+    } else {
+        var fields: std.array_hash_map.Auto(InternPool.String, void) = .empty;
+        errdefer fields.deinit(analyser.gpa);
+        var values: std.array_hash_map.Auto(InternPool.Index, void) = .empty;
+        errdefer values.deinit(analyser.gpa);
+        try fields.ensureTotalCapacity(analyser.gpa, names.len);
+        try values.ensureTotalCapacity(analyser.gpa, names.len);
+        for (names, raw_values, 0..) |name, value, index| {
+            if (values.contains(value)) return null;
+            const name_index = if (interned_names) |indices| indices[index] else try analyser.ip.string_pool.getOrPutString(analyser.store.io, analyser.gpa, name);
+            fields.putAssumeCapacityNoClobber(name_index, {});
+            values.putAssumeCapacityNoClobber(value, {});
+        }
+        enum_index = try analyser.ip.createEnum(.{
+            .tag_type = tag_type,
+            .fields = fields,
+            .values = values,
+            .namespace = .none,
+            .is_exhaustive = mode == .exhaustive,
+        });
+        fields = .empty;
+        values = .empty;
+        if (identity_hash) |hash| try analyser.ip.putGeneratedEnumByIdentity(hash, enum_index);
+    }
     const result = Type.fromIP(analyser, .type_type, try analyser.ip.get(.{ .enum_type = enum_index }));
-    if (identity) |key| try analyser.generated_container_identities.put(analyser.gpa, key, result);
+    if (reserved) |gop| gop.value_ptr.* = result;
+    committed = true;
     return result;
 }
 
