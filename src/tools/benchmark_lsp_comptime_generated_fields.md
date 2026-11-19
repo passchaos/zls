@@ -243,3 +243,28 @@ baseline of 19143.72 us, the 1024-field case is now 66.70x faster. Process
 peak resident memory remained about 31 MiB.
 
 Validation: the full suite remains at 1354 pass / 3 known failures.
+
+## Generated container reuse and wide name list cache
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`ccbb5073`.
+
+Generated structs, unions, and enums are reused across requests by
+constructor identity (with a content fallback for edited documents), the
+identity hash uses interned field-name indices, wide field-name lists are
+cached on the document store, and wide completion details are joined without
+format strings.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 287.02 | 243.79 | 1.18x |
+
+The three run medians were 249.81 us, 258.81 us, and 243.79 us; the minima
+were 240.33 us, 240.54 us, and 236.96 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 78.53x faster. Process
+peak resident memory remained about 31 MiB.
+
+Validation: the full completion suite is at 726 pass / 2 known failures (728
+total, including the new document-edit cache test) and the comptime suite at
+528 pass / 3 known failures.
