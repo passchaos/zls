@@ -297,3 +297,30 @@ test "document symbol cache hit matches the first response" {
     const second = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/documentSymbol", params) orelse return error.InvalidResponse;
     try expectSameSymbols(first.document_symbols, second.document_symbols);
 }
+
+test "document symbol cache is invalidated by edits" {
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+
+    const test_uri = try ctx.addDocument(.{ .source = 
+        \\const S = struct {
+        \\    alpha: u32,
+        \\};
+    });
+    const params: types.DocumentSymbol.Params = .{ .textDocument = .{ .uri = test_uri.raw } };
+
+    const first = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/documentSymbol", params) orelse return error.InvalidResponse;
+    try std.testing.expectEqualStrings("alpha", first.document_symbols[0].children.?[0].name);
+
+    try ctx.server.sendNotificationSync(ctx.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+        .textDocument = .{ .uri = test_uri.raw, .version = 2 },
+        .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = 
+        \\const S = struct {
+        \\    beta: u32,
+        \\};
+        } }},
+    });
+
+    const second = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/documentSymbol", params) orelse return error.InvalidResponse;
+    try std.testing.expectEqualStrings("beta", second.document_symbols[0].children.?[0].name);
+}
