@@ -392,3 +392,11 @@ second time to look for deferred expressions. The block loop now records
 whether any defer exists and skips that unwind scan entirely. The 512-field
 workload measured 282.3 us and 281.1 us before and 279.1 us and 278.8 us
 after (800-round alternating pairs under high host load).
+
+Generated struct and union constructors also allocated their `GeneratedField`
+records with the allocator's poison pass, even though a following loop writes
+every record. Those arrays, plus the anonymous-literal type and default
+arrays, are now allocated without the poison. The 2048-field generated
+`@Struct` workload measured 652.6 us and 637.0 us before and 622.5 us and
+606.9 us after; the 2048-field constructor workload measured 1763.5 us and
+1750.6 us before and 1702.0 us and 1701.3 us after.
