@@ -295,6 +295,8 @@ pub const Handle = struct {
     line_starts: ?[]const usize = null,
     /// Lazily built line index of `tree.source`, owned by this handle.
     line_index: LineIndex = .{},
+    /// Lazily built hash of `tree.source`, reset whenever the tree changes.
+    source_hash: SourceHash = .{},
     trigram_store: Lazy(TrigramStore, TrigramStoreContext) = .unset,
 
     /// private field
@@ -326,6 +328,22 @@ pub const Handle = struct {
         fn deinit(index: *LineIndex, allocator: std.mem.Allocator) void {
             if (index.value) |value| allocator.free(value);
             index.value = null;
+        }
+    };
+
+    pub const SourceHash = struct {
+        mutex: std.Io.Mutex = .init,
+        value: ?u64 = null,
+
+        /// **Thread safe** hashes the document source once per version.
+        pub fn get(hash: *SourceHash, handle: *Handle) u64 {
+            const store = handle.impl.store;
+            hash.mutex.lockUncancelable(store.io);
+            defer hash.mutex.unlock(store.io);
+            if (hash.value) |value| return value;
+            const value = std.hash.Wyhash.hash(0, handle.tree.source);
+            hash.value = value;
+            return value;
         }
     };
 
@@ -371,6 +389,11 @@ pub const Handle = struct {
     pub fn getLineStarts(self: *Handle) error{OutOfMemory}![]const usize {
         if (self.line_starts) |starts| return starts;
         return try self.line_index.get(self);
+    }
+
+    /// Hash of `tree.source`, computed once per document version.
+    pub fn getSourceHash(self: *Handle) u64 {
+        return self.source_hash.get(self);
     }
 
     fn analysisAllocator(self: *Handle, fallback: std.mem.Allocator) std.mem.Allocator {
@@ -660,6 +683,7 @@ pub const Handle = struct {
         handle.document_scope = .unset;
         old_handle.line_index = handle.line_index;
         handle.line_index = .{};
+        handle.source_hash.value = null;
         old_handle.trigram_store = handle.trigram_store;
         handle.trigram_store = .unset;
     }

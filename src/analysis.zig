@@ -316,7 +316,7 @@ fn sourceHash(analyser: *Analyser, handle: *DocumentStore.Handle) u64 {
         if (memo.handle == handle and memo.source_ptr == source.ptr and memo.source_len == source.len)
             return memo.hash;
     }
-    const hash = std.hash.Wyhash.hash(0, source);
+    const hash = handle.getSourceHash();
     analyser.source_hash_memo = .{
         .handle = handle,
         .source_ptr = source.ptr,

@@ -2102,7 +2102,7 @@ fn cachedSnapshotTree(
         .identifier => &server.completion_identifier_snapshot,
         .prefix => &server.completion_prefix_snapshot,
     };
-    const source_hash = std.hash.Wyhash.hash(0, handle.tree.source);
+    const source_hash = handle.getSourceHash();
     if (cache_ptr.*) |*cache| {
         if (cache.handle == handle and cache.source_index == source_index and cache.source_hash == source_hash) {
             return cache;
