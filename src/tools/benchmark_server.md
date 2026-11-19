@@ -935,3 +935,11 @@ stayed within run-to-run variation.
 Caching the cell an identifier node resolves to (invalidated by `var`
 declarations) did not move the 512-field workload: medians stayed at about
 200 us with and without it, so the memo was reverted.
+
+Wide-list caches and the completion snapshot cache hashed the full document
+source on every request to build their keys. Document handles now keep the
+source hash lazily and drop it when `refresh` replaces the tree, so later
+requests reuse it. The global completion minima measured 36.7 us and 36.8 us
+before and 34.0 us and 34.0 us after; the 2048-field constructor field
+completion minima measured 32.4 us and 32.0 us before and 31.0 us and 31.0 us
+after. The union and 512-field workloads stayed within run-to-run variation.
