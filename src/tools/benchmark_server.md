@@ -1213,3 +1213,16 @@ On the 966-line/360-declaration file a repeated request measured
 hashes the key), with identical payloads. The semantic token feature tests
 pass and the full suite stays at 1367/1369 with the two known failures and
 no leaks.
+
+## Document symbol result cache
+
+Document symbols recomputed the whole tree on every request. The handler now
+caches the tree in the document store, keyed by the source allocation and
+hash, the analysis generation, and the offset encoding. The store keeps a
+deep copy: children arrays are cloned into store memory while names and
+details are source slices valid for the same generation. At most four
+document versions are retained. On the 966-line/360-declaration file a
+repeated request measured 197.8/199.7 us minimum before and 0.08 us after,
+with identical trees. A new test requests document symbols twice and compares
+the trees element by element; the full suite stays at 1368/1370 with the two
+known failures and no leaks.
