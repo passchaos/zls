@@ -80,12 +80,14 @@ pub fn getDocumentSymbols(
         last_var_decl_name_token: Ast.OptionalTokenIndex,
         parent_container: Ast.Node.Index,
     };
-    var stack: std.ArrayList(StackEntry) = try .initCapacity(arena, 16);
-    stack.appendAssumeCapacity(.{
+    // The walk cannot nest deeper than the AST node count.
+    const stack_storage = try analysis.allocUninitialized(StackEntry, arena, @max(tree.nodes.len, 1));
+    var stack_len: usize = 1;
+    stack_storage[0] = .{
         .current_symbols = &symbols,
         .last_var_decl_name_token = .none,
         .parent_container = .root,
-    });
+    };
 
     var walker: ast.Walker = try .init(arena, tree, .root);
     defer walker.deinit(arena);
@@ -93,13 +95,14 @@ pub fn getDocumentSymbols(
         const node = switch (event) {
             .open => |node| node,
             .close => {
-                stack.items.len -= 1;
+                stack_len -= 1;
                 continue;
             },
         };
 
-        try stack.append(arena, stack.getLast());
-        const stack_entry: *StackEntry = &stack.items[stack.items.len - 1];
+        stack_storage[stack_len] = stack_storage[stack_len - 1];
+        stack_len += 1;
+        const stack_entry: *StackEntry = &stack_storage[stack_len - 1];
 
         const symbol: Symbol = switch (tree.nodeTag(node)) {
             .global_var_decl,
@@ -260,7 +263,7 @@ pub fn getDocumentSymbols(
         total_symbol_count += 1;
     }
 
-    std.debug.assert(stack.items.len == 0);
+    std.debug.assert(stack_len == 0);
 
     return try convertSymbols(
         arena,
