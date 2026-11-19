@@ -927,7 +927,9 @@ pub const Interpreter = struct {
     const EvaluatedSource = struct {
         value: Type,
         source_node: ?Ast.Node.Index,
-        capture_target: ?CaptureTarget = null,
+        /// Stored out of line: a capture target embeds a pointee snapshot and
+        /// would otherwise make every evaluated expression carry it by value.
+        capture_target: ?*CaptureTarget = null,
         result_stored: bool = false,
     };
 
@@ -1288,7 +1290,7 @@ pub const Interpreter = struct {
         if (tree.blockStatements(&block_buffer, unwrapped) != null) {
             if (!self.tick()) return null;
             const result = self.expressionResult(try self.block(handle, unwrapped, .none, true)) orelse return null;
-            return .{ .value = result.value, .target = result.capture_target };
+            return .{ .value = result.value, .target = if (result.capture_target) |target| target.* else null };
         }
         if (tree.nodeTag(unwrapped) == .if_simple or tree.nodeTag(unwrapped) == .@"if") {
             return switch (try self.ifTarget(handle, unwrapped) orelse return null) {
@@ -1302,7 +1304,7 @@ pub const Interpreter = struct {
         if (tree.nodeTag(unwrapped) == .@"switch" or tree.nodeTag(unwrapped) == .switch_comma) {
             if (tree.switchFull(unwrapped).label_token != null) {
                 const result = self.expressionResult(try self.switchLoop(handle, unwrapped, true, .none, true)) orelse return null;
-                return .{ .value = result.value, .target = result.capture_target };
+                return .{ .value = result.value, .target = if (result.capture_target) |target| target.* else null };
             }
             const target = try self.switchTarget(handle, unwrapped) orelse return null;
             return self.captureOperand(handle, target, depth + 1);
@@ -1315,7 +1317,7 @@ pub const Interpreter = struct {
                 .none,
                 true,
             )) orelse return null;
-            return .{ .value = result.value, .target = result.capture_target };
+            return .{ .value = result.value, .target = if (result.capture_target) |target| target.* else null };
         }
         if (tree.nodeTag(unwrapped) == .@"while" or tree.nodeTag(unwrapped) == .while_simple or
             tree.nodeTag(unwrapped) == .while_cont)
@@ -1327,7 +1329,7 @@ pub const Interpreter = struct {
                 .none,
                 true,
             )) orelse return null;
-            return .{ .value = result.value, .target = result.capture_target };
+            return .{ .value = result.value, .target = if (result.capture_target) |target| target.* else null };
         }
         if (tree.nodeTag(unwrapped) == .slice or tree.nodeTag(unwrapped) == .slice_open or
             tree.nodeTag(unwrapped) == .slice_sentinel)
@@ -6693,7 +6695,12 @@ pub const Interpreter = struct {
             const flow: Flow = if (expression) expression_flow: {
                 const result: ?EvaluatedSource = if (preserve_capture_target) capture: {
                     const operand = try self.captureOperand(handle, target, 0) orelse break :capture null;
-                    break :capture .{ .value = operand.value, .source_node = target, .capture_target = operand.target };
+                    const capture_target: ?*CaptureTarget = if (operand.target) |operand_target| stored: {
+                        const stored = try self.analyser.arena.create(CaptureTarget);
+                        stored.* = operand_target;
+                        break :stored stored;
+                    } else null;
+                    break :capture .{ .value = operand.value, .source_node = target, .capture_target = capture_target };
                 } else try self.evalSourceWithResultLocation(handle, target, destination);
                 if (self.pending_flow) |pending| {
                     self.pending_flow = null;
@@ -6951,10 +6958,15 @@ pub const Interpreter = struct {
                     if (break_target) |target| {
                         if (target.preserve_capture_target) {
                             const captured = try self.captureOperand(handle, expression, 0) orelse return .unknown;
+                            const capture_target: ?*CaptureTarget = if (captured.target) |captured_target| stored: {
+                                const stored = try self.analyser.arena.create(CaptureTarget);
+                                stored.* = captured_target;
+                                break :stored stored;
+                            } else null;
                             break :blk .{
                                 .value = if (captured.value.is_type_val) captured.value else try self.captureBindings(captured.value),
                                 .source_node = expression,
-                                .capture_target = captured.target,
+                                .capture_target = capture_target,
                             };
                         }
                     }
