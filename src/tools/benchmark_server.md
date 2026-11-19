@@ -776,3 +776,11 @@ constructor field completion minima measured 87.8 us and 88.9 us before and
 128.7 us before and 112.0 us and 113.3 us after; the generated `@Struct`
 workload measured 338.7 us and 355.8 us before and 334.4 us and 336.0 us
 after. The global and 512-field workloads stayed within run-to-run variation.
+
+Generated-field details were allocated one string at a time. The completion
+loop now sizes a single detail buffer from the run-cached type texts and
+fills it in place. The 2048-field constructor field completion minima
+measured 86.0 us and 86.3 us before and 81.3 us and 82.1 us after; the union
+completion minima measured 114.8 us and 114.3 us before and 110.9 us and
+109.5 us after. The global and 512-field workloads stayed within run-to-run
+variation.
