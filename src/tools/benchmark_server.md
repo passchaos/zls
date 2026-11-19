@@ -295,3 +295,12 @@ and range-operator boundaries. The 512-field workload measured 529.6 us and
 526.6 us before and 526.7 us and 525.3 us after; the 2048-field generated
 `@Struct` workload measured 822.8 us and 823.0 us before and 809.7 us and
 817.5 us after.
+
+Local variable lookups resolved the innermost scope for every identifier by
+walking the scope tree, which also passed the document scope by value at each
+level. The interpreter now remembers the resolved scope together with the
+source range where it remains innermost: the range ends at the next child
+scope, and the document scope pointer is reused. The 512-field workload
+measured 521.0 us and 523.2 us before and 495.3 us and 493.3 us after; the
+2048-field generated `@Struct` workload measured 827.8 us and 816.2 us before
+and 803.6 us and 804.2 us after.
