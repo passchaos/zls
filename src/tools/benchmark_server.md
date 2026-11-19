@@ -652,3 +652,11 @@ runs first. The 2048-field constructor field completion minima measured
 after; the global completion measured 401.3 us and 405.8 us before and
 357.9 us and 357.3 us after. The union and source-struct workloads stayed
 within run-to-run variation.
+
+The generated-container identity equality compared every field name string.
+Since equal names intern to equal indices in one pool, the check now compares
+the interned index arrays when both sides have them. The union completion
+minima measured 294.0 us before and 287.4 us after and the generated
+`@Struct` workload minima measured 382.8 us before and 370.2 us after; the
+constructor, global, and source-struct workloads stayed within run-to-run
+variation.
