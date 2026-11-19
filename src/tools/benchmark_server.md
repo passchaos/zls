@@ -1237,3 +1237,14 @@ up to sixteen versions. On the 966-line/360-declaration file a repeated
 request measured 150.8 us before and 0.08 us after. A new test requests
 folding ranges twice and compares the results; the full suite stays at
 1369/1371 with the two known failures and no leaks.
+
+The three document-wide caches were also validated over a real stdio session
+against a `ReleaseSafe` build: repeated `documentSymbol`, `semanticTokens/full`,
+and `foldingRange` requests returned byte-identical payloads, and a
+`textDocument/didChange` that renamed a field (`alpha` to `beta`) made the next
+requests reflect the edit, confirming the generation keyed invalidation. Two
+environment quirks surfaced during the validation and are not caused by these
+changes: the server resolves `zig env` through the guarded `zig` wrapper on
+this host, which can block while other builds hold the tree guard, and an
+`exit` notification with an empty object for `params` hits a parse error that
+also reproduces on a pre-cache binary (sending `params: null` exits cleanly).
