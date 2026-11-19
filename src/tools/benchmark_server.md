@@ -848,3 +848,11 @@ after; the global completion minima measured 45.9 us and 45.8 us before and
 41.0 us and 40.9 us after; the union completion minima measured 76.3 us and
 76.2 us before and 75.0 us and 74.8 us after. The 512-field workload stayed
 within run-to-run variation.
+
+Generated field details were rendered and copied on every request even though
+the text depends only on the container's interned fields. Detail blocks are
+now rendered once into persistent storage and sliced for later requests. The
+2048-field constructor field completion minima measured 64.0 us and 67.8 us
+before and 49.6 us and 47.1 us after; the union completion minima measured
+75.5 us and 75.5 us before and 59.4 us and 59.3 us after. The global and
+512-field workloads stayed within run-to-run variation.
