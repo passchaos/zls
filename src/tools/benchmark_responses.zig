@@ -150,6 +150,7 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkDiagnostics(io, allocator, "diagnostics-small-stack", 8, rounds, .stack_prefix);
     try benchmarkDiagnostics(io, allocator, "diagnostics-large-standard", large_diagnostic_count, rounds, .standard);
     try benchmarkDiagnostics(io, allocator, "diagnostics-large-stack", large_diagnostic_count, rounds, .stack_prefix);
+    try benchmarkDiagnostics(io, allocator, "diagnostics-large-manual", large_diagnostic_count, rounds, .manual);
 }
 
 fn benchmarkLocations(
@@ -547,7 +548,8 @@ const DiagnosticSerialization = struct {
         return switch (mode) {
             .standard => try std.json.Stringify.valueAlloc(allocator, notification, .{ .emit_null_optional_fields = false }),
             .stack_prefix => try zls.response_buffer.stringifyAlloc(allocator, notification, .{ .emit_null_optional_fields = false }),
-            .capacity_hint, .manual => unreachable,
+            .capacity_hint => unreachable,
+            .manual => (try zls.response_buffer.diagnosticNotificationStringify(allocator, notification.params.?)) orelse unreachable,
         };
     }
 };

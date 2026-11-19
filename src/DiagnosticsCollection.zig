@@ -285,16 +285,18 @@ pub fn publishDiagnostics(collection: *DiagnosticsCollection) (std.mem.Allocator
             var diagnostics: std.ArrayList(lsp.types.Diagnostic) = .empty;
             try collection.collectLspDiagnosticsForDocument(document_uri, collection.offset_encoding, arena_allocator.allocator(), &diagnostics);
 
-            const notification: lsp.TypedJsonRPCNotification(lsp.types.publish_diagnostics.Params) = .{
-                .method = "textDocument/publishDiagnostics",
-                .params = .{
-                    .uri = document_uri.raw,
-                    .diagnostics = diagnostics.items,
-                },
+            const params: lsp.types.publish_diagnostics.Params = .{
+                .uri = document_uri.raw,
+                .diagnostics = diagnostics.items,
             };
-
             // TODO make the diagnostics serializable without requiring the mutex to be locked
-            break :blk try response_buffer.stringifyAlloc(collection.allocator, notification, .{ .emit_null_optional_fields = false });
+            break :blk (try response_buffer.diagnosticNotificationStringify(collection.allocator, params)) orelse fallback: {
+                const notification: lsp.TypedJsonRPCNotification(lsp.types.publish_diagnostics.Params) = .{
+                    .method = "textDocument/publishDiagnostics",
+                    .params = params,
+                };
+                break :fallback try response_buffer.stringifyAlloc(collection.allocator, notification, .{ .emit_null_optional_fields = false });
+            };
         };
         defer collection.allocator.free(json_message);
 

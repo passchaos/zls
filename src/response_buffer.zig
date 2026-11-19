@@ -251,6 +251,83 @@ fn completionResponseStringifyCapacity(
     return try allocator.realloc(buffer.bytes, buffer.len);
 }
 
+/// Serialize a `textDocument/publishDiagnostics` notification. Returns null
+/// when a diagnostic uses fields this path does not emit.
+pub fn diagnosticNotificationStringify(
+    allocator: std.mem.Allocator,
+    params: types.publish_diagnostics.Params,
+) error{OutOfMemory}!?[]u8 {
+    var capacity: usize = 64 +| params.uri.len;
+    for (params.diagnostics) |diagnostic| {
+        capacity +|= 128 +| diagnostic.message.len;
+        if (diagnostic.source) |source| capacity +|= 16 +| source.len;
+        if (diagnostic.relatedInformation) |related| {
+            for (related) |info| capacity +|= 64 +| info.location.uri.len +| info.message.len;
+        }
+    }
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try buffer.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");
+    try buffer.string(params.uri);
+    if (params.version) |version| {
+        try buffer.append(",\"version\":");
+        try buffer.number(version);
+    }
+    try buffer.append(",\"diagnostics\":[");
+    var ranges: RangeCache = .{};
+    for (params.diagnostics, 0..) |diagnostic, index| {
+        if (index != 0) try buffer.byte(',');
+        if (diagnostic.codeDescription != null or diagnostic.data != null) {
+            buffer.deinit();
+            return null;
+        }
+        try buffer.append("{\"range\":");
+        try ranges.append(&buffer, diagnostic.range);
+        if (diagnostic.severity) |severity| {
+            try buffer.append(",\"severity\":");
+            try buffer.number(@intFromEnum(severity));
+        }
+        if (diagnostic.code) |code| {
+            try buffer.append(",\"code\":");
+            switch (code) {
+                .number => |number| try buffer.number(number),
+                .string => |string| try buffer.string(string),
+            }
+        }
+        if (diagnostic.source) |source| {
+            try buffer.append(",\"source\":");
+            try buffer.string(source);
+        }
+        try buffer.append(",\"message\":");
+        try buffer.string(diagnostic.message);
+        if (diagnostic.tags) |tags| {
+            try buffer.append(",\"tags\":[");
+            for (tags, 0..) |tag, tag_index| {
+                if (tag_index != 0) try buffer.byte(',');
+                try buffer.number(@intFromEnum(tag));
+            }
+            try buffer.byte(']');
+        }
+        if (diagnostic.relatedInformation) |related| {
+            try buffer.append(",\"relatedInformation\":[");
+            for (related, 0..) |info, info_index| {
+                if (info_index != 0) try buffer.byte(',');
+                try buffer.append("{\"location\":{\"uri\":");
+                try buffer.string(info.location.uri);
+                try buffer.append(",\"range\":");
+                try ranges.append(&buffer, info.location.range);
+                try buffer.append("},\"message\":");
+                try buffer.string(info.message);
+                try buffer.byte('}');
+            }
+            try buffer.byte(']');
+        }
+        try buffer.byte('}');
+    }
+    try buffer.append("]}");
+    return try finishResponse(&buffer, allocator);
+}
+
 fn appendResponseStart(buffer: *JsonBuffer, id: lsp.JsonRPCMessage.ID) error{OutOfMemory}!void {
     try buffer.append("{\"jsonrpc\":\"2.0\",\"id\":");
     switch (id) {
@@ -761,4 +838,48 @@ test "location and highlight response json" {
     const highlight_fast = try highlightResponseStringify(std.testing.allocator, .{ .number = 8 }, @constCast(&highlights));
     defer std.testing.allocator.free(highlight_fast);
     try std.testing.expectEqualStrings(highlight_generic, highlight_fast);
+}
+
+test "diagnostic notification json" {
+    const range: types.Range = .{
+        .start = .{ .line = 4, .character = 8 },
+        .end = .{ .line = 4, .character = 20 },
+    };
+    const tags = [_]types.Diagnostic.Tag{.Unnecessary};
+    const related = [_]types.Diagnostic.RelatedInformation{.{
+        .location = .{ .uri = "file:///workspace/src/a.zig", .range = range },
+        .message = "declared here",
+    }};
+    const diagnostics = [_]types.Diagnostic{
+        .{
+            .range = range,
+            .severity = .Error,
+            .code = .{ .string = "E001" },
+            .source = "zls",
+            .message = "first \"error\"",
+            .tags = &tags,
+            .relatedInformation = &related,
+        },
+        .{
+            .range = range,
+            .severity = .Hint,
+            .code = .{ .number = 42 },
+            .message = "second error",
+        },
+    };
+    const params: types.publish_diagnostics.Params = .{
+        .uri = "file:///workspace/src/a.zig",
+        .version = 3,
+        .diagnostics = &diagnostics,
+    };
+    const Notification = lsp.TypedJsonRPCNotification(types.publish_diagnostics.Params);
+    const notification: Notification = .{
+        .method = "textDocument/publishDiagnostics",
+        .params = params,
+    };
+    const generic = try stringifyAlloc(std.testing.allocator, notification, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = (try diagnosticNotificationStringify(std.testing.allocator, params)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
 }
