@@ -1086,3 +1086,28 @@ stored like interpreted results and rebuilt from the declaration scope. The
 and 5.2 us after; the 512-field interpreted minima moved from 5.3 us to
 5.1/5.2 us. The constructor, union, and global workloads stayed within
 run-to-run variation.
+
+## Other request families
+
+The harness accepts an optional method argument (`hover`, `definition`,
+`documentSymbol`, `semanticTokens`, `references`) so the same in-process
+measurement covers more than completions.
+
+On a generated 966-line file with 360 top-level declarations (120 structs,
+120 functions, 120 constants), `ReleaseSafe`, 100 rounds:
+
+| Request | Position | Median |
+| --- | --- | ---: |
+| `textDocument/completion` (global) | inside a function body | 803.7 us |
+| `textDocument/semanticTokens/full` | - | 1277.3 us |
+| `textDocument/documentSymbol` | - | 227.1 us |
+| `textDocument/hover` | local usage | 15.6 us |
+| `textDocument/definition` | local usage | 1.6 us |
+| `textDocument/references` | function name | 1.3 us |
+
+Phase timers on a smaller 40-declaration file showed semantic tokens spending
+about 415 us of 450 us in the AST walk and 55 us in analyser teardown;
+disabling declaration type resolution inside the walk removed 154 us.
+Document symbols spent all 249 us in the symbol build. Both profiles place
+roughly 40-50% of the time in `memset` with inlined callers, so the next step
+is attributing those calls before changing the builders.
