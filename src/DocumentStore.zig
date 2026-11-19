@@ -49,6 +49,8 @@ handles: Uri.ArrayHashMap(*Handle.Future) = .empty,
 /// Resolved wide field-name lists, keyed by document bytes and source node.
 /// The names borrow the document source identified by the key.
 string_list_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStringList, StringListCacheKey.Context, 80) = .empty,
+/// Zeroed field-attribute arrays for wide all-empty attribute lists.
+struct_attribute_cache: std.HashMapUnmanaged(StringListCacheKey, CachedStructAttributes, StringListCacheKey.Context, 80) = .empty,
 build_files: if (supports_build_system) Uri.ArrayHashMap(*BuildFile) else void = if (supports_build_system) .empty else {},
 cimports: if (supports_build_system) std.array_hash_map.Auto(CImportHash, translate_c.Result) else void = if (supports_build_system) .empty else {},
 diagnostics_collection: *DiagnosticsCollection,
@@ -92,6 +94,11 @@ pub const CachedStringList = struct {
     /// Borrowed name slices into the document source identified by the key.
     names: []const []const u8,
     interned: []const analysis.InternedName,
+};
+
+pub const CachedStructAttributes = struct {
+    alignments: []const u16,
+    comptime_fields: []const bool,
 };
 
 /// Bound on cached lists; stale entries from edits are dropped wholesale.
@@ -910,6 +917,8 @@ pub fn deinit(self: *DocumentStore) void {
     }
     self.clearStringListCacheLocked();
     self.string_list_cache.deinit(self.allocator);
+    self.clearStructAttributeCacheLocked();
+    self.struct_attribute_cache.deinit(self.allocator);
 
     for (self.handles.keys(), self.handles.values()) |uri, future| {
         if (future.await(self.io)) |handle| handle.deinit(self.allocator) else |_| {}
@@ -963,6 +972,34 @@ fn clearStringListCacheLocked(self: *DocumentStore) void {
         self.allocator.free(value.interned);
     }
     self.string_list_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedStructAttributes(self: *DocumentStore, key: StringListCacheKey) ?CachedStructAttributes {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.struct_attribute_cache.get(key);
+}
+
+/// Cache zeroed attribute arrays for a wide all-empty attribute list.
+pub fn putCachedStructAttributes(self: *DocumentStore, key: StringListCacheKey, value: CachedStructAttributes) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.struct_attribute_cache.count() >= string_list_cache_limit) self.clearStructAttributeCacheLocked();
+    const gop = try self.struct_attribute_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) {
+        self.allocator.free(gop.value_ptr.alignments);
+        self.allocator.free(gop.value_ptr.comptime_fields);
+    }
+    gop.value_ptr.* = value;
+}
+
+fn clearStructAttributeCacheLocked(self: *DocumentStore) void {
+    var it = self.struct_attribute_cache.valueIterator();
+    while (it.next()) |value| {
+        self.allocator.free(value.alignments);
+        self.allocator.free(value.comptime_fields);
+    }
+    self.struct_attribute_cache.clearRetainingCapacity();
 }
 
 pub fn getHandle(self: *DocumentStore, uri: Uri) ?*Handle {

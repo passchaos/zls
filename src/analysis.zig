@@ -49,6 +49,14 @@ generated_container_identities: std.HashMapUnmanaged(GeneratedContainerIdentity,
 /// Structs interned before this analysis started can be reused by content;
 /// structs created during it keep their own identity.
 generated_struct_reuse_before: u32 = 0,
+/// Source hash of the current handle, computed once per analysis. The
+/// analyser is request-scoped, so the source cannot change under it.
+source_hash_memo: ?struct {
+    handle: *DocumentStore.Handle,
+    source_ptr: [*]const u8,
+    source_len: usize,
+    hash: u64,
+} = null,
 /// Completed interpreter type calls with immutable, fully known arguments.
 comptime_type_call_results: specialization_cache.Map(Type) = .{},
 /// Scalar integer coercions repeat across wide generated containers.
@@ -248,6 +256,22 @@ fn generatedFieldSources(analyser: *Analyser, name_values: ?[]const Type) error{
     const sources = try allocUninitialized(?TokenWithHandle, analyser.arena, values.len);
     for (values, sources) |value, *source| source.* = if (value.data == .string_value) value.data.string_value.source else null;
     return sources;
+}
+
+fn sourceHash(analyser: *Analyser, handle: *DocumentStore.Handle) u64 {
+    const source = handle.tree.source;
+    if (analyser.source_hash_memo) |memo| {
+        if (memo.handle == handle and memo.source_ptr == source.ptr and memo.source_len == source.len)
+            return memo.hash;
+    }
+    const hash = std.hash.Wyhash.hash(0, source);
+    analyser.source_hash_memo = .{
+        .handle = handle,
+        .source_ptr = source.ptr,
+        .source_len = source.len,
+        .hash = hash,
+    };
+    return hash;
 }
 
 /// Canonical interning of a container's field names. The identity hash uses
@@ -9690,7 +9714,7 @@ fn tryResolveSimpleStringList(
             .node = @intFromEnum(literal_options.node_handle.node),
             .source_ptr = @intFromPtr(source.ptr),
             .source_len = source.len,
-            .source_hash = std.hash.Wyhash.hash(0, source),
+            .source_hash = sourceHash(analyser, literal_options.node_handle.handle),
         };
         if (analyser.store.getCachedStringList(cache_key)) |cached|
             return .{ .names = cached.names, .interned = cached.interned };
@@ -10038,6 +10062,37 @@ fn resolveStructFieldAttributes(
             if (elements.len == resolved_types.len and
                 structFieldAttributesAreAllEmpty(&literal_options.node_handle.handle.tree, elements))
             {
+                if (elements.len >= string_list_cache_threshold) {
+                    const handle = literal_options.node_handle.handle;
+                    const source = handle.tree.source;
+                    const cache_key: DocumentStore.StringListCacheKey = .{
+                        .uri_hash = handle.uri.hash(),
+                        .node = @intFromEnum(literal_options.node_handle.node),
+                        .source_ptr = @intFromPtr(source.ptr),
+                        .source_len = source.len,
+                        .source_hash = sourceHash(analyser, handle),
+                    };
+                    if (analyser.store.getCachedStructAttributes(cache_key)) |cached|
+                        return .{
+                            .alignments = cached.alignments,
+                            .defaults = null,
+                            .comptime_fields = cached.comptime_fields,
+                        };
+                    const result = try zeroStructFieldAttributes(analyser, resolved_types.len);
+                    const alignments_copy = analyser.gpa.dupe(u16, result.alignments) catch return result;
+                    const comptime_copy = analyser.gpa.dupe(bool, result.comptime_fields) catch {
+                        analyser.gpa.free(alignments_copy);
+                        return result;
+                    };
+                    analyser.store.putCachedStructAttributes(cache_key, .{
+                        .alignments = alignments_copy,
+                        .comptime_fields = comptime_copy,
+                    }) catch {
+                        analyser.gpa.free(alignments_copy);
+                        analyser.gpa.free(comptime_copy);
+                    };
+                    return result;
+                }
                 return try zeroStructFieldAttributes(analyser, resolved_types.len);
             }
         }
