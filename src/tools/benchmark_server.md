@@ -931,3 +931,7 @@ only builds a reference for the name-based fallback. The 512-field
 source-struct workload minima measured 215.4 us and 212.4 us before and
 202.3 us and 200.8 us after. The constructor, global, and union workloads
 stayed within run-to-run variation.
+
+Caching the cell an identifier node resolves to (invalidated by `var`
+declarations) did not move the 512-field workload: medians stayed at about
+200 us with and without it, so the memo was reverted.
