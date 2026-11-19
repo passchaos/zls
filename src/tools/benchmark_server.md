@@ -316,3 +316,13 @@ duplicate-name map is also arena-allocated now, avoiding its deinit pass. The
 and 79.3 us and 79.0 us after (1.67x). These runs overlapped unrelated host
 load, so the absolute numbers are higher than earlier records; the
 alternating pairs remain consistent.
+
+The remaining duplicate-name map hashed every literal field name. For a
+positional literal the names are unique exactly when the container declares
+them once, so the map is skipped and the field index built for the resulting
+value reports duplicates instead; a duplicate result falls back to the
+destination type exactly like the map did. Member type expressions are also
+collected once instead of re-reading each member declaration. The 512-field
+workload measured 453.2 us and 446.2 us before and 431.6 us and 432.3 us
+after; the init-only variant measured 79.3 us and 79.8 us before and 64.7 us
+and 65.5 us after (1.22x).
