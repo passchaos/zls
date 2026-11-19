@@ -817,42 +817,82 @@ fn labelBeforeScopeBrace(tree: *const Ast, lbrace: Ast.TokenIndex) ?Ast.TokenInd
     return null;
 }
 
-fn populateSnippedCompletions(builder: *Builder, kind: enum { generic, top_level }) error{OutOfMemory}!void {
-    const items: []const snippets.Item = if (builder.use_snippets) switch (kind) {
-        .generic => snippets.generic,
-        .top_level => snippets.top_level,
-    } else &.{};
+const SnippetKind = enum { generic, top_level };
 
-    try builder.completions.ensureUnusedCapacity(builder.arena, items.len + std.zig.Token.keywords.keys().len + std.zig.primitives.names.keys().len);
-
-    for (items) |item| {
-        std.debug.assert(builder.use_snippets);
-        builder.completions.appendAssumeCapacity(.{
-            .label = item.label,
-            .kind = .Snippet,
-            .detail = item.snippet,
-            .insertText = item.snippet,
-            .insertTextFormat = .Snippet,
-        });
+/// Static snippet, keyword, and primitive completions, merged and deduped by
+/// label at comptime. Later code only appends and filters against the items
+/// that were already present.
+fn mergedSnippetItems(comptime with_snippets: bool, comptime kind: SnippetKind) []const types.completion.Item {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        const snippet_items: []const snippets.Item = if (with_snippets) switch (kind) {
+            .generic => snippets.generic,
+            .top_level => snippets.top_level,
+        } else &.{};
+        var items: [snippet_items.len + std.zig.Token.keywords.keys().len + std.zig.primitives.names.keys().len]types.completion.Item = undefined;
+        var len: usize = 0;
+        for (snippet_items) |item| {
+            if (findLabel(items[0..len], item.label) != null) continue;
+            items[len] = .{
+                .label = item.label,
+                .kind = .Snippet,
+                .detail = item.snippet,
+                .insertText = item.snippet,
+                .insertTextFormat = .Snippet,
+            };
+            len += 1;
+        }
+        for (std.zig.Token.keywords.keys(), std.zig.Token.keywords.values()) |name, tag| {
+            if (findLabel(items[0..len], name) != null) continue;
+            const keyword_snippet = if (with_snippets) snippets.keywords.get(tag) else null;
+            items[len] = .{
+                .label = name,
+                .kind = .Keyword,
+                .detail = keyword_snippet,
+                .insertText = keyword_snippet,
+                .insertTextFormat = if (keyword_snippet != null) .Snippet else null,
+            };
+            len += 1;
+        }
+        for (std.zig.primitives.names.keys()) |name| {
+            if (findLabel(items[0..len], name) != null) continue;
+            items[len] = .{ .label = name, .kind = .Keyword };
+            len += 1;
+        }
+        const final = items[0..len].*;
+        return &final;
     }
+}
 
-    for (std.zig.Token.keywords.keys(), std.zig.Token.keywords.values()) |name, tag| {
-        const keyword_snippet = if (builder.use_snippets) snippets.keywords.get(tag) else null;
-        builder.completions.appendAssumeCapacity(.{
-            .label = name,
-            .kind = .Keyword,
-            .detail = keyword_snippet,
-            .insertText = keyword_snippet,
-            .insertTextFormat = if (keyword_snippet != null) .Snippet else null,
-        });
+fn findLabel(items: []const types.completion.Item, label: []const u8) ?usize {
+    for (items, 0..) |item, index| {
+        if (item.label.len == label.len and std.mem.eql(u8, item.label, label)) return index;
     }
+    return null;
+}
 
-    for (std.zig.primitives.names.keys()) |name| {
-        builder.completions.appendAssumeCapacity(.{
-            .label = name,
-            .kind = .Keyword,
-        });
+const static_snippet_items_generic = mergedSnippetItems(true, .generic);
+const static_snippet_items_top_level = mergedSnippetItems(true, .top_level);
+const static_snippet_items_plain = mergedSnippetItems(false, .generic);
+
+fn populateSnippedCompletions(builder: *Builder, kind: SnippetKind) error{OutOfMemory}!void {
+    const static_items: []const types.completion.Item = if (builder.use_snippets) switch (kind) {
+        .generic => static_snippet_items_generic,
+        .top_level => static_snippet_items_top_level,
+    } else static_snippet_items_plain;
+    const first = builder.completions.count();
+    try builder.completions.ensureUnusedCapacity(builder.arena, static_items.len);
+    if (first <= 16) {
+        // A short existing list is cheaper to scan than to index every static
+        // label; the static list is already deduped among itself.
+        const existing = builder.completions.items()[0..first];
+        for (static_items) |item| {
+            if (findLabel(existing, item.label) != null) continue;
+            builder.completions.appendUniqueAssumeCapacity(item);
+        }
+        return;
     }
+    for (static_items) |item| try builder.completions.append(builder.arena, item);
 }
 
 fn createTextEdit(builder: *Builder, edit: types.completion.Item.InsertReplaceEdit) types.completion.Item.TextEdit {
