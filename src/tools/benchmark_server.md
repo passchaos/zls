@@ -1021,3 +1021,12 @@ literals) is now inlined into the compound assignment statement. The
 512-field source-struct minima measured 196.9 us and 198.3 us before and
 195.8 us and 195.5 us after (medians 201.3/200.9 us to 198.5/197.6 us). The
 constructor, global, and union workloads stayed within run-to-run variation.
+
+Every completion item built its text edit through a helper that re-checked
+the shared insert/replace ranges and the client capability branch. The
+ranges are now validated once per response and items construct the union
+inline. The 2048-field constructor field completion minima measured 24.3 us
+and 24.1 us before and 24.2 us and 23.8 us after (medians 25.5 us to
+25.0 us); the union completion minima measured 24.0 us and 23.5 us before
+and 24.1 us and 23.1 us after. The global and 512-field workloads stayed
+within run-to-run variation.
