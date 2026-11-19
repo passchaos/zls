@@ -968,3 +968,11 @@ empty and completions fell back to the generic struct path. The global
 workload improved by about 35% because it only needs declaration types. The
 extension was reverted; populating those maps from the persistent metadata
 would be a prerequisite.
+
+Generated field items received their cached detail and sort text in a second
+pass over the item array. `dotCompletions` now takes the cached presentation
+block and writes both while filling each item's slot, so the follow-up pass
+is skipped when the block is valid. The union completion minima measured
+31.8 us and 33.0 us before and 29.5 us and 29.3 us after; the constructor,
+global, and 512-field workloads stayed within run-to-run variation (an
+earlier non-inlined variant regressed the constructor by about 7%).
