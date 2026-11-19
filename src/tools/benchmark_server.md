@@ -364,3 +364,10 @@ lookup only hashes the name. The 512-field workload measured 334.0 us and
 `@Struct` workload measured 774.9 us and 709.2 us before and 705.6 us and
 711.7 us after. Passing the destination type by pointer through the compound
 operand helpers was also tried; it measured about 4% slower and was reverted.
+
+Identifier names also went through a location helper that repeated the
+delimiter checks and the token tag assertion. The plain-name and `@name`
+scans are now inline, with escaped identifiers keeping the decoding path. The
+512-field workload measured 317.8 us and 319.0 us before and 307.8 us and
+310.5 us after; the 2048-field generated `@Struct` workload measured 696.1 us
+and 706.3 us before and 682.7 us and 690.7 us after.
