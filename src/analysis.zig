@@ -1813,19 +1813,17 @@ pub fn resolveReturnValueOfFuncNode(
     if (isTypeFunction(tree, fn_proto)) {
         if (!has_body) return .unknown_type;
         const body = tree.nodeData(func_node).node_and_node[1];
-        if (analyser.generic_bindings != null) {
-            if (try analyser.comptimeInterpreterNeeded(handle, body)) {
-                if (try comptime_eval.Interpreter.evaluate(analyser, handle, body)) |value| return value;
-            }
-            return switch (try analyser.findKnownReturnExpression(handle, body)) {
-                .expression => |expression| try analyser.resolveTypeOfNodeInternal(.of(expression, handle)) orelse .unknown_type,
-                .continues, .unknown => .unknown_type,
-            };
-        }
-        // The static path depends only on the source and the analysis
-        // generation, so its interned result can outlive the request.
+        const needs_interpreter = if (analyser.generic_bindings != null)
+            try analyser.comptimeInterpreterNeeded(handle, body)
+        else
+            false;
+        const empty_bindings = analyser.generic_bindings == null or analyser.generic_bindings.?.count() == 0;
+        const empty_display = analyser.display_bindings == null or analyser.display_bindings.?.count() == 0;
+        // The static fallback does not execute the body, so its interned
+        // result depends only on the source and the analysis generation.
         var cache_key: ?DocumentStore.StringListCacheKey = null;
-        if (analyser.comptime_interpreter == null and
+        if (!needs_interpreter and empty_bindings and empty_display and
+            analyser.comptime_interpreter == null and
             analyser.typeof_comptime_values == null and
             !analyser.evaluate_comptime_values and
             !analyser.resolve_number_literal_values and
@@ -1838,10 +1836,27 @@ pub fn resolveReturnValueOfFuncNode(
                 .source_ptr = @intFromPtr(source.ptr),
                 .source_len = source.len,
                 .source_hash = sourceHash(analyser, handle),
-                .extra = analyser.store.getAnalysisGeneration(),
+                .extra = (@as(u64, @intFromBool(analyser.generic_bindings != null)) << 32) |
+                    analyser.store.getAnalysisGeneration(),
             };
             cache_key = key;
-            if (analyser.store.getCachedTypeFunctionResult(key)) |cached| return cached;
+            if (analyser.store.getCachedTypeFunctionResult(key)) |cached| {
+                try analyser.ensureGeneratedStructState(cached);
+                return cached;
+            }
+        }
+        if (analyser.generic_bindings != null) {
+            if (needs_interpreter) {
+                if (try comptime_eval.Interpreter.evaluate(analyser, handle, body)) |value| return value;
+            }
+            const result: Type = switch (try analyser.findKnownReturnExpression(handle, body)) {
+                .expression => |expression| try analyser.resolveTypeOfNodeInternal(.of(expression, handle)) orelse .unknown_type,
+                .continues, .unknown => .unknown_type,
+            };
+            if (cache_key) |key| {
+                if (analyser.generatedStructWithMetadata(result)) try analyser.store.putCachedTypeFunctionResult(key, result);
+            }
+            return result;
         }
         // If this is a type function and it only contains a single return statement that returns
         // a container declaration, we will return that declaration.
@@ -2091,6 +2106,29 @@ pub fn resolveUnionTag(analyser: *Analyser, ty: Type) Error!?Type {
 
 pub fn generatedFields(analyser: *Analyser, type_index: InternPool.Index) ?[]const GeneratedField {
     return analyser.generated_struct_fields.get(type_index) orelse analyser.generated_union_fields.get(type_index);
+}
+
+/// True when `result` is an interned struct with persistent field metadata,
+/// which lets a cached type-function result rebuild the request-local maps.
+fn generatedStructWithMetadata(analyser: *Analyser, result: Type) bool {
+    if (result.data != .ip_index) return false;
+    const index = result.data.ip_index.index orelse return false;
+    switch (analyser.ip.indexToKey(index)) {
+        .struct_type => {},
+        else => return false,
+    }
+    return analyser.store.getCachedGeneratedFields(@intFromEnum(index)) != null;
+}
+
+/// Rebuild the request-local generated struct maps for a cached type-function
+/// result so completions still take the generated-field path.
+fn ensureGeneratedStructState(analyser: *Analyser, result: Type) Error!void {
+    if (result.data != .ip_index) return;
+    const index = result.data.ip_index.index orelse return;
+    if (analyser.generated_struct_fields.contains(index)) return;
+    const fields = analyser.store.getCachedGeneratedFields(@intFromEnum(index)) orelse return;
+    try analyser.generated_struct_fields.put(analyser.gpa, index, fields);
+    try analyser.cacheGeneratedFieldIndex(index, fields);
 }
 
 fn cacheGeneratedFieldIndex(
