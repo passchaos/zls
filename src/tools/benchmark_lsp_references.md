@@ -36,3 +36,17 @@ Four alternating pairs compared the previous position-cursor revision
 references, eight warmups, and 64 timed requests. The median of per-process
 medians changed from 6.12 ms to 5.42 ms (-11.4%). Every response contained
 4,097 locations with the same canonical SHA-256.
+
+## Analysis cache carry-over, 2026-11-20
+
+The completion-oriented analysis caches (per-version source hashes, type
+function results, generated container metadata) also apply to reference
+requests, which resolve declaration types through the same analyser.
+
+Measured on the same fixture with 4,096 references, four warmups, and 24
+timed requests at commit `8bc79c14` (AArch64 macOS, Zig 0.16.0, LLVM,
+ReleaseSafe, host load about 9): the median was 4,360.1 us with a 4,088.5 us
+minimum, compared to the 5,420 us median recorded at `d21d20c5` in
+2026-09-20 (about 19% lower; the response count and canonical SHA-256 were
+unchanged). The two measurements used different round counts and host load,
+so treat this as directional rather than a controlled comparison.
