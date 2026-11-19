@@ -132,15 +132,23 @@ pub fn dotCompletions(
         .struct_type => |struct_index| {
             const struct_info = ip.getStruct(struct_index);
             try completions.ensureUnusedCapacity(arena, struct_info.fields.count());
+            // Wide generated structs repeat the same field type thousands of
+            // times; format each run of equal types once.
+            var last_type: InternPool.Index = .none;
+            var last_type_text: []const u8 = &.{};
             for (struct_info.fields.keys(), struct_info.fields.values()) |name, field| {
                 const strings = try fieldNameStrings(arena, ip, name);
+                const detail = if (!field.is_comptime and field.alignment == 0 and field.default_value == .none) blk: {
+                    if (field.ty != last_type) {
+                        last_type = field.ty;
+                        last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
+                    }
+                    break :blk try std.fmt.allocPrint(arena, "{s}: {s}", .{ strings.raw, last_type_text });
+                } else try std.fmt.allocPrint(arena, "{s}: {f}", .{ strings.raw, fmtFieldDetail(ip, field) });
                 completions.appendAssumeCapacity(.{
                     .label = strings.label,
                     .kind = .Field,
-                    .detail = try std.fmt.allocPrint(arena, "{s}: {f}", .{
-                        strings.raw,
-                        fmtFieldDetail(ip, field),
-                    }),
+                    .detail = detail,
                 });
             }
         },
@@ -166,15 +174,21 @@ pub fn dotCompletions(
         .union_type => |union_index| {
             const union_info = ip.getUnion(union_index);
             try completions.ensureUnusedCapacity(arena, union_info.fields.count());
+            var last_type: InternPool.Index = .none;
+            var last_type_text: []const u8 = &.{};
             for (union_info.fields.keys(), union_info.fields.values()) |name, field| {
                 const strings = try fieldNameStrings(arena, ip, name);
+                const detail = if (field.alignment == 0) blk: {
+                    if (field.ty != last_type) {
+                        last_type = field.ty;
+                        last_type_text = try std.fmt.allocPrint(arena, "{f}", .{field.ty.fmt(ip)});
+                    }
+                    break :blk try std.fmt.allocPrint(arena, "{s}: {s}", .{ strings.label, last_type_text });
+                } else try std.fmt.allocPrint(arena, "{s}: align({d}) {f}", .{ strings.label, field.alignment, field.ty.fmt(ip) });
                 completions.appendAssumeCapacity(.{
                     .label = strings.label,
                     .kind = .Field,
-                    .detail = if (field.alignment != 0)
-                        try std.fmt.allocPrint(arena, "{s}: align({d}) {f}", .{ strings.label, field.alignment, field.ty.fmt(ip) })
-                    else
-                        try std.fmt.allocPrint(arena, "{s}: {f}", .{ strings.label, field.ty.fmt(ip) }),
+                    .detail = detail,
                 });
             }
         },
