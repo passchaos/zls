@@ -409,3 +409,15 @@ direct name scan. The 2048-field generated `@Struct` workload measured 617.5
 us and 618.7 us before and 591.6 us and 592.1 us after; the 2048-field
 constructor workload measured 1768.1 us and 1696.7 us before and 1582.8 us
 and 1608.7 us after.
+
+`sourceIndexToTokenIndex` narrowed a window of tokens and then re-tokenized
+up to 64 of them to find the one containing the index. That window regularly
+reached far past the index, so every completion paid for the source tail: a
+512-field source with 160 KiB of trailing comments cost 404.5 us per request
+instead of 285.0 us. The function now finds the first token starting at or
+after the index with one binary search and slices at most two tokens with
+`tokenToLoc`. On the unmodified 512-field source (cursor at end of file) the
+alternating pairs measured 283.0 us and 283.1 us before and 290.9 us and
+291.5 us after, a code-layout side effect; the isolated call dropped from
+2648 ns to 111 ns in a debug-build comparison, and the generated and
+constructor workloads measured within one percent of the previous build.
