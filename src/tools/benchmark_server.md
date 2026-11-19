@@ -356,3 +356,11 @@ interpreter now remembers the last (operation, left, right) result before any
 operand copy. The 512-field workload measured 368.0 us and 367.3 us before and
 330.1 us and 330.0 us after; the 2048-field generated `@Struct` workload
 measured 751.0 us and 746.3 us before and 713.0 us and 710.6 us after.
+
+Local variable lookups resolved the declaration's name token on every use.
+The declaration cache now stores that token with the declaration, so the cell
+lookup only hashes the name. The 512-field workload measured 334.0 us and
+331.5 us before and 321.4 us and 325.9 us after; the 2048-field generated
+`@Struct` workload measured 774.9 us and 709.2 us before and 705.6 us and
+711.7 us after. Passing the destination type by pointer through the compound
+operand helpers was also tried; it measured about 4% slower and was reverted.
