@@ -28,6 +28,26 @@ fn hashName(name: []const u8) usize {
     return @truncate(std.hash.Wyhash.hash(0, name));
 }
 
+/// Compare short keys without the out-of-line `mem.eql` call. Field and
+/// completion names are usually well under 16 bytes, and the same word
+/// comparison is used for the equality case on every probe.
+inline fn keyEquals(a: []const u8, b: []const u8) bool {
+    if (a.len != b.len) return false;
+    if (a.len == 0 or a.ptr == b.ptr) return true;
+    if (a.len <= 16) {
+        if (a.len < 4) {
+            const x = (a[0] ^ b[0]) | (a[a.len - 1] ^ b[a.len - 1]) | (a[a.len / 2] ^ b[a.len / 2]);
+            return x == 0;
+        }
+        var x: u32 = 0;
+        for ([_]usize{ 0, a.len - 4, (a.len / 8) * 4, a.len - 4 - ((a.len / 8) * 4) }) |n| {
+            x |= @as(u32, @bitCast(a[n..][0..4].*)) ^ @as(u32, @bitCast(b[n..][0..4].*));
+        }
+        return x == 0;
+    }
+    return std.mem.eql(u8, a, b);
+}
+
 fn allocEntries(allocator: std.mem.Allocator, n: usize) error{OutOfMemory}![]Entry {
     const bytes = allocator.rawAlloc(n * @sizeOf(Entry), .fromByteUnits(@alignOf(Entry)), @returnAddress()) orelse
         return error.OutOfMemory;
@@ -58,7 +78,7 @@ pub fn get(self: *const OpenStringMap, name: []const u8) ?u32 {
     if (self.mask == 0) return null;
     var slot = hashName(name) & self.mask;
     while (self.control[slot] != 0) : (slot = (slot + 1) & self.mask) {
-        if (std.mem.eql(u8, self.entries[slot].key, name)) return self.entries[slot].value;
+        if (keyEquals(self.entries[slot].key, name)) return self.entries[slot].value;
     }
     return null;
 }
@@ -73,7 +93,7 @@ pub fn getOrPutAssumeCapacity(self: *OpenStringMap, name: []const u8) GetOrPutRe
     std.debug.assert(self.mask != 0);
     var slot = hashName(name) & self.mask;
     while (self.control[slot] != 0) : (slot = (slot + 1) & self.mask) {
-        if (std.mem.eql(u8, self.entries[slot].key, name))
+        if (keyEquals(self.entries[slot].key, name))
             return .{ .found_existing = true, .value = &self.entries[slot].value };
     }
     self.control[slot] = 1;
