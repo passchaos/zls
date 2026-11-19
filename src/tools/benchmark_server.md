@@ -1340,3 +1340,23 @@ inlay hint request moved from 135.0-135.3 us to 127.0-127.5 us. Hover
 (16.3-16.8 us) and the 2048-field constructor (18.0-18.5 us) stayed within
 noise. The full suite stays at 1370/1372 with the two known failures and no
 leaks.
+
+## Chunked binding values
+
+The paged binding table still stored its values in a growing array list, and
+the request arena keeps every replaced array. Sampling attributed most of
+the remaining completion request to that growth: each doubling allocated a
+fresh array, touched new pages, and copied every entry. Values now live in
+fixed 16-entry chunks that are appended without copying; the page slot still
+stores the dense value index. Pages also shrank from 512 to 128 entries so a
+small request materializes less memory.
+
+Global completion on the 966-line/360-declaration file, ABBA interleaved,
+21-31 rounds per run: minima 559.7-568.3 us before and 328.2-341.8 us after
+(averages about 565 us and 332 us), roughly 40% faster and about half of the
+original 687 us baseline. A full-file inlay hint request moved from
+127.3-131.9 us to 94.4-97.1 us. Hover stayed at 16.75-16.79 us; an
+intermediate 32-entry chunk variant regressed it to 17.5 us because the
+first chunk allocated 1.5 KB per request, which is why the chunk is smaller.
+The 2048-field constructor stayed at 18.2-18.5 us. The full suite stays at
+1370/1372 with the two known failures and no leaks.

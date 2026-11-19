@@ -17191,14 +17191,23 @@ const UriIdContext = struct {
 /// dense, so a paged direct table avoids hashing and the rehash cost of a
 /// growing hash map while still only materializing pages that are touched.
 const NodeBindingCache = struct {
-    const page_bits = 9;
+    const page_bits = 7;
     const page_len = 1 << page_bits;
     const page_mask = page_len - 1;
+    const chunk_bits = 4;
+    const chunk_len = 1 << chunk_bits;
+    const chunk_mask = chunk_len - 1;
 
     /// Keyed by `(uri id, page index)`. Each page maps a node index to the
-    /// index in `values` plus one, with zero meaning "not resolved".
+    /// dense value index plus one, with zero meaning "not resolved".
     pages: std.AutoHashMapUnmanaged(u64, *[page_len]u32) = .empty,
-    values: std.ArrayListUnmanaged(?Binding) = .empty,
+    /// Fixed-size chunks so appending never copies earlier entries.
+    chunks: std.ArrayListUnmanaged(*[chunk_len]?Binding) = .empty,
+    count: usize = 0,
+
+    fn value(cache: *const NodeBindingCache, index: usize) *?Binding {
+        return &cache.chunks.items[index >> chunk_bits][index & chunk_mask];
+    }
 
     fn lookup(cache: *const NodeBindingCache, key: u64) ?usize {
         const page = cache.pages.get(key >> page_bits) orelse return null;
@@ -17216,8 +17225,12 @@ const NodeBindingCache = struct {
         const page = gop.value_ptr.*;
         const slot = &page[@intCast(key & page_mask)];
         if (slot.* != 0) return slot.* - 1;
-        const index = cache.values.items.len;
-        try cache.values.append(allocator, null);
+        const index = cache.count;
+        if (index & chunk_mask == 0) {
+            try cache.chunks.append(allocator, try allocator.create([chunk_len]?Binding));
+        }
+        cache.count = index + 1;
+        cache.value(index).* = null;
         slot.* = @intCast(index + 1);
         return index;
     }
@@ -17226,7 +17239,8 @@ const NodeBindingCache = struct {
         var pages = cache.pages.valueIterator();
         while (pages.next()) |page| allocator.destroy(page.*);
         cache.pages.deinit(allocator);
-        cache.values.deinit(allocator);
+        for (cache.chunks.items) |chunk| allocator.destroy(chunk);
+        cache.chunks.deinit(allocator);
     }
 };
 
@@ -17362,14 +17376,14 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
     else
         &analyser.resolved_nodes;
     const cache_key = try analyser.nodeResolutionKey(node_handle.handle.uri, node_handle.node);
-    if (cache.lookup(cache_key)) |index| return cache.values.items[index];
+    if (cache.lookup(cache_key)) |index| return cache.value(index).*;
 
     // we insert null before resolving the type so that a recursive definition doesn't result in an infinite loop
     const index = try cache.insert(analyser.cache_allocator, cache_key);
 
     const binding = try analyser.resolveBindingOfNodeUncached(options);
     if (binding != null) {
-        cache.values.items[index] = binding;
+        cache.value(index).* = binding;
     }
 
     return binding;
