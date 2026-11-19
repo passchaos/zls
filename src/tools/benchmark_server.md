@@ -1278,3 +1278,25 @@ out of range or starts after the declaration. The workspace symbol tests
 pass (7/7) and the full suite stays at 1370/1372 with the two known failures.
 The single-file benchmark harness has no workspace trigram store, so this
 change is validated structurally rather than with a timing run.
+
+## Shared type formatting buffer
+
+`stringifyTypeOf`, `stringifyTypeVal`, `stringifyFunction`, and
+`stringifyParameter` each created a fresh `std.Io.Writer.Allocating` and
+returned `toOwnedSlice`, so every completion item paid a growth chain plus an
+exact-size reallocation. The analyser now owns one growing buffer: each call
+clears it and copies the formatted bytes into the request arena. A flag
+routes a re-entrant call (none exist today) to a private buffer.
+
+Global completion on the 966-line/360-declaration file, ABBA interleaved,
+21 rounds per run. First series compared the baseline against sharing only
+the two type stringifiers (8 runs each): minima 685.9 us before and 680.2 us
+after, medians 694.5 us and 689.0 us. A three-way series then compared the
+baseline, type-only, and all four stringifiers (6 runs each): minima
+681.7/674.8/673.8 us and medians 685.5/678.5/677.8 us, so the function and
+parameter stringifiers add little on top of the type path. A follow-up
+interleaved run of the final refactored helper measured minima 681.2 us
+before and 676.9 us after (medians 688.4 us and 681.6 us). The 2048-field
+constructor stayed within noise (18.2-18.6 us minima) and a full-file inlay
+hint request stayed at about 150 us. The full suite stays at 1370/1372 with
+the two known failures and no leaks.

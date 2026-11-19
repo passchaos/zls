@@ -138,6 +138,14 @@ generated_union_safety: std.AutoHashMapUnmanaged(InternPool.Index, ?bool) = .emp
 source_union_safety: Type.ArrayMap(bool) = .empty,
 source_container_capture_tokens: std.AutoHashMapUnmanaged(NodeWithHandle, ?[]const TokenWithHandle) = .empty,
 
+/// Shared formatting buffer for `stringifyTypeOf`/`stringifyTypeVal`.
+/// Completion formats one type per item; reusing a growing buffer avoids a
+/// fresh allocation chain per call, and results are copied out exactly.
+stringify_writer: std.Io.Writer.Allocating,
+/// Set while `stringify_writer` is formatting; a re-entrant call uses a
+/// private buffer instead of clobbering the shared one.
+stringify_writer_in_use: bool = false,
+
 /// handle of the doc where the request originated
 root_handle: ?*DocumentStore.Handle,
 max_conditional_combos: usize = 200,
@@ -382,6 +390,7 @@ pub fn init(
         .evaluate_comptime_control_flow = false,
         .generic_bindings = null,
         .display_bindings = null,
+        .stringify_writer = .init(arena),
         .root_handle = root_handle,
     };
 }
@@ -520,13 +529,33 @@ pub const FormatParameterOptions = struct {
     include_type: bool,
 };
 
-pub fn stringifyParameter(analyser: *Analyser, options: FormatParameterOptions) error{OutOfMemory}![]u8 {
-    var aw: std.Io.Writer.Allocating = .init(analyser.arena);
-    defer aw.deinit();
-    analyser.rawStringifyParameter(&aw.writer, options) catch |err| switch (err) {
+/// Formats through `raw` into the analyser's shared buffer and copies the
+/// result into the arena. A re-entrant call falls back to a private buffer.
+fn stringifyShared(
+    analyser: *Analyser,
+    options: anytype,
+    comptime raw: fn (*Analyser, *std.Io.Writer, @TypeOf(options)) error{ OutOfMemory, WriteFailed }!void,
+) error{OutOfMemory}![]u8 {
+    if (analyser.stringify_writer_in_use) {
+        var aw: std.Io.Writer.Allocating = .init(analyser.arena);
+        defer aw.deinit();
+        raw(analyser, &aw.writer, options) catch |err| switch (err) {
+            error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
+        };
+        return aw.toOwnedSlice();
+    }
+    analyser.stringify_writer_in_use = true;
+    defer analyser.stringify_writer_in_use = false;
+    const aw = &analyser.stringify_writer;
+    aw.clearRetainingCapacity();
+    raw(analyser, &aw.writer, options) catch |err| switch (err) {
         error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
     };
-    return try aw.toOwnedSlice();
+    return analyser.arena.dupe(u8, aw.written());
+}
+
+pub fn stringifyParameter(analyser: *Analyser, options: FormatParameterOptions) error{OutOfMemory}![]u8 {
+    return analyser.stringifyShared(options, rawStringifyParameter);
 }
 
 fn rawStringifyParameter(
@@ -593,12 +622,7 @@ pub const FormatFunctionOptions = struct {
 };
 
 pub fn stringifyFunction(analyser: *Analyser, options: FormatFunctionOptions) error{OutOfMemory}![]u8 {
-    var aw: std.Io.Writer.Allocating = .init(analyser.arena);
-    defer aw.deinit();
-    analyser.rawStringifyFunction(&aw.writer, options) catch |err| switch (err) {
-        error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
-    };
-    return try aw.toOwnedSlice();
+    return analyser.stringifyShared(options, rawStringifyFunction);
 }
 
 fn rawStringifyFunction(
@@ -22097,22 +22121,29 @@ pub const Type = struct {
 
     pub fn stringifyTypeOf(ty: Type, analyser: *Analyser, options: FormatOptions) error{OutOfMemory}![]const u8 {
         const typeof = try ty.typeOf(analyser);
-        var aw: std.Io.Writer.Allocating = .init(analyser.arena);
-        defer aw.deinit();
-        rawStringify(typeof, &aw.writer, analyser, options) catch |err| switch (err) {
-            error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
-        };
-        return aw.toOwnedSlice();
+        return stringifyRaw(analyser, typeof, options);
     }
 
     pub fn stringifyTypeVal(ty: Type, analyser: *Analyser, options: FormatOptions) error{OutOfMemory}![]const u8 {
         std.debug.assert(ty.data == .ip_index or ty.data == .enum_value or ty.is_type_val);
-        var aw: std.Io.Writer.Allocating = .init(analyser.arena);
-        defer aw.deinit();
-        rawStringify(ty, &aw.writer, analyser, options) catch |err| switch (err) {
-            error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
-        };
-        return aw.toOwnedSlice();
+        return stringifyRaw(analyser, ty, options);
+    }
+
+    /// Formats `ty` into the analyser's shared buffer and copies the result
+    /// into the arena. A re-entrant call (shared buffer already formatting)
+    /// falls back to a private buffer.
+    fn stringifyRaw(analyser: *Analyser, ty: Type, options: FormatOptions) error{OutOfMemory}![]const u8 {
+        return analyser.stringifyShared(StringifyRawOptions{ .ty = ty, .format = options }, rawStringifyAdapter);
+    }
+
+    const StringifyRawOptions = struct { ty: Type, format: FormatOptions };
+
+    fn rawStringifyAdapter(
+        analyser: *Analyser,
+        writer: *std.Io.Writer,
+        options: StringifyRawOptions,
+    ) error{ OutOfMemory, WriteFailed }!void {
+        return rawStringify(options.ty, writer, analyser, options.format);
     }
 
     fn writeString(str: []const u8, writer: *std.Io.Writer) std.Io.Writer.Error!void {
