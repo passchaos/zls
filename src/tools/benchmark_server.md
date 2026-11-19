@@ -784,3 +784,10 @@ measured 86.0 us and 86.3 us before and 81.3 us and 82.1 us after; the union
 completion minima measured 114.8 us and 114.3 us before and 110.9 us and
 109.5 us after. The global and 512-field workloads stayed within run-to-run
 variation.
+
+Completion sort texts were allocated one small string per item. The response
+loop now reserves sort texts from 1 KiB chunks, keeping the single-pass
+layout. The 2048-field constructor field completion minima measured 81.9 us
+and 78.0 us before and 77.9 us and 73.5 us after; the union completion minima
+measured 102.9 us and 102.3 us before and 99.1 us and 99.8 us after. The
+global and 512-field workloads stayed within run-to-run variation.
