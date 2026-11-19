@@ -7473,16 +7473,17 @@ pub fn resolveLiteralWithType(
     const tree = &handle.tree;
     if (tree.nodeTag(node) != .number_literal) return null;
     const destination_index = destination.ipIndex() orelse return null;
-    switch (analyser.ip.zigTypeTag(destination_index) orelse return null) {
-        .int, .float => {},
-        else => return null,
-    }
     const text = offsets.tokenToSlice(tree, tree.nodeMainToken(node));
     // Wide bodies repeat the same literal text and destination in a row, so
-    // the previous answer usually applies without hashing the key.
+    // the previous answer usually applies without hashing the key or asking
+    // the pool for the destination type tag.
     if (analyser.last_literal_type) |last| {
         if (last.destination == destination_index and std.mem.eql(u8, last.text, text))
             return last.result;
+    }
+    switch (analyser.ip.zigTypeTag(destination_index) orelse return null) {
+        .int, .float => {},
+        else => return null,
     }
     const key: LiteralTypeKey = .{ .destination = destination_index, .text = text };
     if (analyser.literal_type_values.get(key)) |cached| {

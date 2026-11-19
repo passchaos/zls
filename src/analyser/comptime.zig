@@ -2520,6 +2520,7 @@ pub const Interpreter = struct {
 
     /// Whether the container declares any `comptime` fields. Answers are
     /// cached per container because wide generated bodies write every field.
+    /// Kept small so the per-write answer check can inline.
     fn containerHasComptimeFields(self: *Interpreter, destination: *const Type) Error!bool {
         const ip_index = switch (destination.data) {
             .ip_index => |payload| payload.index,
@@ -2536,6 +2537,14 @@ pub const Interpreter = struct {
         if (self.last_comptime_fields) |last| {
             if (ComptimeContainerKey.Context.eql(.{}, last.key, key)) return last.value;
         }
+        return self.containerHasComptimeFieldsUncached(key, ip_index);
+    }
+
+    fn containerHasComptimeFieldsUncached(
+        self: *Interpreter,
+        key: ComptimeContainerKey,
+        ip_index: ?InternPool.Index,
+    ) Error!bool {
         if (self.container_comptime_fields.get(key)) |cached| {
             self.last_comptime_fields = .{ .key = key, .value = cached };
             return cached;
@@ -2556,7 +2565,10 @@ pub const Interpreter = struct {
                     else => break :blk true,
                 }
             }
-            const scope_handle = destination.data.container.scope_handle;
+            const scope_handle = switch (key) {
+                .scope => |scope_handle| scope_handle,
+                .ip => break :blk true,
+            };
             const tree = &scope_handle.handle.tree;
             var buffer: [2]Ast.Node.Index = undefined;
             const declaration = tree.fullContainerDecl(&buffer, scope_handle.toNode()) orelse break :blk true;
