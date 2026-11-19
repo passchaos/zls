@@ -1152,3 +1152,25 @@ an uninitialized allocation. The 966-line file measured 201.8/201.7/203.8 us
 minimum before and 195.6/195.8/196.1 us after (medians 203.1/203.2/205.7 us
 to 197.1/197.4/197.5 us); the 3002-line/4000-symbol file measured
 1377.3/1401.0/1379.7 us before and 1336.4/1352.9/1364.8 us after.
+
+## Analyser lookup caches in the request arena
+
+The analyser's request-scoped lookup caches (bindings, callsites, literal
+values, enum literals, comptime coercions, and type-function dependencies)
+were freed one map at a time on every request. In safe builds `Allocator.free`
+fills the whole allocation before releasing it, so tearing the caches down
+cost about 8% of a semantic-token request. The caches now allocate from the
+request arena and `Analyser.deinit` skips their frees; the arena reset
+reclaims them. Store-owned cache blocks (generated field details, generated
+fields, string lists, tuple types, struct attributes, union alignments) now
+explicitly allocate from `store.allocator` instead of relying on
+`analyser.gpa` being the same allocator.
+
+The 966-line/360-declaration file measured: semantic tokens 1243.1/1244.6/
+1248.4 us minimum before and 1131.0/1117.8/1121.5 us after (medians
+1265.7/1270.1/1257.8 us to 1148.8/1144.7/1128.1 us); global completion
+802.0/801.2/801.3 us before and 680.6/680.4/689.7 us after (medians
+812.4/805.5/806.3 us to 687.8/687.7/717.8 us); the 512-field interpreted
+workload 5.21/5.25/5.17 us before and 4.63/4.63/4.67 us after. Document
+symbols and the 2048-field constructor stayed within run-to-run variation.
+The full suite passes 1366/1369 with the three known failures and no leaks.
