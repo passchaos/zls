@@ -618,3 +618,13 @@ name into the completion label index. The 2048-field constructor field
 completion minima measured 337.0 us, 330.8 us, and 336.6 us before and
 324.7 us, 323.4 us, and 321.8 us after; the union completion improved by a
 similar amount and the other workloads stayed within run-to-run variation.
+
+Wide all-empty field-attribute lists were re-scanned syntactically on every
+analysis to produce zeroed alignment and comptime arrays. The document store
+now caches those arrays for lists of 64 or more attributes under the same
+document-bytes key as the name lists, and the source hash is computed once per
+analysis instead of once per cached list. The 2048-field constructor field
+completion minima measured 320.5 us and 319.1 us before and 316.1 us and
+318.0 us after; the global completion measured 465.9 us and 464.7 us before
+and 447.9 us and 451.9 us after. The union and source-struct workloads stayed
+within run-to-run variation.
