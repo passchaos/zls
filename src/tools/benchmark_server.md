@@ -806,3 +806,13 @@ snapshot now owns a lazily built document scope that snapshot handles share.
 The global completion minima measured 89.3 us and 94.6 us before and 63.9 us
 and 64.7 us after; the 2048-field constructor, union, and 512-field workloads
 stayed within run-to-run variation.
+
+The generated-container identity hash walked every field type on each
+request even when the type list came from the persistent wide-list cache.
+Cached type lists now store their packed-index hash, and identities hash that
+value instead of the array. The 2048-field constructor field completion
+minima measured 76.2 us and 76.7 us before and 71.7 us and 71.7 us after; the
+global completion minima measured 64.1 us and 64.3 us before and 55.3 us and
+54.3 us after; the union completion minima measured 104.8 us and 104.5 us
+before and 99.2 us and 99.4 us after. The 512-field workload stayed within
+run-to-run variation.
