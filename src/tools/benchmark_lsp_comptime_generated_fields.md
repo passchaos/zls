@@ -291,3 +291,25 @@ peak resident memory remained about 31 MiB.
 
 Validation: the completion suite is at 726 pass / 2 known failures and the
 comptime suite at 528 pass / 3 known failures.
+
+## Skipped overwritten details and interned-name equality
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`8e23e27f`.
+
+`dotCompletions` no longer builds field details that generated field metadata
+overwrites immediately afterwards, and generated-container identity equality
+compares interned name indices instead of every name string.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 231.63 | 226.85 | 1.02x |
+
+The three run medians were 226.85 us, 231.29 us, and 230.44 us; the minima
+were 222.38 us, 225.21 us, and 227.21 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 84.39x faster. Process
+peak resident memory remained about 31 MiB.
+
+Validation: the completion suite is at 726 pass / 2 known failures and the
+comptime suite at 528 pass / 3 known failures.
