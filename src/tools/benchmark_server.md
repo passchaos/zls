@@ -669,3 +669,13 @@ minima measured 259.5 us, 258.4 us, and 259.4 us before and 240.5 us, 240.7 us,
 and 241.1 us after; the union completion measured 300.3 us before and 277.0 us
 after. The global and source-struct workloads stayed within run-to-run
 variation.
+
+Wide field-type tuples (`&.{ usize, ... }`) were resolved element by element
+on every analysis. Lists of 64 or more elements are now cached on the
+document store when there are no generic bindings and no enclosing container,
+with the resolved interned types stored persistently. The 2048-field
+constructor field completion minima measured 237.5 us, 238.9 us, and 239.8 us
+before and 215.8 us, 208.6 us, and 216.0 us after; the global completion
+measured 302.0 us and 306.1 us before and 261.1 us and 263.8 us after; the
+union completion measured 278.1 us before and 258.7 us after. The
+source-struct workload stayed within run-to-run variation.
