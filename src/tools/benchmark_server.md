@@ -679,3 +679,13 @@ before and 215.8 us, 208.6 us, and 216.0 us after; the global completion
 measured 302.0 us and 306.1 us before and 261.1 us and 263.8 us after; the
 union completion measured 278.1 us before and 258.7 us after. The
 source-struct workload stayed within run-to-run variation.
+
+The generated-container identity hash ran every field type through the
+generic `Type` hasher and rehashed each field source's URI. Interned type
+values now hash only their index and field sources only their token (the
+source URI is already hashed at the top). The 2048-field constructor field
+completion minima measured 221.3 us and 221.9 us before and 188.0 us and
+188.4 us after; the global completion minima measured 252.3 us and 249.9 us
+before and 186.0 us and 189.3 us after; the union completion minima measured
+251.8 us before and 219.4 us after; the generated `@Struct` workload minima
+measured 379.2 us before and 360.9 us after.
