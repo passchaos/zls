@@ -1169,7 +1169,7 @@ fn kindToSortScore(kind: types.completion.Item.Kind) usize {
     };
 }
 
-fn itemSortScore(item: types.completion.Item) usize {
+fn itemSortScore(item: *const types.completion.Item) usize {
     // Completion items have two ways to mark deprecation; we need to check both.
     const deprecated: bool = item.deprecated orelse if (item.tags) |tags|
         std.mem.findScalar(types.completion.Item.Tag, tags, .Deprecated) != null
@@ -1820,7 +1820,7 @@ fn completionAtIndexInternal(
         }
 
         if (item.sortText == null) {
-            const score = itemSortScore(item.*);
+            const score = itemSortScore(item);
             item.sortText = try generateSortText(arena, score, item.label);
         }
     }
