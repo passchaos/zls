@@ -1248,3 +1248,15 @@ changes: the server resolves `zig env` through the guarded `zig` wrapper on
 this host, which can block while other builds hold the tree guard, and an
 `exit` notification with an empty object for `params` hits a parse error that
 also reproduces on a pre-cache binary (sending `params: null` exits cleanly).
+
+## Folding range comment scan
+
+Comment folding searched for the line start before every token's trivia
+range, rescanning the whole prefix for each of the thousands of tokens in a
+file. The line start is now computed only when a `//` comment is actually
+found in the trivia. With the result cache disabled for measurement, folding
+range generation on the 966-line/360-declaration file measured 150.0/145.4/
+149.1 us minimum before and 81.2/82.0/83.5 us after (medians 150.5/151.8/
+157.8 us to 84.7/82.7/88.9 us), roughly 45% faster on the path that runs
+after every edit. The full suite stays at 1370/1372 with the two known
+failures and no leaks.
