@@ -5009,9 +5009,11 @@ pub const Interpreter = struct {
     }
 
     /// Size the table from the aggregate width: a table smaller than the
-    /// aggregate would evict entries before the next loop iteration.
+    /// aggregate would evict entries before the next loop iteration. Field
+    /// statements use several tokens each, so the table is scaled up to keep
+    /// distinct tokens from colliding in one slot.
     fn ensureFieldTokenCache(self: *Interpreter, field_count: usize) Error![]FieldTokenCacheEntry {
-        const rounded = std.math.ceilPowerOfTwo(usize, field_count * 2) catch field_token_cache_max_size;
+        const rounded = std.math.ceilPowerOfTwo(usize, field_count * 8) catch field_token_cache_max_size;
         const size = @min(@max(field_token_cache_initial_size, rounded), field_token_cache_max_size);
         if (self.field_token_cache) |cache| {
             if (cache.len >= size) return cache;
