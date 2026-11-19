@@ -976,3 +976,14 @@ is skipped when the block is valid. The union completion minima measured
 31.8 us and 33.0 us before and 29.5 us and 29.3 us after; the constructor,
 global, and 512-field workloads stayed within run-to-run variation (an
 earlier non-inlined variant regressed the constructor by about 7%).
+
+The non-interpreter call path of a type function still rebuilt its generated
+struct on every request. Its interned result is now cached too, and a cache
+hit rebuilds the request-local generated-field maps from the persistent
+metadata, so completions keep taking the generated-field path. Only struct
+results with persistent metadata are stored; unions keep creating so runtime
+safety stays correct. The 2048-field constructor field completion minima
+measured 29.8 us and 30.0 us before and 25.0 us and 24.8 us after; the global
+completion minima measured 30.6 us and 31.0 us before and 19.9 us and
+20.0 us after. The union and 512-field workloads stayed within run-to-run
+variation.
