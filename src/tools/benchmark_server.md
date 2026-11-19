@@ -1360,3 +1360,19 @@ intermediate 32-entry chunk variant regressed it to 17.5 us because the
 first chunk allocated 1.5 KB per request, which is why the chunk is smaller.
 The 2048-field constructor stayed at 18.2-18.5 us. The full suite stays at
 1370/1372 with the two known failures and no leaks.
+
+## Number literal map reserve
+
+After the binding cache changes, sampling placed about a tenth of a global
+completion request in `number_literal_values.put`: the string-keyed map
+still walked its doubling growth steps on every request. Once the map has
+grown to capacity 32 (only document-wide requests get that far), it now
+reserves capacity for 128 entries in one step. Small requests never reach
+the threshold and pay nothing.
+
+Global completion on the 966-line/360-declaration file, ABBA interleaved,
+31 rounds per run: minima 324.5-328.3 us before and 305.4-310.5 us after
+(averages about 326.5 us and 308.0 us, about 5.5% faster). Hover
+(16.6-17.3 us), a full-file inlay hint request (94.7-95.0 us), and the
+2048-field constructor (18.4-19.1 us) stayed within noise. The full suite
+stays at 1370/1372 with the two known failures and no leaks.

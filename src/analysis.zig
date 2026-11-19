@@ -7897,6 +7897,11 @@ pub fn resolveNumberLiteralValue(
     };
 
     const result_value = if (value) |v| Type.fromIP(analyser, ty, v) else Type.fromIP(analyser, ty, null);
+    // A document-wide request resolves many distinct literals; reserving once
+    // past the small-map growth steps avoids rehashing them repeatedly.
+    if (analyser.number_literal_values.capacity() == 32) {
+        try analyser.number_literal_values.ensureTotalCapacity(analyser.cache_allocator, 128);
+    }
     try analyser.number_literal_values.put(analyser.cache_allocator, bytes, result_value);
     return result_value;
 }
