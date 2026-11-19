@@ -515,3 +515,11 @@ The 512-field workload measured 274.4 us and 276.3 us before and 237.0 us and
 and 545.3 us before and 522.8 us and 507.3 us after. The constructor field
 completion and the global completion over the same source stayed within
 run-to-run variation.
+
+Probing the shared name map compared keys through the out-of-line
+`mem.eql`, whose call overhead dominated for short field names. The map now
+compares keys up to 16 bytes inline with the same word comparison the
+standard library uses. The 512-field workload measured 239.8 us and 236.8 us
+before and 235.4 us and 233.0 us after; the 2048-field generated `@Struct`
+workload measured 524.0 us before and 498.7 us after. The 2048-field
+constructor field completion stayed within run-to-run variation.
