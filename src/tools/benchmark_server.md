@@ -791,3 +791,11 @@ layout. The 2048-field constructor field completion minima measured 81.9 us
 and 78.0 us before and 77.9 us and 73.5 us after; the union completion minima
 measured 102.9 us and 102.3 us before and 99.1 us and 99.8 us after. The
 global and 512-field workloads stayed within run-to-run variation.
+
+The insert and replace ranges of a completion edit share their start, but the
+response loop converted that position twice, scanning the document prefix
+each time. The start position is now computed once. The global completion
+minima measured 95.0 us and 88.5 us before and 90.1 us and 84.8 us after; the
+union completion minima measured 99.5 us and 99.3 us before and 97.6 us and
+97.9 us after. The 2048-field constructor and 512-field workloads stayed
+within run-to-run variation.
