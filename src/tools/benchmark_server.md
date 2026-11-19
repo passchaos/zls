@@ -727,3 +727,14 @@ constructor field completion minima measured 150.9 us and 153.3 us before and
 and 145.9 us before and 128.9 us and 125.4 us after; the union completion
 minima measured 181.8 us and 180.7 us before and 168.0 us and 170.3 us after.
 The 512-field workload stayed within run-to-run variation.
+
+Field-name completion copied every generated field name out of the string
+pool and rebuilt the field-name index for each request. Generated containers
+now keep a stable, contiguous name block with precomputed labels, and the
+document store's field index is built once from that block and reused. The
+2048-field constructor field completion minima measured 137.6 us and 140.2 us
+before and 112.2 us and 113.8 us after; the global completion minima measured
+124.5 us and 126.3 us before and 104.9 us and 105.5 us after; the union
+completion minima measured 166.0 us and 165.3 us before and 146.4 us and
+148.9 us after. The 512-field source-struct workload stayed within run-to-run
+variation.
