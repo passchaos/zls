@@ -36,6 +36,16 @@ fn appendCompletion(completions: *Completions, unique: bool, item: types.complet
     if (unique) completions.appendUniqueAssumeCapacity(item) else completions.appendAssumeCapacity(item);
 }
 
+/// Append a field item, filling a reserved slot for unique-label lists so the
+/// wide generated-field loops do not copy a large temporary item.
+fn appendFieldCompletion(completions: *Completions, unique: bool, label: []const u8, detail: ?[]const u8) void {
+    if (unique) {
+        completions.addOneUniqueAssumeCapacity().* = .{ .label = label, .kind = .Field, .detail = detail };
+    } else {
+        completions.appendAssumeCapacity(.{ .label = label, .kind = .Field, .detail = detail });
+    }
+}
+
 /// generates a list of dot completions for the given typed-value in `index`
 /// the given `index` must belong to the given InternPool
 pub fn dotCompletions(
@@ -179,11 +189,7 @@ pub fn dotCompletions(
                     }
                     break :blk try fieldDetail(arena, strings.raw, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: {f}", .{ strings.raw, fmtFieldDetail(ip, field) });
-                appendCompletion(completions, unique_labels, .{
-                    .label = strings.label,
-                    .kind = .Field,
-                    .detail = detail,
-                });
+                appendFieldCompletion(completions, unique_labels, strings.label, detail);
             }
         },
         .optional_type => |optional_info| {
@@ -206,11 +212,7 @@ pub fn dotCompletions(
                     .{ .label = block.labels[i], .raw = block.names[i] }
                 else
                     try fieldNameStrings(arena, ip, name);
-                appendCompletion(completions, unique_labels, .{
-                    .label = strings.label,
-                    .kind = .Field,
-                    .detail = try std.fmt.allocPrint(arena, "{f}", .{field_value.fmt(ip)}),
-                });
+                appendFieldCompletion(completions, unique_labels, strings.label, try std.fmt.allocPrint(arena, "{f}", .{field_value.fmt(ip)}));
             }
         },
         .union_type => |union_index| {
@@ -235,11 +237,7 @@ pub fn dotCompletions(
                     }
                     break :blk try fieldDetail(arena, strings.label, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: align({d}) {f}", .{ strings.label, field.alignment, field.ty.fmt(ip) });
-                appendCompletion(completions, unique_labels, .{
-                    .label = strings.label,
-                    .kind = .Field,
-                    .detail = detail,
-                });
+                appendFieldCompletion(completions, unique_labels, strings.label, detail);
             }
         },
         .tuple_type => |tuple_info| {

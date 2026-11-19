@@ -138,6 +138,13 @@ pub const Completions = struct {
         completions.labels_indexed = false;
     }
 
+    /// Reserve a slot for an item whose label is unique within the list so
+    /// far, so wide lists can fill the slot without copying a temporary item.
+    pub fn addOneUniqueAssumeCapacity(completions: *Completions) *types.completion.Item {
+        completions.labels_indexed = false;
+        return completions.items_list.addOneAssumeCapacity();
+    }
+
     pub fn appendAssumeCapacity(
         completions: *Completions,
         item: types.completion.Item,
