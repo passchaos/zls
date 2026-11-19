@@ -1182,3 +1182,10 @@ median, and signature help inside a call argument measured 19.0 us. Sampling
 the inlay hint request places about half of its time in the same binding and
 type resolution path as semantic tokens, so no separate optimization was
 attempted; clients normally request only the visible range.
+
+Global completion grew the item list and its label index once per
+declaration. `completeGlobal` now reserves both for the collected symbol
+count before the loop. The 966-line/360-declaration file measured
+690.8/690.2/690.1 us minimum before and 680.7/683.8/681.0 us after (medians
+704.2/693.6/693.7 us to 683.3/686.8/684.5 us). The three-declaration global
+workload and semantic tokens stayed within run-to-run variation.
