@@ -448,3 +448,14 @@ and 1050.4 us before and 692.5 us and 693.8 us after; the global completion
 over the same source measured 1590.2 us and 1542.0 us before and 1546.8 us
 and 1530.1 us after. The 512-field source-struct workload measured 295.6 us
 and 293.9 us before and 292.7 us and 290.8 us after.
+
+Field and completion name indexes now use a shared open-addressing map that
+grows its entry array with `rawAlloc`, so building a wide index no longer
+zeroes every slot first. The map keeps a one-byte control array and stops
+lookups at the first empty slot; entries are never removed. The 512-field
+workload measured 291.1 us and 291.1 us before and 288.9 us and 287.8 us
+after; the 2048-field constructor field completion measured 689.0 us and
+686.9 us before and 639.9 us and 642.2 us after; the global completion over
+the same source measured 1477.7 us and 1484.5 us before and 1438.0 us and
+1435.6 us after. The 2048-field generated `@Struct` workload measured 575.5
+us and 585.5 us before and 562.7 us and 563.8 us after.
