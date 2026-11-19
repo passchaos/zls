@@ -133,6 +133,10 @@ fn sendBenchmarkRequest(
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
             .textDocument = text_document,
         });
+    } else if (std.mem.eql(u8, method, "foldingRange")) {
+        _ = try server.sendRequestSync(arena, "textDocument/foldingRange", types.FoldingRange.Params{
+            .textDocument = text_document,
+        });
     } else if (std.mem.eql(u8, method, "inlayHint")) {
         _ = try server.sendRequestSync(arena, "textDocument/inlayHint", types.InlayHint.Params{
             .textDocument = text_document,
