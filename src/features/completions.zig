@@ -30,8 +30,44 @@ const Builder = struct {
     source_index: usize,
     completions: Completions,
     cached_prepare_function_completion_result: ?PrepareFunctionCompletionResult = null,
+    /// Insert and replace ranges shared by every completion item.
+    cached_completion_ranges: ?CompletionRanges = null,
+    /// Number of leading items that are fully prepared for the response (edit,
+    /// filter text, detail, sort text).
+    prepared_completion_end: ?usize = null,
     use_snippets: bool,
     recovering_identifier: bool = false,
+
+    const CompletionRanges = struct {
+        insert: types.Range,
+        replace: types.Range,
+    };
+
+    /// Computes the edit ranges on first use so wide field lists can finish
+    /// their items in place.
+    fn completionRanges(builder: *Builder) CompletionRanges {
+        if (builder.cached_completion_ranges) |ranges| return ranges;
+        const handle = builder.orig_handle;
+        const source = handle.tree.source;
+        const source_index = builder.source_index;
+        const identifier_loc = prepareCompletionLoc(&handle.tree, source_index);
+        const start_position = if (handle.getLineStarts()) |line_starts|
+            offsets.indexToPositionIndexed(line_starts, source, identifier_loc.start, builder.server.offset_encoding)
+        else |_|
+            offsets.indexToPosition(source, identifier_loc.start, builder.server.offset_encoding);
+        const ranges: CompletionRanges = .{
+            .insert = .{
+                .start = start_position,
+                .end = offsets.advancePosition(source, start_position, identifier_loc.start, source_index, builder.server.offset_encoding),
+            },
+            .replace = .{
+                .start = start_position,
+                .end = offsets.advancePosition(source, start_position, identifier_loc.start, identifier_loc.end, builder.server.offset_encoding),
+            },
+        };
+        builder.cached_completion_ranges = ranges;
+        return ranges;
+    }
 };
 
 pub const Completions = struct {
@@ -331,10 +367,17 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
             const first_item = builder.completions.count();
             // Generated containers keep a cached presentation block; passing
             // it lets dot completions finish each item in one pass.
-            const presentation = if (generated != null)
-                builder.analyser.store.getCachedGeneratedDetails(@intFromEnum(payload.type))
-            else
-                null;
+            const presentation: ?analyser_completions.ItemPreparation = if (generated != null) blk: {
+                const block = builder.analyser.store.getCachedGeneratedDetails(@intFromEnum(payload.type)) orelse break :blk null;
+                const ranges = builder.completionRanges();
+                break :blk .{
+                    .block = block,
+                    .insert = ranges.insert,
+                    .replace = ranges.replace,
+                    .supports_insert_replace = builder.server.client_capabilities.supports_completion_insert_replace_support,
+                    .max_detail_length = builder.server.client_capabilities.max_detail_length,
+                };
+            } else null;
             const result = try analyser_completions.dotCompletions(
                 builder.arena,
                 &builder.completions,
@@ -351,6 +394,11 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                     const zipped = result.appended_fields_in_order and builder.completions.count() - first_item == fields.len;
                     try generatedFieldDetails(builder, payload.type, fields, zipped, first_item);
                 }
+            }
+            // Everything appended so far is finished; the response loop can
+            // skip it as long as nothing else is added afterwards.
+            if (result.presentation_applied and result.prepared_start.? == 0) {
+                builder.prepared_completion_end = builder.completions.count();
             }
         },
         .either => |either_entries| {
@@ -2082,18 +2130,11 @@ fn completionAtIndexInternal(
     const completions = builder.completions.items();
     if (completions.len == 0) return null;
 
-    const identifier_loc = prepareCompletionLoc(&handle.tree, source_index);
-    // Both edits start at the identifier; convert the position once. The
-    // handle's line index keeps the conversion off the document prefix.
-    const start_position = offsets.indexToPositionIndexed(try handle.getLineStarts(), source, identifier_loc.start, server.offset_encoding);
-    const insert_range: types.Range = .{
-        .start = start_position,
-        .end = offsets.advancePosition(source, start_position, identifier_loc.start, source_index, server.offset_encoding),
-    };
-    const replace_range: types.Range = .{
-        .start = start_position,
-        .end = offsets.advancePosition(source, start_position, identifier_loc.start, identifier_loc.end, server.offset_encoding),
-    };
+    // Both edits start at the identifier; the builder caches the conversion
+    // so wide field lists can share it.
+    const ranges = builder.completionRanges();
+    const insert_range = ranges.insert;
+    const replace_range = ranges.replace;
 
     // The edit ranges are shared by every item; validate them once instead of
     // repeating the assertions (and the client-capability branch) per item.
@@ -2104,7 +2145,13 @@ fn completionAtIndexInternal(
     const supports_insert_replace = server.client_capabilities.supports_completion_insert_replace_support;
 
     var sort_text_buffer: SortTextBuffer = .{ .allocator = arena };
-    for (completions) |*item| {
+    // Items finished by the dot completion pass already carry their edit,
+    // detail, and sort text; skip them when they cover the whole list.
+    const response_start: usize = if (builder.prepared_completion_end) |end|
+        (if (end == completions.len) end else 0)
+    else
+        0;
+    for (completions[response_start..]) |*item| {
         if (item.textEdit == null) {
             const new_text = item.insertText orelse item.label;
             item.textEdit = if (supports_insert_replace)
