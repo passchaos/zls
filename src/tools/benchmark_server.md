@@ -750,3 +750,11 @@ completion minima measured 104.2 us and 102.8 us before and 93.6 us and
 89.9 us after; the union completion minima measured 142.0 us and 147.9 us
 before and 134.9 us and 136.8 us after. The 512-field source-struct workload
 stayed within run-to-run variation.
+
+Completion sort text formatting routed every kind rank through the generic
+decimal formatter even though ranks are single digits. Scores below ten are
+now encoded with one byte addition. The 2048-field constructor field
+completion minima measured 106.7 us and 107.6 us before and 100.0 us and
+99.0 us after; the union completion minima measured 143.0 us and 141.9 us
+before and 135.5 us and 133.0 us after. The global and 512-field workloads
+stayed within run-to-run variation.
