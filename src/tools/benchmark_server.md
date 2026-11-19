@@ -581,3 +581,11 @@ and 591.6 us and 589.4 us after; the global completion over the same source
 measured 741.0 us and 729.0 us before and 719.1 us and 695.5 us after; the
 generated `@Struct` workload measured 497.5 us before and 468.4 us after. The
 source-struct workloads stayed within run-to-run variation.
+
+Completion items formatted their sort text through `allocPrint` and joined
+each field name with its type through a format string. Wide completions now
+format the score number on the stack and copy the label and detail parts
+directly. The 2048-field constructor field completion measured 487.4 us and
+486.0 us before and 467.3 us and 466.0 us after; the generated `@Struct`
+workload measured 486.0 us before and 468.4 us after. The global completion
+and source-struct workloads stayed within run-to-run variation.
