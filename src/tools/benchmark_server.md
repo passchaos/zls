@@ -943,3 +943,13 @@ requests reuse it. The global completion minima measured 36.7 us and 36.8 us
 before and 34.0 us and 34.0 us after; the 2048-field constructor field
 completion minima measured 32.4 us and 32.0 us before and 31.0 us and 31.0 us
 after. The union and 512-field workloads stayed within run-to-run variation.
+
+Resolving the return type of a parameterless type function re-ran its body
+on every request. Interned results are now cached by function node, source
+bytes, and an analysis generation that any document, build-config, or server
+config change bumps. The 2048-field constructor field completion minima
+measured 31.0 us and 30.8 us before and 29.5 us and 30.3 us after; the global
+completion minima measured 34.0 us and 33.9 us before and 30.7 us and
+30.8 us after; the union completion minima measured 36.6 us and 36.7 us
+before and 32.7 us and 33.2 us after. The 512-field workload returns a
+source container type, which is not interned, so it stayed unchanged.
