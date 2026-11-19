@@ -10488,6 +10488,35 @@ fn createComptimeStructType(
     }
     const struct_type = try analyser.ip.get(.{ .struct_type = struct_index });
     try analyser.ip.putGeneratedFieldNames(struct_type, analyser.ip.getStruct(struct_index).fields.keys());
+    const generated_fields: []const GeneratedField = blk: {
+        // Sources and defaults are the only per-request parts of a generated
+        // field. When both are absent the whole array is persistent.
+        if (types_hash != null and defaults == null and name_values == null) {
+            if (analyser.ip.generatedFieldNames(struct_type)) |block| {
+                if (block.names.len == names.len) {
+                    if (try analyser.persistentGeneratedFields(struct_type, block, resolved_types, alignments, comptime_fields)) |fields|
+                        break :blk fields;
+                }
+            }
+        }
+        break :blk try buildGeneratedStructFields(analyser, names, resolved_types, alignments, defaults, comptime_fields, name_values);
+    };
+    try analyser.generated_struct_fields.put(analyser.gpa, struct_type, generated_fields);
+    try analyser.cacheGeneratedFieldIndex(struct_type, generated_fields);
+    const result = Type.fromIP(analyser, .type_type, struct_type);
+    gop.value_ptr.* = result;
+    return result;
+}
+
+fn buildGeneratedStructFields(
+    analyser: *Analyser,
+    names: []const []const u8,
+    resolved_types: []const *const Type,
+    alignments: []const u16,
+    defaults: ?[]const ?Type,
+    comptime_fields: []const bool,
+    name_values: ?[]const Type,
+) Error![]const GeneratedField {
     const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
     for (generated_fields, names, 0..) |*field, name, index| field.* = .{
         .name = name,
@@ -10497,11 +10526,36 @@ fn createComptimeStructType(
         .is_comptime = comptime_fields[index],
         .source = if (name_values) |values| values[index].data.string_value.source else null,
     };
-    try analyser.generated_struct_fields.put(analyser.gpa, struct_type, generated_fields);
-    try analyser.cacheGeneratedFieldIndex(struct_type, generated_fields);
-    const result = Type.fromIP(analyser, .type_type, struct_type);
-    gop.value_ptr.* = result;
-    return result;
+    return generated_fields;
+}
+
+/// Returns a shared generated-field array whose names point into the stable
+/// name block and whose type pointers are persistent. Built once per
+/// container; later requests reuse it.
+fn persistentGeneratedFields(
+    analyser: *Analyser,
+    container: InternPool.Index,
+    block: InternPool.StableNameBlock,
+    resolved_types: []const *const Type,
+    alignments: []const u16,
+    comptime_fields: ?[]const bool,
+) Error!?[]const GeneratedField {
+    const key: u32 = @intFromEnum(container);
+    if (analyser.store.getCachedGeneratedFields(key)) |cached| return cached;
+    const fields = try analyser.gpa.alloc(GeneratedField, block.names.len);
+    for (fields, block.names, resolved_types, alignments, 0..) |*field, name, ty, alignment, index| {
+        field.* = .{
+            .name = name,
+            .ty = ty,
+            .alignment = alignment,
+            .is_comptime = if (comptime_fields) |values| values[index] else false,
+        };
+    }
+    analyser.store.putCachedGeneratedFields(key, fields) catch {
+        analyser.gpa.free(fields);
+        return null;
+    };
+    return fields;
 }
 
 pub const ComptimeStructFieldArrayTypes = struct {
@@ -10799,12 +10853,23 @@ fn createComptimeUnionType(
     }
     const union_type = try analyser.ip.get(.{ .union_type = union_index });
     try analyser.ip.putGeneratedFieldNames(union_type, analyser.ip.getUnion(union_index).fields.keys());
-    const generated_fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
-    for (generated_fields, names, 0..) |*field, name, index| field.* = .{
-        .name = name,
-        .ty = field_types[index],
-        .alignment = alignments[index],
-        .source = if (name_values) |values| values[index].data.string_value.source else null,
+    const generated_fields: []const GeneratedField = blk: {
+        if (types_hash != null and name_values == null) {
+            if (analyser.ip.generatedFieldNames(union_type)) |block| {
+                if (block.names.len == names.len) {
+                    if (try analyser.persistentGeneratedFields(union_type, block, field_types, alignments, null)) |fields|
+                        break :blk fields;
+                }
+            }
+        }
+        const fields = try allocUninitialized(GeneratedField, analyser.arena, names.len);
+        for (fields, names, 0..) |*field, name, index| field.* = .{
+            .name = name,
+            .ty = field_types[index],
+            .alignment = alignments[index],
+            .source = if (name_values) |values| values[index].data.string_value.source else null,
+        };
+        break :blk fields;
     };
     try analyser.generated_union_fields.put(analyser.gpa, union_type, generated_fields);
     try analyser.cacheGeneratedFieldIndex(union_type, generated_fields);
