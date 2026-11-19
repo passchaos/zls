@@ -1881,8 +1881,17 @@ fn completionAtIndexInternal(
     if (completions.len == 0) return null;
 
     const identifier_loc = prepareCompletionLoc(&handle.tree, source_index);
-    const insert_range = offsets.locToRange(source, .{ .start = identifier_loc.start, .end = source_index }, server.offset_encoding);
-    const replace_range = offsets.locToRange(source, .{ .start = identifier_loc.start, .end = identifier_loc.end }, server.offset_encoding);
+    // Both edits start at the identifier; convert the position once instead
+    // of scanning the document prefix twice.
+    const start_position = offsets.indexToPosition(source, identifier_loc.start, server.offset_encoding);
+    const insert_range: types.Range = .{
+        .start = start_position,
+        .end = offsets.advancePosition(source, start_position, identifier_loc.start, source_index, server.offset_encoding),
+    };
+    const replace_range: types.Range = .{
+        .start = start_position,
+        .end = offsets.advancePosition(source, start_position, identifier_loc.start, identifier_loc.end, server.offset_encoding),
+    };
 
     var sort_text_buffer: SortTextBuffer = .{ .allocator = arena };
     for (completions) |*item| {
