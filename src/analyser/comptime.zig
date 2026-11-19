@@ -862,6 +862,11 @@ pub const Interpreter = struct {
         fields: ?[]const Analyser.GeneratedField,
         field_index: ?*const FieldIndex,
     } = null,
+    /// Direct-mapped cache for field-access tokens inside loop bodies, where
+    /// the same token resolves again on the next iteration.
+    field_token_cache: ?[]FieldTokenCacheEntry = null,
+    field_token_cache_shift: u5 = 22,
+    loop_depth: u32 = 0,
     scope_at: ?ScopeAt = null,
     budget: *Budget,
     return_type: ?Type = null,
@@ -4940,6 +4945,82 @@ pub const Interpreter = struct {
         path: [1]Value.Reference.Access,
     };
 
+    const FieldTokenCacheEntry = struct {
+        tree: ?*const Ast = null,
+        index: ?*const FieldIndex = null,
+        token_plus_one: u32 = 0,
+        name_end: u32 = 0,
+        position_plus_one: u32 = 0,
+    };
+    const field_token_cache_initial_size = 1024;
+    const field_token_cache_max_size = 8192;
+
+    fn fieldTokenCacheSlot(self: *const Interpreter, token: Ast.TokenIndex) usize {
+        return (@as(u32, token) *% 2654435761) >> self.field_token_cache_shift;
+    }
+
+    /// Size the table from the aggregate width: a table smaller than the
+    /// aggregate would evict entries before the next loop iteration.
+    fn ensureFieldTokenCache(self: *Interpreter, field_count: usize) Error![]FieldTokenCacheEntry {
+        const rounded = std.math.ceilPowerOfTwo(usize, field_count * 2) catch field_token_cache_max_size;
+        const size = @min(@max(field_token_cache_initial_size, rounded), field_token_cache_max_size);
+        if (self.field_token_cache) |cache| {
+            if (cache.len >= size) return cache;
+        }
+        const cache = try Analyser.allocUninitialized(FieldTokenCacheEntry, self.analyser.arena, size);
+        for (cache) |*entry| entry.* = .{};
+        self.field_token_cache = cache;
+        self.field_token_cache_shift = @intCast(32 - std.math.log2_int(usize, size));
+        return cache;
+    }
+
+    /// Look up a field token in the loop cache. Returns the cached name, and
+    /// fills `position` and `value` when the cached position still applies.
+    noinline fn cachedFieldToken(
+        self: *Interpreter,
+        tree: *const Ast,
+        token: Ast.TokenIndex,
+        aggregate: ?*const Value,
+        position: *?usize,
+        value: *?Type,
+    ) ?[]const u8 {
+        const stored_value = aggregate orelse return null;
+        if (stored_value.data != .fields) return null;
+        const index = stored_value.field_index orelse return null;
+        const cache = self.field_token_cache orelse return null;
+        const entry = &cache[self.fieldTokenCacheSlot(token)];
+        if (entry.token_plus_one != token +% 1 or entry.tree != tree or entry.index != index) return null;
+        if (entry.position_plus_one != 0 and entry.position_plus_one - 1 < stored_value.data.fields.len) {
+            position.* = entry.position_plus_one - 1;
+            value.* = stored_value.data.fields[position.*.?].value;
+        }
+        return tree.source[tree.tokenStart(token)..entry.name_end];
+    }
+
+    /// Store a loop-cache lookup result. Only plain source identifiers can be
+    /// reconstructed from the token range; quoted names keep scanning.
+    noinline fn storeFieldToken(
+        self: *Interpreter,
+        tree: *const Ast,
+        token: Ast.TokenIndex,
+        stored_value: *const Value,
+        field_name: []const u8,
+        position: ?usize,
+    ) Error!void {
+        const index = stored_value.field_index orelse return;
+        const start = tree.tokenStart(token);
+        if (tree.tokenTag(token) != .identifier or tree.source[start] == '@' or
+            @intFromPtr(field_name.ptr) != @intFromPtr(tree.source.ptr) + start) return;
+        const cache = try self.ensureFieldTokenCache(stored_value.data.fields.len);
+        cache[self.fieldTokenCacheSlot(token)] = .{
+            .tree = tree,
+            .index = index,
+            .token_plus_one = token +% 1,
+            .name_end = @intCast(start + field_name.len),
+            .position_plus_one = if (position) |p| @intCast(p + 1) else 0,
+        };
+    }
+
     /// Resolve a field access on a local variable cell. The value obtained
     /// while validating the field is returned so compound assignments do not
     /// resolve the same path twice.
@@ -4954,19 +5035,34 @@ pub const Interpreter = struct {
         if (tree.nodeTag(base) != .identifier) return null;
         const storage = try self.cell(handle, base) orelse return null;
         const stored = storage.value;
-        if (stored.data == .comptime_value) {
+        const aggregate: ?*const Value = if (stored.data == .comptime_value) blk: {
             const stored_value = stored.data.comptime_value;
             if (stored_value.data == .reference) return null;
             // Avoid copying the aggregate type out of the value just to test
             // whether the access is a tuple field.
             if (stored_value.ty.isTupleType(self.analyser)) return null;
-        } else if ((try stored.typeOf(self.analyser)).isTupleType(self.analyser)) return null;
-        const field_name = try self.analyser.identifierTokenName(tree, field_token) orelse return null;
+            break :blk stored_value;
+        } else blk: {
+            if ((try stored.typeOf(self.analyser)).isTupleType(self.analyser)) return null;
+            break :blk null;
+        };
         var position: ?usize = null;
         var value: ?Type = null;
-        if (stored.data == .comptime_value and stored.data.comptime_value.data == .fields) {
-            position = stored.data.comptime_value.fieldIndex(field_name);
-            if (position) |p| value = stored.data.comptime_value.data.fields[p].value;
+        var cached_name: ?[]const u8 = null;
+        // Only a loop body resolves the same field token more than once.
+        const use_cache = self.loop_depth != 0;
+        if (use_cache) {
+            cached_name = self.cachedFieldToken(tree, field_token, aggregate, &position, &value);
+        }
+        const field_name = cached_name orelse try self.analyser.identifierTokenName(tree, field_token) orelse return null;
+        if (cached_name == null) {
+            if (aggregate) |stored_value| {
+                if (stored_value.data == .fields) {
+                    position = stored_value.fieldIndex(field_name);
+                    if (position) |p| value = stored_value.data.fields[p].value;
+                    if (use_cache) try self.storeFieldToken(tree, field_token, stored_value, field_name, position);
+                }
+            }
         }
         const field_value = value orelse try self.analyser.resolveFieldAccess(stored, field_name) orelse return null;
         const bundle = try self.analyser.arena.create(FieldReferenceBundle);
@@ -6953,6 +7049,8 @@ pub const Interpreter = struct {
         };
         self.break_context = &context;
         defer self.break_context = context.parent;
+        self.loop_depth += 1;
+        defer self.loop_depth -= 1;
 
         while (true) {
             const target = try self.switchTargetForCondition(
@@ -7431,6 +7529,8 @@ pub const Interpreter = struct {
         };
         self.break_context = &context;
         defer self.break_context = context.parent;
+        self.loop_depth += 1;
+        defer self.loop_depth -= 1;
         const Input = union(enum) {
             sequence: struct {
                 value: Type,
@@ -7529,6 +7629,8 @@ pub const Interpreter = struct {
         };
         self.break_context = &context;
         defer self.break_context = context.parent;
+        self.loop_depth += 1;
+        defer self.loop_depth -= 1;
         while (true) {
             const condition = try self.conditionValue(handle, loop_node.ast.cond_expr, loop_node.payload_token, loop_node.error_token) orelse return .unknown;
             if (!condition) {
