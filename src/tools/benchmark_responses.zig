@@ -131,6 +131,7 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkWorkspaceSymbols(io, allocator, "large-standard", large_symbol_count, rounds, .standard);
     try benchmarkWorkspaceSymbols(io, allocator, "large-stack", large_symbol_count, rounds, .stack_prefix);
     try benchmarkWorkspaceSymbols(io, allocator, "large-hinted", large_symbol_count, rounds, .capacity_hint);
+    try benchmarkWorkspaceSymbols(io, allocator, "large-manual", large_symbol_count, rounds, .manual);
     try benchmarkLocations(io, allocator, large_symbol_count, rounds, .stack_prefix);
     try benchmarkLocations(io, allocator, large_symbol_count, rounds, .capacity_hint);
     try benchmarkLocations(io, allocator, large_symbol_count, rounds, .manual);
@@ -460,7 +461,11 @@ const WorkspaceSerialization = struct {
                 .{ .emit_null_optional_fields = false },
                 zls.response_buffer.workspaceSymbolCapacityHint(response.result_or_error.result),
             ),
-            .manual => unreachable,
+            .manual => (try zls.response_buffer.workspaceSymbolResponseStringify(
+                allocator,
+                .{ .number = 1 },
+                response.result_or_error.result,
+            )) orelse unreachable,
         };
     }
 };

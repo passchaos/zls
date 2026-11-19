@@ -343,6 +343,118 @@ fn finishResponse(buffer: *JsonBuffer, allocator: std.mem.Allocator) error{OutOf
     return try allocator.realloc(buffer.bytes, buffer.len);
 }
 
+fn appendLocation(buffer: *JsonBuffer, ranges: *RangeCache, location: types.Location) error{OutOfMemory}!void {
+    try buffer.append("{\"uri\":");
+    try buffer.string(location.uri);
+    try buffer.append(",\"range\":");
+    try ranges.append(buffer, location.range);
+    try buffer.byte('}');
+}
+
+/// Serialize a `workspace/symbol` response. Returns null when a symbol uses
+/// fields this path does not emit.
+pub fn workspaceSymbolResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?types.workspace.Symbol.Result,
+) error{OutOfMemory}!?[]u8 {
+    var capacity: usize = 64;
+    if (result) |symbols| switch (symbols) {
+        .workspace_symbols => |items| {
+            for (items) |symbol| {
+                const uri = switch (symbol.location) {
+                    .location => |location| location.uri,
+                    .location_uri_only => |location| location.uri,
+                };
+                capacity +|= 96 +| symbol.name.len +| uri.len;
+                if (symbol.containerName) |name| capacity +|= 16 +| name.len;
+            }
+        },
+        .symbol_informations => |items| {
+            for (items) |symbol| {
+                capacity +|= 96 +| symbol.name.len +| symbol.location.uri.len;
+                if (symbol.containerName) |name| capacity +|= 16 +| name.len;
+            }
+        },
+    };
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |symbols| switch (symbols) {
+        .workspace_symbols => |items| {
+            try buffer.byte('[');
+            var ranges: RangeCache = .{};
+            for (items, 0..) |symbol, index| {
+                if (symbol.data != null) {
+                    buffer.deinit();
+                    return null;
+                }
+                if (index != 0) try buffer.byte(',');
+                try buffer.append("{\"location\":");
+                switch (symbol.location) {
+                    .location => |location| try appendLocation(&buffer, &ranges, location),
+                    .location_uri_only => |location| {
+                        try buffer.append("{\"uri\":");
+                        try buffer.string(location.uri);
+                        try buffer.byte('}');
+                    },
+                }
+                try buffer.append(",\"name\":");
+                try buffer.string(symbol.name);
+                try buffer.append(",\"kind\":");
+                try buffer.number(@intFromEnum(symbol.kind));
+                if (symbol.tags) |tags| try appendTags(&buffer, tags);
+                if (symbol.containerName) |name| {
+                    try buffer.append(",\"containerName\":");
+                    try buffer.string(name);
+                }
+                try buffer.byte('}');
+            }
+            try buffer.byte(']');
+        },
+        .symbol_informations => |items| {
+            try buffer.byte('[');
+            var ranges: RangeCache = .{};
+            for (items, 0..) |symbol, index| {
+                if (index != 0) try buffer.byte(',');
+                try buffer.append("{");
+                var has_field = false;
+                if (symbol.deprecated) |deprecated| {
+                    try buffer.append("\"deprecated\":");
+                    try buffer.boolean(deprecated);
+                    has_field = true;
+                }
+                if (has_field) try buffer.byte(',');
+                try buffer.append("\"location\":");
+                try appendLocation(&buffer, &ranges, symbol.location);
+                try buffer.append(",\"name\":");
+                try buffer.string(symbol.name);
+                try buffer.append(",\"kind\":");
+                try buffer.number(@intFromEnum(symbol.kind));
+                if (symbol.tags) |tags| try appendTags(&buffer, tags);
+                if (symbol.containerName) |name| {
+                    try buffer.append(",\"containerName\":");
+                    try buffer.string(name);
+                }
+                try buffer.byte('}');
+            }
+            try buffer.byte(']');
+        },
+    } else {
+        try buffer.append("null");
+    }
+    return try finishResponse(&buffer, allocator);
+}
+
+fn appendTags(buffer: *JsonBuffer, tags: anytype) error{OutOfMemory}!void {
+    try buffer.append(",\"tags\":[");
+    for (tags, 0..) |tag, index| {
+        if (index != 0) try buffer.byte(',');
+        try buffer.number(@intFromEnum(tag));
+    }
+    try buffer.byte(']');
+}
+
 /// Serialize a `textDocument/references`-family response.
 pub fn locationResponseStringify(
     allocator: std.mem.Allocator,
@@ -361,11 +473,7 @@ pub fn locationResponseStringify(
         var ranges: RangeCache = .{};
         for (locations, 0..) |location, index| {
             if (index != 0) try buffer.byte(',');
-            try buffer.append("{\"uri\":");
-            try buffer.string(location.uri);
-            try buffer.append(",\"range\":");
-            try ranges.append(&buffer, location.range);
-            try buffer.byte('}');
+            try appendLocation(&buffer, &ranges, location);
         }
         try buffer.byte(']');
     } else {
@@ -882,4 +990,56 @@ test "diagnostic notification json" {
     const fast = (try diagnosticNotificationStringify(std.testing.allocator, params)) orelse return error.FastPathRejected;
     defer std.testing.allocator.free(fast);
     try std.testing.expectEqualStrings(generic, fast);
+}
+
+test "workspace symbol response json" {
+    const range: types.Range = .{
+        .start = .{ .line = 2, .character = 4 },
+        .end = .{ .line = 2, .character = 9 },
+    };
+    const tags = [_]types.SymbolTag{.Deprecated};
+    const symbols = [_]types.SymbolInformation{
+        .{
+            .name = "first_symbol",
+            .kind = .Function,
+            .location = .{ .uri = "file:///workspace/src/a.zig", .range = range },
+            .containerName = "Container",
+        },
+        .{
+            .name = "second_symbol",
+            .kind = .Variable,
+            .deprecated = true,
+            .tags = &tags,
+            .location = .{ .uri = "file:///workspace/src/b.zig", .range = range },
+        },
+    };
+    const result: ?types.workspace.Symbol.Result = .{ .symbol_informations = &symbols };
+    const Response = lsp.TypedJsonRPCResponse(?types.workspace.Symbol.Result);
+    const response: Response = .{ .id = .{ .number = 3 }, .result_or_error = .{ .result = result } };
+    const generic = try stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = (try workspaceSymbolResponseStringify(std.testing.allocator, .{ .number = 3 }, result)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
+
+    const workspace_symbols = [_]types.workspace.Symbol{
+        .{
+            .name = "with_location",
+            .kind = .Struct,
+            .location = .{ .location = .{ .uri = "file:///workspace/src/a.zig", .range = range } },
+        },
+        .{
+            .name = "uri_only",
+            .kind = .Field,
+            .location = .{ .location_uri_only = .{ .uri = "file:///workspace/src/b.zig" } },
+            .containerName = "Container",
+        },
+    };
+    const workspace_result: ?types.workspace.Symbol.Result = .{ .workspace_symbols = &workspace_symbols };
+    const workspace_response: Response = .{ .id = .{ .number = 3 }, .result_or_error = .{ .result = workspace_result } };
+    const workspace_generic = try stringifyAlloc(std.testing.allocator, workspace_response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(workspace_generic);
+    const workspace_fast = (try workspaceSymbolResponseStringify(std.testing.allocator, .{ .number = 3 }, workspace_result)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(workspace_fast);
+    try std.testing.expectEqualStrings(workspace_generic, workspace_fast);
 }
