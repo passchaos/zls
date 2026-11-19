@@ -28,6 +28,10 @@ pub fn fieldDetail(arena: std.mem.Allocator, name: []const u8, type_text: []cons
     return text;
 }
 
+fn appendCompletion(completions: *Completions, unique: bool, item: types.completion.Item) void {
+    if (unique) completions.appendUniqueAssumeCapacity(item) else completions.appendAssumeCapacity(item);
+}
+
 /// generates a list of dot completions for the given typed-value in `index`
 /// the given `index` must belong to the given InternPool
 pub fn dotCompletions(
@@ -37,6 +41,9 @@ pub fn dotCompletions(
     index: InternPool.Index,
     /// Callers that overwrite field details afterwards can skip building them.
     skip_field_details: bool,
+    /// Set when the produced labels are unique within the whole list, which
+    /// lets the label index be rebuilt lazily instead of on every append.
+    unique_labels: bool,
 ) error{OutOfMemory}!void {
     std.debug.assert(index != .none);
 
@@ -73,7 +80,7 @@ pub fn dotCompletions(
                         const names = try error_set_info.names.dupe(arena, ip);
                         try completions.ensureUnusedCapacity(arena, names.len);
                         for (names) |name| {
-                            completions.appendAssumeCapacity(.{
+                            appendCompletion(completions, unique_labels, .{
                                 .label = try std.fmt.allocPrint(arena, "{f}", .{ip.fmtId(name)}),
                                 .kind = .Constant,
                                 .detail = try std.fmt.allocPrint(arena, "error.{f}", .{ip.fmtId(name)}),
@@ -85,7 +92,7 @@ pub fn dotCompletions(
                         const enum_info = ip.getEnum(enum_index);
                         try completions.ensureUnusedCapacity(arena, enum_info.fields.count());
                         for (enum_info.fields.keys()) |name| {
-                            completions.appendAssumeCapacity(.{
+                            appendCompletion(completions, unique_labels, .{
                                 .label = try std.fmt.allocPrint(arena, "{f}", .{name.fmt(ip.io, &ip.string_pool)}),
                                 .kind = .EnumMember,
                                 // include field.val?
@@ -157,7 +164,7 @@ pub fn dotCompletions(
                     }
                     break :blk try fieldDetail(arena, strings.raw, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: {f}", .{ strings.raw, fmtFieldDetail(ip, field) });
-                completions.appendAssumeCapacity(.{
+                appendCompletion(completions, unique_labels, .{
                     .label = strings.label,
                     .kind = .Field,
                     .detail = detail,
@@ -176,7 +183,7 @@ pub fn dotCompletions(
             try completions.ensureUnusedCapacity(arena, enum_info.fields.count());
             for (enum_info.fields.keys(), enum_info.values.keys()) |name, field_value| {
                 const strings = try fieldNameStrings(arena, ip, name);
-                completions.appendAssumeCapacity(.{
+                appendCompletion(completions, unique_labels, .{
                     .label = strings.label,
                     .kind = .Field,
                     .detail = try std.fmt.allocPrint(arena, "{f}", .{field_value.fmt(ip)}),
@@ -197,7 +204,7 @@ pub fn dotCompletions(
                     }
                     break :blk try fieldDetail(arena, strings.label, last_type_text);
                 } else try std.fmt.allocPrint(arena, "{s}: align({d}) {f}", .{ strings.label, field.alignment, field.ty.fmt(ip) });
-                completions.appendAssumeCapacity(.{
+                appendCompletion(completions, unique_labels, .{
                     .label = strings.label,
                     .kind = .Field,
                     .detail = detail,
@@ -210,7 +217,7 @@ pub fn dotCompletions(
 
             try completions.ensureUnusedCapacity(arena, tuple_info.types.len);
             for (tuple_types, 0..) |tuple_ty, i| {
-                completions.appendAssumeCapacity(.{
+                appendCompletion(completions, unique_labels, .{
                     .label = try std.fmt.allocPrint(arena, "@\"{d}\"", .{i}),
                     .kind = .Field,
                     .detail = try std.fmt.allocPrint(arena, "{f}", .{tuple_ty.fmt(ip)}),
@@ -503,7 +510,7 @@ fn testCompletion(
     const arena = arena_allocator.allocator();
     var completions: Completions = .empty;
 
-    try dotCompletions(arena, &completions, ip, index, false);
+    try dotCompletions(arena, &completions, ip, index, false, false);
 
     try std.testing.expectEqualDeep(expected, completions.items());
 }

@@ -40,6 +40,9 @@ pub const Completions = struct {
     items_list: std.ArrayListUnmanaged(types.completion.Item) = .empty,
     /// Label to item index, preserving the first item per label.
     label_index: @import("../analyser/open_string_map.zig").OpenStringMap = .empty,
+    /// False while items appended with `appendUniqueAssumeCapacity` have not
+    /// been added to `label_index`. Queries rebuild it first.
+    labels_indexed: bool = true,
 
     pub const empty: Completions = .{};
 
@@ -51,13 +54,36 @@ pub const Completions = struct {
         return completions.items_list.items.len;
     }
 
-    pub fn contains(completions: Completions, label: []const u8) bool {
+    pub fn contains(completions: *Completions, allocator: std.mem.Allocator, label: []const u8) bool {
+        completions.ensureLabelIndex(allocator) catch return false;
         return completions.label_index.contains(label);
     }
 
-    pub fn getPtr(completions: *Completions, label: []const u8) ?*types.completion.Item {
+    pub fn getPtr(completions: *Completions, allocator: std.mem.Allocator, label: []const u8) ?*types.completion.Item {
+        completions.ensureLabelIndex(allocator) catch return null;
         const index = completions.label_index.get(label) orelse return null;
         return &completions.items_list.items[@intCast(index)];
+    }
+
+    /// Bring `label_index` up to date with items appended as unique labels.
+    fn ensureLabelIndex(completions: *Completions, allocator: std.mem.Allocator) !void {
+        if (completions.labels_indexed) return;
+        const entries = completions.items_list.items;
+        completions.label_index = .empty;
+        try completions.label_index.ensureTotalCapacity(allocator, @intCast(entries.len));
+        var written: usize = 0;
+        for (entries) |item| {
+            const gop = completions.label_index.getOrPutAssumeCapacity(item.label);
+            if (!gop.found_existing) {
+                gop.value.* = @intCast(written);
+                completions.items_list.items[written] = item;
+                written += 1;
+            } else {
+                mergeItem(&completions.items_list.items[gop.value.*], item);
+            }
+        }
+        completions.items_list.items.len = written;
+        completions.labels_indexed = true;
     }
 
     pub fn ensureUnusedCapacity(
@@ -79,6 +105,7 @@ pub const Completions = struct {
             }
             list.* = .{ .items = new_items[0..list.items.len], .capacity = new_capacity };
         }
+        if (!completions.labels_indexed) try completions.ensureLabelIndex(allocator);
         try completions.label_index.ensureUnusedCapacity(allocator, @intCast(additional_count));
     }
 
@@ -101,10 +128,21 @@ pub const Completions = struct {
             completions.appendAssumeCapacity(item);
     }
 
+    /// Append an item whose label is unique within the list so far. The label
+    /// index is not updated; queries rebuild it on demand.
+    pub fn appendUniqueAssumeCapacity(
+        completions: *Completions,
+        item: types.completion.Item,
+    ) void {
+        completions.items_list.appendAssumeCapacity(item);
+        completions.labels_indexed = false;
+    }
+
     pub fn appendAssumeCapacity(
         completions: *Completions,
         item: types.completion.Item,
     ) void {
+        std.debug.assert(completions.labels_indexed);
         const gop = completions.label_index.getOrPutAssumeCapacity(item.label);
 
         if (!gop.found_existing) {
@@ -113,8 +151,10 @@ pub const Completions = struct {
             return;
         }
 
-        const ptr = &completions.items_list.items[@intCast(gop.value.*)];
+        mergeItem(&completions.items_list.items[@intCast(gop.value.*)], item);
+    }
 
+    fn mergeItem(ptr: *types.completion.Item, item: types.completion.Item) void {
         const keep_detail = eqlSlices(u8, ptr.detail, item.detail);
         const keep_label_details =
             if (item.labelDetails) |item_details|
@@ -266,6 +306,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                 builder.analyser.ip,
                 payload.index orelse try builder.analyser.ip.getUnknown(payload.type),
                 generated != null,
+                first_item == 0,
             );
             if (generated) |fields| {
                 // Wide generated structs repeat the same field type thousands
@@ -280,7 +321,7 @@ fn typeToCompletion(builder: *Builder, ty: Analyser.Type) Analyser.Error!void {
                         const candidate = &builder.completions.items()[first_item + index];
                         if (!std.mem.eql(u8, candidate.label, field.name)) break :blk null;
                         break :blk candidate;
-                    } else builder.completions.getPtr(field.name);
+                    } else builder.completions.getPtr(builder.arena, field.name);
                     if (item) |found| {
                         const type_text = if (field.ty.ipIndex()) |type_index| blk: {
                             if (last_type) |cached_index| {
@@ -1885,7 +1926,7 @@ fn mergeCompletionLists(
     var completions: Completions = .empty;
     try completions.appendSlice(arena, preferred.?.items);
     for (fallback.?.items) |item| {
-        if (completions.contains(item.label)) continue;
+        if (completions.contains(arena, item.label)) continue;
         try completions.append(arena, item);
     }
     return .{
