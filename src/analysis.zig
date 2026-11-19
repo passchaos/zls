@@ -1819,10 +1819,10 @@ pub fn resolveReturnValueOfFuncNode(
             false;
         const empty_bindings = analyser.generic_bindings == null or analyser.generic_bindings.?.count() == 0;
         const empty_display = analyser.display_bindings == null or analyser.display_bindings.?.count() == 0;
-        // The static fallback does not execute the body, so its interned
-        // result depends only on the source and the analysis generation.
+        // A self-contained body depends only on the source and the analysis
+        // generation, whether it needs the interpreter or not.
         var cache_key: ?DocumentStore.StringListCacheKey = null;
-        if (!needs_interpreter and empty_bindings and empty_display and
+        if (empty_bindings and empty_display and
             analyser.comptime_interpreter == null and
             analyser.typeof_comptime_values == null and
             !analyser.evaluate_comptime_values and
@@ -1841,13 +1841,18 @@ pub fn resolveReturnValueOfFuncNode(
             };
             cache_key = key;
             if (analyser.store.getCachedTypeFunctionResult(key)) |cached| {
-                try analyser.ensureGeneratedContainerState(cached);
-                return cached.result;
+                return try analyser.restoreCachedTypeFunctionResult(handle, cached);
             }
         }
         if (analyser.generic_bindings != null) {
             if (needs_interpreter) {
-                if (try comptime_eval.Interpreter.evaluate(analyser, handle, body)) |value| return value;
+                if (try comptime_eval.Interpreter.evaluate(analyser, handle, body)) |value| {
+                    if (cache_key) |key| {
+                        if (cacheableInterpretedTypeFunctionResult(handle, value)) |cached|
+                            try analyser.store.putCachedTypeFunctionResult(key, cached);
+                    }
+                    return value;
+                }
             }
             const result: Type = switch (try analyser.findKnownReturnExpression(handle, body)) {
                 .expression => |expression| try analyser.resolveTypeOfNodeInternal(.of(expression, handle)) orelse .unknown_type,
@@ -2170,6 +2175,59 @@ pub fn ensureGeneratedContainerState(analyser: *Analyser, cached: DocumentStore.
         else => return,
     }
     try analyser.cacheGeneratedFieldIndex(index, fields);
+}
+
+/// Describe an interpreted type-function result that can outlive the request.
+/// Only source containers whose captured bindings are all interned values in
+/// the function's own file can be rebuilt from tokens alone.
+pub fn cacheableInterpretedTypeFunctionResult(
+    handle: *DocumentStore.Handle,
+    result: Type,
+) ?DocumentStore.CachedTypeFunctionResult {
+    if (result.data != .container) return null;
+    const info = result.data.container;
+    if (info.scope_handle.handle != handle) return null;
+    if (info.display_params.count() != 0 or info.display_bound_params.count() != 0) return null;
+    const binding_count = info.bound_params.count();
+    if (binding_count > DocumentStore.max_cached_container_bindings) return null;
+    var bindings: DocumentStore.CachedContainerBindings = .{
+        .scope = @intFromEnum(info.scope_handle.scope),
+        .count = @intCast(binding_count),
+    };
+    var i: usize = 0;
+    for (info.bound_params.keys(), info.bound_params.values()) |key, value| {
+        if (key.handle != handle) return null;
+        if (value.data != .ip_index) return null;
+        bindings.tokens[i] = @intCast(key.token);
+        bindings.types[i] = value;
+        i += 1;
+    }
+    return .{ .result = result, .container_bindings = bindings };
+}
+
+/// Restore a cached type-function result, rebuilding the request-local state
+/// the resolver would otherwise create while running the body.
+pub fn restoreCachedTypeFunctionResult(
+    analyser: *Analyser,
+    handle: *DocumentStore.Handle,
+    cached: DocumentStore.CachedTypeFunctionResult,
+) Error!Type {
+    if (cached.container_bindings) |bindings| {
+        var info: Type.Data.Container = .{
+            .scope_handle = .{ .handle = handle, .scope = @enumFromInt(bindings.scope) },
+            .bound_params = .empty,
+        };
+        try info.bound_params.ensureTotalCapacity(analyser.arena, bindings.count);
+        for (bindings.tokens[0..bindings.count], bindings.types[0..bindings.count]) |token, ty| {
+            info.bound_params.putAssumeCapacity(.{ .handle = handle, .token = @intCast(token) }, ty);
+        }
+        return .{
+            .data = .{ .container = info },
+            .is_type_val = cached.result.is_type_val,
+        };
+    }
+    try analyser.ensureGeneratedContainerState(cached);
+    return cached.result;
 }
 
 fn cacheGeneratedFieldIndex(

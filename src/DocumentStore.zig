@@ -149,12 +149,26 @@ pub const CachedGeneratedDetails = struct {
     sort_starts: []const usize,
 };
 
+/// Captured comptime bindings of an interpreted source container, stored by
+/// token so the container type can be rebuilt without re-running the body.
+pub const CachedContainerBindings = struct {
+    /// Scope index of the container declaration in the function's file.
+    scope: u32,
+    count: u8,
+    tokens: [max_cached_container_bindings]u32 = undefined,
+    types: [max_cached_container_bindings]analysis.Type = undefined,
+};
+
+pub const max_cached_container_bindings = 4;
+
 /// Cached type-function result plus the per-request state a generated
 /// container needs when the creation is skipped.
 pub const CachedTypeFunctionResult = struct {
     result: analysis.Type,
     union_safety: ?bool = null,
     has_union_safety: bool = false,
+    /// Set when `result` is a source container rebuilt from these bindings.
+    container_bindings: ?CachedContainerBindings = null,
 };
 
 /// Identifies one field access resolution: the cursor position, its edit
