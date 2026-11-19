@@ -816,3 +816,10 @@ global completion minima measured 64.1 us and 64.3 us before and 55.3 us and
 54.3 us after; the union completion minima measured 104.8 us and 104.5 us
 before and 99.2 us and 99.4 us after. The 512-field workload stayed within
 run-to-run variation.
+
+Completion ranges converted byte indexes to line/character positions by
+scanning the document prefix for every edit. Cached snapshots now carry a
+line-start index, and the range helpers use a binary search plus a short
+within-line scan. The global completion minima measured 49.5 us and 49.2 us
+before and 45.9 us and 45.9 us after; the 2048-field constructor, union, and
+512-field workloads stayed within run-to-run variation.
