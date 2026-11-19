@@ -313,3 +313,25 @@ peak resident memory remained about 31 MiB.
 
 Validation: the completion suite is at 726 pass / 2 known failures and the
 comptime suite at 528 pass / 3 known failures.
+
+## Identity hash fast paths and lazy label index
+
+2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe. The same script,
+source generator, warmups, and measured request count were used at commit
+`2398d655`; each run measured 50 requests.
+
+The generated-container identity hash processes interned types and field
+source tokens directly, and wide dot completions append items without the
+label index, which is rebuilt on demand.
+
+| Fields | Previous record (us) | Current (us) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1024 | 226.85 | 219.23 | 1.03x |
+
+The three run medians were 228.60 us, 221.65 us, and 219.23 us; the minima
+were 215.67 us, 214.79 us, and 213.25 us. Against the original `a4b4b06d`
+baseline of 19143.72 us, the 1024-field case is now 87.32x faster. Process
+peak resident memory remained about 31 MiB.
+
+Validation: the completion suite is at 726 pass / 2 known failures and the
+comptime suite at 528 pass / 3 known failures.
