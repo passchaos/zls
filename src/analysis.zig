@@ -188,19 +188,20 @@ const GeneratedContainerIdentity = struct {
             if (key.tag) |tag| tag.hashWithHasher(&hasher);
             if (key.interned_names) |interned| {
                 std.hash.autoHash(&hasher, interned.len);
-                for (interned) |name| std.hash.autoHash(&hasher, name);
+                // The index array is tightly packed; hash it in one pass.
+                hasher.update(std.mem.sliceAsBytes(interned));
             } else for (key.names) |name| {
                 std.hash.autoHash(&hasher, name.len);
                 hasher.update(name);
             }
             for (key.types) |ty| ty.*.hashWithHasher(&hasher);
-            for (key.alignments) |alignment| std.hash.autoHash(&hasher, alignment);
+            hasher.update(std.mem.sliceAsBytes(key.alignments));
             for (key.defaults) |value| {
                 std.hash.autoHash(&hasher, value != null);
                 if (value) |ty| ty.hashWithHasher(&hasher);
             }
-            for (key.comptime_fields) |value| std.hash.autoHash(&hasher, value);
-            for (key.enum_values) |value| std.hash.autoHash(&hasher, value);
+            hasher.update(std.mem.sliceAsBytes(key.comptime_fields));
+            hasher.update(std.mem.sliceAsBytes(key.enum_values));
             std.hash.autoHash(&hasher, key.is_exhaustive);
             for (key.field_sources) |source| {
                 std.hash.autoHash(&hasher, source != null);
