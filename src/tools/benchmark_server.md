@@ -799,3 +799,10 @@ minima measured 95.0 us and 88.5 us before and 90.1 us and 84.8 us after; the
 union completion minima measured 99.5 us and 99.3 us before and 97.6 us and
 97.9 us after. The 2048-field constructor and 512-field workloads stayed
 within run-to-run variation.
+
+Completion snapshots parse a recovery source once per cursor position, but
+each request rebuilt the document scope by walking the whole AST. The cached
+snapshot now owns a lazily built document scope that snapshot handles share.
+The global completion minima measured 89.3 us and 94.6 us before and 63.9 us
+and 64.7 us after; the 2048-field constructor, union, and 512-field workloads
+stayed within run-to-run variation.
