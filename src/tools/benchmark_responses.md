@@ -155,3 +155,8 @@ size and checksum.
 direct writer only formats numbers. 10,240 token values (27,564 bytes)
 measured 52.1 us standard, 50.3 us stack prefix, and 19.7 us direct (2.6x),
 with matching size and checksum.
+
+`textDocument/formatting` and `textDocument/willSaveWaitUntil` return plain
+text edit arrays and use the same direct writer. 2048 edits (229,239 bytes)
+measured 206.6 us standard, 210.8 us stack prefix, and 48.3 us direct (4.3x),
+with matching size and checksum.
