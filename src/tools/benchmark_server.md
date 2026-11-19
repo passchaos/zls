@@ -864,3 +864,13 @@ constructor field completion minima measured 50.0 us and 50.0 us before and
 43.1 us and 43.0 us after; the union completion minima measured 63.3 us and
 63.1 us before and 57.0 us and 57.5 us after. The global and 512-field
 workloads stayed within run-to-run variation.
+
+Every request converted its LSP position to a byte index by scanning the
+document prefix. Document handles now keep a lazily built line index that
+refresh moves out with the old tree, so the conversion uses a binary search
+plus a within-line scan. The 2048-field constructor field completion minima
+measured 43.0 us and 43.1 us before and 40.8 us and 41.0 us after; the global
+completion minima measured 43.6 us and 43.6 us before and 41.8 us and 41.8 us
+after; the union completion minima measured 57.1 us and 56.3 us before and
+55.8 us and 54.6 us after. The 512-field workload stayed within run-to-run
+variation.
