@@ -44,6 +44,9 @@ caches_from_arena: bool = false,
 store: *DocumentStore,
 ip: *InternPool,
 resolved_callsites: std.HashMapUnmanaged(ParameterWithUri, ?Type, ParameterWithUri.Context, std.hash_map.default_max_load_percentage) = .empty,
+/// Whether a container declares a `const X = @This();` alias. Parameter
+/// types ask once per parameter, so the member scan is cached per container.
+container_this_aliases: std.AutoHashMapUnmanaged(ContainerAliasKey, bool) = .empty,
 /// Dense per-request ids for URIs in node resolution keys. Packing the id
 /// with the node index keeps cache lookups to 8-byte keys instead of a node
 /// plus the URI string.
@@ -402,6 +405,7 @@ pub fn init(
 pub fn deinit(self: *Analyser) void {
     if (!self.caches_from_arena) {
         self.resolved_callsites.deinit(self.cache_allocator);
+        self.container_this_aliases.deinit(self.cache_allocator);
         self.uri_ids.deinit(self.cache_allocator);
         self.resolved_nodes.deinit(self.cache_allocator);
         self.resolved_values.deinit(self.cache_allocator);
@@ -17474,6 +17478,56 @@ fn resolveDeclaredTypeExpression(
     return resolved;
 }
 
+/// True when a parameter type expression is an identifier for a
+/// `const X = @This();` alias declared inside `container_type`.
+fn parameterTypeNamesContainer(
+    analyser: *Analyser,
+    handle: *DocumentStore.Handle,
+    type_expr: Ast.Node.Index,
+    container_type: Type,
+) error{OutOfMemory}!bool {
+    if (container_type.data != .container or container_type.isRoot()) return false;
+    // Only a fully concrete instantiation may override the ambient bindings;
+    // a container with unresolved parameters resolves better through them.
+    for (container_type.data.container.bound_params.values()) |bound| {
+        if (bound.data == .type_parameter or bound.data == .anytype_parameter) return false;
+    }
+    const tree = &handle.tree;
+    if (tree.nodeTag(type_expr) != .identifier) return false;
+    const container_node = container_type.data.container.scope_handle.toNode();
+    const alias_key: ContainerAliasKey = .{ .handle = handle, .node = container_node };
+    const has_alias = analyser.container_this_aliases.get(alias_key) orelse alias: {
+        var found = false;
+        var buffer: [2]Ast.Node.Index = undefined;
+        if (tree.fullContainerDecl(&buffer, container_node)) |decl| {
+            for (decl.ast.members) |member| {
+                const var_decl = tree.fullVarDecl(member) orelse continue;
+                const init_node = var_decl.ast.init_node.unwrap() orelse continue;
+                if (ast.isBuiltinCall(tree, init_node) and
+                    std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(init_node)), "@This"))
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        try analyser.container_this_aliases.put(analyser.cache_allocator, alias_key, found);
+        break :alias found;
+    };
+    if (!has_alias) return false;
+    const name_token = ast.identifierTokenFromIdentifierNode(tree, type_expr) orelse return false;
+    const name = try analyser.identifierTokenName(tree, name_token) orelse return false;
+    const decl = try analyser.lookupSymbolGlobal(handle, name, tree.tokenStart(name_token)) orelse return false;
+    if (decl.decl != .ast_node or decl.handle != container_type.data.container.scope_handle.handle) return false;
+    const container_loc = offsets.nodeToLoc(&decl.handle.tree, container_type.data.container.scope_handle.toNode());
+    const decl_loc = offsets.nodeToLoc(&decl.handle.tree, decl.decl.ast_node);
+    if (decl_loc.start < container_loc.start or decl_loc.end > container_loc.end) return false;
+    const var_decl = decl.handle.tree.fullVarDecl(decl.decl.ast_node) orelse return false;
+    const init_node = var_decl.ast.init_node.unwrap() orelse return false;
+    return ast.isBuiltinCall(&decl.handle.tree, init_node) and
+        std.mem.eql(u8, decl.handle.tree.tokenSlice(decl.handle.tree.nodeMainToken(init_node)), "@This");
+}
+
 fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error!?Type {
     const node_handle = options.node_handle;
     const node = node_handle.node;
@@ -18852,7 +18906,16 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
                         if (parameters.items.len < deferred_dependencies.parameters.len and
                             deferred_dependencies.parameters[parameters.items.len] and
                             signatureExpressionMayHaveEffects(tree, type_expr, 0)) break :param_type Type.unknown_type;
-                        const ty = try analyser.resolveTypeOfNode(.of(type_expr, handle)) orelse {
+                        const ty = try analyser.resolveTypeOfNode(.{
+                            .node_handle = .of(type_expr, handle),
+                            // A parameter that names this container through a
+                            // `Self = @This()` alias must resolve with the
+                            // container's specialization.
+                            .container_type = if (try analyser.parameterTypeNamesContainer(handle, type_expr, container_type))
+                                container_type
+                            else
+                                null,
+                        }) orelse {
                             break :blk;
                         };
                         if (!ty.is_type_val) {
@@ -19746,6 +19809,34 @@ fn resolveBindingOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Er
                 if (container_type.data == .container) {
                     if (container_type.data.container.bound_params.get(token_handle)) |bound| {
                         return .{ .type = bound, .is_const = true };
+                    }
+                    // `const Self = @This();` names the container being
+                    // resolved. Resolving the alias on its own would
+                    // reconstruct the container from whichever bindings are
+                    // active instead of using this specialization.
+                    if (child.decl == .ast_node and child.handle == container_type.data.container.scope_handle.handle) {
+                        const container_loc = offsets.nodeToLoc(
+                            &child.handle.tree,
+                            container_type.data.container.scope_handle.toNode(),
+                        );
+                        const decl_loc = offsets.nodeToLoc(&child.handle.tree, child.decl.ast_node);
+                        if (decl_loc.start >= container_loc.start and decl_loc.end <= container_loc.end) {
+                            if (child.handle.tree.fullVarDecl(child.decl.ast_node)) |var_decl| {
+                                if (var_decl.ast.init_node.unwrap()) |init_node| {
+                                    if (ast.isBuiltinCall(&child.handle.tree, init_node) and
+                                        std.mem.eql(u8, child.handle.tree.tokenSlice(child.handle.tree.nodeMainToken(init_node)), "@This"))
+                                    {
+                                        return .{
+                                            .type = if (container_type.is_type_val)
+                                                container_type
+                                            else
+                                                try container_type.typeOf(analyser),
+                                            .is_const = true,
+                                        };
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -22810,6 +22901,11 @@ const SequentialEnumKey = struct {
 const SequentialEnumSource = struct {
     kind: SequentialEnumKey.Kind,
     source: Type,
+};
+
+const ContainerAliasKey = struct {
+    handle: *DocumentStore.Handle,
+    node: Ast.Node.Index,
 };
 
 pub const NodeWithHandle = struct {
