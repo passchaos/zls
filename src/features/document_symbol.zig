@@ -17,6 +17,8 @@ const Symbol = struct {
     loc: offsets.Loc,
     selection_loc: offsets.Loc,
     children: std.ArrayList(Symbol),
+    /// Index in the flat output buffer, assigned while converting.
+    flat_index: u32 = undefined,
 };
 
 const PositionTarget = struct {
@@ -278,7 +280,7 @@ pub fn getDocumentSymbols(
 fn convertSymbols(
     arena: std.mem.Allocator,
     tree: *const Ast,
-    root_symbols: []const Symbol,
+    root_symbols: []Symbol,
     total_symbol_count: usize,
     encoding: offsets.Encoding,
 ) error{OutOfMemory}![]types.DocumentSymbol {
@@ -304,17 +306,18 @@ fn convertSymbols(
     const root_document_symbols = symbol_buffer[0..root_symbols.len];
     symbol_count = root_symbols.len;
 
-    const QueueEntry = struct { symbols: []const Symbol, outputs: []types.DocumentSymbol, output_start: usize };
+    const QueueEntry = struct { symbols: []Symbol, outputs: []types.DocumentSymbol, output_start: usize };
     var queue: std.ArrayList(QueueEntry) = .empty;
     defer queue.deinit(arena);
     try queue.append(arena, .{ .symbols = root_symbols, .outputs = root_document_symbols, .output_start = 0 });
 
     while (queue.pop()) |item| {
-        for (item.symbols, item.outputs, 0..) |symbol, *document_symbol, sibling_index| {
+        for (item.symbols, item.outputs, 0..) |*symbol, *document_symbol, sibling_index| {
             const symbol_children = symbol.children.items;
             const children_start = symbol_count;
             const document_symbol_children = symbol_buffer[symbol_count..][0..symbol_children.len];
             symbol_count += symbol_children.len;
+            symbol.flat_index = @intCast(item.output_start + sibling_index);
             try queue.append(arena, .{
                 .symbols = symbol_children,
                 .outputs = document_symbol_children,
@@ -330,22 +333,33 @@ fn convertSymbols(
                 .selectionRange = undefined,
                 .children = document_symbol_children,
             };
-            const output_slot: u32 = @intCast((item.output_start + sibling_index) * 4);
-            mappings[mapping_index..][0..4].* = .{
-                .{ .source_index = @intCast(symbol.loc.start), .output_slot = output_slot + 0 },
-                .{ .source_index = @intCast(symbol.selection_loc.start), .output_slot = output_slot + 1 },
-                .{ .source_index = @intCast(symbol.selection_loc.end), .output_slot = output_slot + 2 },
-                .{ .source_index = @intCast(symbol.loc.end), .output_slot = output_slot + 3 },
-            };
-            mapping_index += 4;
         }
     }
     std.debug.assert(symbol_count == total_symbol_count);
+
+    // Emit mappings in source order so the position pass can skip sorting:
+    // a symbol's range start, its selection, its children, then the ends.
+    for (root_symbols) |*symbol| emitSymbolMappings(symbol, mappings, &mapping_index);
     std.debug.assert(mapping_index == mappings.len);
 
     writePositions(tree.source, symbol_buffer, mappings, encoding);
 
     return root_document_symbols;
+}
+
+fn emitSymbolMappings(symbol: *const Symbol, mappings: []PositionTarget, mapping_index: *usize) void {
+    const output_slot: u32 = @intCast(symbol.flat_index * 4);
+    // The selection is the declaration's name token, which precedes the
+    // body or initializer that holds any child symbols.
+    mappings[mapping_index.*..][0..3].* = .{
+        .{ .source_index = @intCast(symbol.loc.start), .output_slot = output_slot },
+        .{ .source_index = @intCast(symbol.selection_loc.start), .output_slot = output_slot + 1 },
+        .{ .source_index = @intCast(symbol.selection_loc.end), .output_slot = output_slot + 2 },
+    };
+    mapping_index.* += 3;
+    for (symbol.children.items) |*child| emitSymbolMappings(child, mappings, mapping_index);
+    mappings[mapping_index.*] = .{ .source_index = @intCast(symbol.loc.end), .output_slot = output_slot + 3 };
+    mapping_index.* += 1;
 }
 
 fn writePositions(
@@ -384,7 +398,7 @@ test "convert document symbols uses stack mappings for small batches" {
 
     const node = tree.rootDecls()[0];
     const name_token = tree.fullVarDecl(node).?.ast.mut_token + 1;
-    const symbols = [_]Symbol{.{
+    var symbols = [_]Symbol{.{
         .name_token = name_token,
         .kind = .Constant,
         .loc = offsets.nodeToLoc(&tree, node),

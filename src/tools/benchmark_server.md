@@ -2509,3 +2509,19 @@ again when the token was emitted. A one-entry token-location memo in the
 builder was meant to run the scan once; on the plain semantic token
 request it was not faster (minima slightly higher in two noisy rounds),
 so it was reverted.
+
+## Document symbol positions skip the sort
+
+`convertSymbols` emitted four position mappings per symbol in
+breadth-first order, then sorted all of them by source index before the
+incremental position pass (about 4,000 entries on the doc-comment file).
+The mappings are now emitted in a source-ordered depth-first walk (range
+start, selection, children, range end), which is already sorted for
+well-formed trees; the `isSorted` check and sort remain as the fallback
+for malformed input. Each symbol records its flat output index during the
+breadth-first slot assignment so the walk can fill the right slots.
+
+Post-edit `documentSymbol`, ABBA interleaved, 501 rounds per run: the
+doc-comment-heavy file moved from 533.3/516.8 us to 478.1/481.5 us (about
+7%) and the plain file from 229.5/220.9 us to 212.5/220.0 us. The full
+suite is green.
