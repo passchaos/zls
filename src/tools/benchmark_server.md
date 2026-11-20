@@ -3180,3 +3180,13 @@ list and then for the locations, and each accessor recomputed the
 Post-edit `semanticTokens/full` on the doc-comment fixture: 972.6 us to
 965.5 us of minimum across four interleaved pairs (every after-run
 lower); the plain fixture was within noise. The full suite is green.
+
+## Caching the scope field slice did not pay off
+
+Every scope accessor recomputed the `MultiArrayList` field pointers with
+`slice()`. Caching the slice on the document scope after the build
+looked cheaper, but the cached view then loads five pointers plus
+length and capacity from memory per access while `slice()` recomputes
+them from comptime-known offsets. Four interleaved pairs on post-edit
+`semanticTokens/full`: 1144.5 us before and 1213.6 us after on the
+minima (medians +1.9%), so the cache was reverted.
