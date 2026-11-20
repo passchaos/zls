@@ -2920,3 +2920,12 @@ measured on the serialized completion response, whose labels and details
 are short enough that the vector setup rarely amortizes. Three
 interleaved pairs: 816.5 us before and 819.7 us after on the minima,
 mixed order. Reverted.
+
+## Larger completion capacity hints did not pay off
+
+`completionCapacityHint` ignored documentation text, so the serializer
+grew the buffer while writing. Adding the documentation length made the
+initial allocation about twice the final size on the doc-comment
+fixture, and the closing `realloc` to the exact size then copies and
+poisons the discarded tail. Three interleaved pairs: 885.7 us before and
+909.8 us after on the minima, every after-run higher. Reverted.
