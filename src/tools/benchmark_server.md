@@ -1883,3 +1883,19 @@ about 0.7%; three of four pairs lower). Plain and doc-comment-heavy
 completion, shared-instantiation completion, hover, references, and inlay
 hints stayed within noise. The full suite is green.
 
+## Error-free container visibility skips the token walk
+
+`declarationIsVisibleAtSourceIndex` computed each var declaration's byte
+range before checking the enclosing scope. For container scopes without
+parse errors that range is only used by the malformed-source fallback,
+which cannot trigger, so error-free files now return before walking the
+node's first and last tokens. Documents with parse errors keep the
+original ordering.
+
+Doc-comment-heavy completion, ABBA interleaved, 51 rounds per run (host
+load 16): minima 598.5/569.4/596.0/635.6 us before and
+580.1/554.0/611.9/610.3 us after (averages 599.9 us and 589.1 us, about
+1.8%; three of four pairs lower). The 200-instantiation file was mixed
+under the same load; plain completion, hover, and inlay hints stayed
+within noise. The full suite is green.
+

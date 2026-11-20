@@ -24469,6 +24469,24 @@ fn declarationIsVisibleAtSourceIndex(
     declaration: Declaration,
     source_index: usize,
 ) bool {
+    const is_container_scope = document_scope.getScopeTag(scope) == .container;
+
+    // Container declarations are order independent and may be recursive. With
+    // parse errors, however, the parser can incorrectly stretch a declaration
+    // across the cursor; do not expose that malformed enclosing declaration.
+    if (is_container_scope) {
+        if (declaration == .ast_node) {
+            if (tree.fullVarDecl(declaration.ast_node)) |var_decl| {
+                if (var_decl.ast.init_node.unwrap()) |init_node| {
+                    if (ast.isContainer(tree, init_node)) return true;
+                }
+            }
+        }
+        // Without parse errors the location is only needed for the fallback
+        // below, so error-free files skip the token walk entirely.
+        if (tree.errors.len == 0) return true;
+    }
+
     const declaration_loc: ?offsets.Loc = switch (declaration) {
         .ast_node => |node| switch (tree.nodeTag(node)) {
             .global_var_decl,
@@ -24483,18 +24501,8 @@ fn declarationIsVisibleAtSourceIndex(
     };
     const loc = declaration_loc orelse return true;
 
-    // Container declarations are order independent and may be recursive. With
-    // parse errors, however, the parser can incorrectly stretch a declaration
-    // across the cursor; do not expose that malformed enclosing declaration.
-    if (document_scope.getScopeTag(scope) == .container) {
-        if (declaration == .ast_node) {
-            if (tree.fullVarDecl(declaration.ast_node)) |var_decl| {
-                if (var_decl.ast.init_node.unwrap()) |init_node| {
-                    if (ast.isContainer(tree, init_node)) return true;
-                }
-            }
-        }
-        return tree.errors.len == 0 or source_index < loc.start or loc.end <= source_index;
+    if (is_container_scope) {
+        return source_index < loc.start or loc.end <= source_index;
     }
 
     // Local declarations become visible only after their declaration ends.
