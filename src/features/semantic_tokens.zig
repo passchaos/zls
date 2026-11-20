@@ -99,7 +99,9 @@ const Builder = struct {
 
     fn finish(self: *Builder) error{OutOfMemory}!types.semantic_tokens.Result {
         try self.handleComments(self.previous_source_index, self.handle.tree.source.len);
-        return .{ .data = try self.token_buffer.toOwnedSlice(self.arena) };
+        // The buffer lives in the request arena; returning it directly keeps
+        // the reserved capacity instead of copying to an exact-size slice.
+        return .{ .data = self.token_buffer.items };
     }
 
     /// Highlight normal comments and doc comments.
@@ -1240,8 +1242,17 @@ pub fn writeSemanticTokens(
         .overlappingTokenSupport = overlappingTokenSupport,
     };
     // Tokens are emitted per source token; reserving that upper bound once
-    // avoids the buffer's doubling copies and replaced arrays.
-    try builder.token_buffer.ensureTotalCapacity(arena, @as(usize, handle.tree.tokens.len) * 5);
+    // avoids the buffer's doubling copies and replaced arrays. The buffer is
+    // fully overwritten and request-scoped, so it is allocated without the
+    // safe-mode poison fill and keeps its capacity in the result.
+    const token_capacity: usize = @as(usize, handle.tree.tokens.len) * 5;
+    if (token_capacity != 0) {
+        const bytes = arena.rawAlloc(token_capacity * @sizeOf(u32), .fromByteUnits(@alignOf(u32)), @returnAddress()) orelse
+            return error.OutOfMemory;
+        const buffer: []u32 = @as([*]u32, @ptrCast(@alignCast(bytes)))[0..token_capacity];
+        builder.token_buffer.items = buffer[0..0];
+        builder.token_buffer.capacity = token_capacity;
+    }
 
     var nodes = if (loc) |l| try ast.nodesAtLoc(arena, &handle.tree, l) else handle.tree.rootDecls();
     if (nodes.len == 1 and nodes[0] == .root) {

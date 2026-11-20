@@ -1784,3 +1784,19 @@ from 573.0/571.4 us to 545.4/545.8 us (about 4.7%); plain completion,
 hover, shared-instantiation completion, and inlay hints stayed within
 noise. The full suite is green.
 
+## Semantic token buffers keep their capacity
+
+`writeSemanticTokens` reserved `tokens.len * 5` u32 slots, but
+`Builder.finish` copied the buffer into an exact-size slice with
+`toOwnedSlice`, which reallocates, copies, and (in safe modes) poisons the
+freed block. The buffer is request-scoped and fully overwritten, so it is
+now allocated through `rawAlloc` and returned with its reserved capacity
+instead of being copied.
+
+Doc-comment-heavy semantic tokens after a fresh edit, ABBA interleaved,
+51 rounds per run: minima 1915.8/1814.6/1815.4/1890.7 us before and
+1731.0/1745.2/1752.3/1751.5 us after (averages 1859.1 us and 1745.0 us,
+about 6% faster). Plain semantic tokens moved from 739.1/783.6 us to
+688.9/701.4 us (about 8%). Completion and inlay hints stayed within
+noise, and the full suite is green.
+
