@@ -2413,3 +2413,12 @@ interleaved, 501 rounds per run: minima 1152.3/1149.6 us before and
 200-instantiation file moved from 1239.3/1259.7 us to 1218.0/1222.1 us;
 inlay hints and the plain file stayed within noise. The full suite is
 green.
+
+## Deriving function name tokens directly did not measure
+
+`Declaration.nameToken` parsed the full function prototype to read its
+name token, which is always the identifier right after the `fn` keyword.
+Replacing the parse with `mainToken + 1` was measured on the
+doc-comment-heavy semantic token request and the 200-instantiation
+completion request: both stayed within noise, so the variant was
+reverted.
