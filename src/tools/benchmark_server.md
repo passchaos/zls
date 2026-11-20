@@ -3362,6 +3362,12 @@ function type. Debug and ReleaseSafe happen to see a null tag, which is
 why the suites never caught it.
 
 The copy now only happens for existing entries. ReleaseFast analysis
-checks pass eight of eight runs; its suite matches the pre-existing
-baseline (one comptime-layout test fails there independently), and the
-Debug and ReleaseSafe suites are green.
+checks pass eight of eight runs. The one remaining ReleaseFast failure
+was the comptime union layout test: its expectations call `@sizeOf`
+inside the test binary (compiled ReleaseFast), while the analysed
+fixture saw zls's default `builtin.mode` (Debug), so safety tags
+differed. `testCases` now installs a builtin module whose `mode`
+matches `@import("builtin").mode` through the new
+`testCompletionWithBuiltinMode` helper. With that, all three optimize
+modes pass the full suite: Debug and ReleaseSafe as before, and
+ReleaseFast 1379 of 1379 for the first time.
