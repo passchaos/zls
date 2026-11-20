@@ -3681,4 +3681,5 @@ file measured 342-344 us with the per-edit declaration scan and
 4.8 ms for the parse. A declaration rename on the same file measured
 247-264 us: the tree and scope are reused and the lookup map is
 re-hashed, about 90 us above a reference edit and about 18x faster than
-parsing.
+parsing. A `const`/`var` keyword swap measured 178-205 us (medians
+219-229 us), about 22-27x faster than parsing.

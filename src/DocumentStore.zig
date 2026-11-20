@@ -878,8 +878,12 @@ pub const Handle = struct {
         var shift_from: usize = undefined;
         var recollect_imports = false;
         var rebuild_lookup = false;
+        var swap_tag: ?KeywordSwap = null;
         if (triviaGapEdit(old_tree, prefix, old_end, text, new_len, delta)) |from| {
             shift_from = from;
+        } else if (keywordSwapEdit(old_tree, prefix, old_end, text, delta)) |edited| {
+            swap_tag = edited;
+            shift_from = edited.token + 1;
         } else if (tokenContentEdit(old_tree, prefix, old_end, text, delta)) |token| {
             if (old_tree.tokenTag(token) == .identifier) {
                 if (handle.document_scope.value) |*scope| {
@@ -920,6 +924,7 @@ pub const Handle = struct {
 
         var new_tree = old_tree.*;
         new_tree.source = text;
+        if (swap_tag) |edited| new_tree.tokens.items(.tag)[edited.token] = edited.tag;
         // Every token at or after the edit moves with the source bytes.
         for (new_tree.tokens.items(.start)[shift_from..]) |*start| {
             start.* = @intCast(@as(i64, start.*) + delta);
@@ -1020,6 +1025,46 @@ pub const Handle = struct {
         };
     }
 
+    /// Returns the edited token and its new tag when the edit replaces a
+    /// `const`/`var` keyword. Those keywords are a var declaration's mut token;
+    /// the AST node tags do not depend on which one is present.
+    fn keywordSwapEdit(
+        tree: *const Ast,
+        prefix: usize,
+        old_end: usize,
+        text: [:0]const u8,
+        delta: i64,
+     ) ?KeywordSwap {
+        const token = tokenAt(tree, prefix, false) orelse return null;
+        const end_token = tokenAt(tree, old_end, true) orelse return null;
+        if (token != end_token) return null;
+        switch (tree.tokenTag(token)) {
+            .keyword_const, .keyword_var => {},
+            else => return null,
+        }
+        const start = tree.tokenStart(token);
+        if (start != prefix) return null;
+        const old_token_end = offsets.tokenToLoc(tree, token).end;
+        if (old_token_end != old_end) return null;
+        var tokenizer: std.zig.Tokenizer = .init(text);
+        tokenizer.index = start;
+        const edited = tokenizer.next();
+        switch (edited.tag) {
+            .keyword_const, .keyword_var => {},
+            else => return null,
+        }
+        if (edited.loc.start != start) return null;
+        const new_token_end = @as(i64, @intCast(old_token_end)) + delta;
+        if (new_token_end < 0 or edited.loc.end != @as(usize, @intCast(new_token_end))) return null;
+        const next_token = token + 1;
+        if (next_token >= tree.tokens.len) return null;
+        const next = tokenizer.next();
+        const next_start = @as(i64, @intCast(tree.tokenStart(next_token))) + delta;
+        if (next_start < 0 or next.tag != tree.tokenTag(next_token) or
+            next.loc.start != @as(usize, @intCast(next_start))) return null;
+        return .{ .token = token, .tag = edited.tag };
+    }
+
     /// Returns the token containing the changed region when the edit only
     /// changes that token's content and keeps its tag, start, and shifted end,
     /// or null when the token stream may have changed.
@@ -1095,6 +1140,11 @@ pub const Handle = struct {
     const TriviaGap = struct {
         left: ?Ast.TokenIndex,
         right: ?Ast.TokenIndex,
+    };
+
+    const KeywordSwap = struct {
+        token: Ast.TokenIndex,
+        tag: std.zig.Token.Tag,
     };
 
     /// Returns the gap between two tokens that contains `index`, or null when
@@ -3602,10 +3652,14 @@ test "identifier reference edits reuse the tree but declaration edits parse" {
             var fresh = try Ast.parse(alloc, expected_source, .zig);
             defer fresh.deinit(alloc);
             try std.testing.expectEqual(fresh.tokens.len, handle.tree.tokens.len);
+            try std.testing.expectEqual(fresh.nodes.len, handle.tree.nodes.len);
             for (fresh.tokens.items(.tag), handle.tree.tokens.items(.tag)) |expected, actual| {
                 try std.testing.expectEqual(expected, actual);
             }
             for (fresh.tokens.items(.start), handle.tree.tokens.items(.start)) |expected, actual| {
+                try std.testing.expectEqual(expected, actual);
+            }
+            for (fresh.nodes.items(.tag), handle.tree.nodes.items(.tag)) |expected, actual| {
                 try std.testing.expectEqual(expected, actual);
             }
         }
@@ -3691,6 +3745,19 @@ test "identifier reference edits reuse the tree but declaration edits parse" {
         .name = "value",
         .kind = .other,
     }) == .none);
+    old_handle.deinit(allocator);
+    old_live = false;
+    old_handle = .dead;
+
+    // Swapping `const` for `var` keeps the AST and updates the token tag.
+    const keyword_edit = "var valu = 1;\nconst doubled = value + value;\n";
+    const renamed_tokens = handle.tree.tokens;
+    try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, keyword_edit, 0), allocator, null);
+    old_live = true;
+    try std.testing.expectEqual(renamed_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+    try std.testing.expectEqual(std.zig.Token.Tag.keyword_var, handle.tree.tokenTag(0));
+    try Check.treeMatchesParse(&handle, keyword_edit, allocator);
+    try Check.finds(&handle, "valu");
     old_handle.deinit(allocator);
     old_live = false;
 }
