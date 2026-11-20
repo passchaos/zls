@@ -24106,8 +24106,9 @@ pub const DeclWithHandle = struct {
                 .aligned_var_decl,
                 .simple_var_decl,
                 => {
-                    const mut_token = tree.fullVarDecl(node).?.ast.mut_token;
-                    switch (tree.tokenTag(mut_token)) {
+                    // The main token of a var declaration is its `const`/`var`
+                    // keyword, so the full declaration does not need parsing.
+                    switch (tree.tokenTag(tree.nodeMainToken(node))) {
                         .keyword_var => return false,
                         .keyword_const => return true,
                         else => unreachable,

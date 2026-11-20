@@ -2158,3 +2158,16 @@ the doc-comment-heavy file minima moved from 1379.0/1351.6 us to
 to 621.8/631.6 us (smaller, noisy host). The 200-instantiation completion
 file moved from 1166.5/1206.8 us to 1151.7/1155.4 us. The full suite is
 green.
+
+## Constness reads the main token directly
+
+`DeclWithHandle.isConst` parsed the full var declaration to find its
+`const`/`var` keyword, but the AST already stores that keyword as the
+declaration node's main token. The check is now two array reads.
+
+The 200-instantiation completion file, ABBA interleaved, 501 rounds per
+run: minima 1130.5/1129.8 us before and 1110.6/1109.8 us after (about
+1.7%; medians 1174.5/1171.9 us and 1164.7/1160.3 us). Post-edit semantic
+tokens moved from 583.0/591.5 us to 574.3/581.3 us on the plain file and
+from 1261.9/1288.4 us to 1244.8/1260.3 us on the doc-comment-heavy file
+(about 1.5%). The full suite is green.
