@@ -2611,3 +2611,10 @@ Keeping the per-call parameter token list on the stack for functions with
 up to eight parameters was meant to avoid the scratch allocation. On the
 200-instantiation completion file the minima were about 1% higher, so the
 variant was reverted.
+
+## Inlining the binding wrapper did not measure
+
+Marking `resolveBindingOfNode` as `inline` (removing the call frame and
+its tracy zone) was neutral or slightly worse on both the
+200-instantiation and doc-comment completion files, so the variant was
+reverted.
