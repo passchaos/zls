@@ -2548,3 +2548,15 @@ approach as document symbols) did not measure: the 2,402-line file was
 slightly slower (179.2/175.0 us before against 181.9/180.9 us after) and
 the doc-comment file was neutral, because building the line index costs
 more than the short scan it replaces. Reverted.
+
+## Inlay hint positions use the line index for ASCII sources
+
+`convertInlayHints` walked the gaps between sorted hints with
+`advancePosition`. Like semantic tokens and document symbols, it now
+advances a line cursor over the handle's cached line index when the
+source is ASCII, falling back to `advancePosition` otherwise.
+
+`inlayHint` after an edit, ABBA interleaved, 501 rounds per run: the
+2,402-line file moved from 923.4/897.1 us to 902.2/900.3 us and the
+doc-comment-heavy file from 970.8/998.1 us to 946.5/965.9 us (about 2-3%).
+The full suite is green.

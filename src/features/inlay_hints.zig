@@ -207,11 +207,14 @@ const Builder = struct {
     }
 
     fn getInlayHints(self: *Builder, offset_encoding: offsets.Encoding) error{OutOfMemory}![]types.InlayHint {
+        const source = self.handle.tree.source;
+        const line_starts = if (offsets.isAscii(source)) try self.handle.getLineStarts() else &.{};
         return convertInlayHints(
             self.arena,
-            self.handle.tree.source,
+            source,
             self.hints.items,
             offset_encoding,
+            line_starts,
         );
     }
 };
@@ -221,6 +224,7 @@ fn convertInlayHints(
     source: []const u8,
     hints: []InlayHint,
     offset_encoding: offsets.Encoding,
+    line_starts: []const usize,
 ) error{OutOfMemory}![]types.InlayHint {
     if (!std.sort.isSorted(InlayHint, hints, {}, InlayHint.lessThan)) {
         std.mem.sort(InlayHint, hints, {}, InlayHint.lessThan);
@@ -235,10 +239,20 @@ fn convertInlayHints(
     };
     var last_index: usize = 0;
     var last_position: types.Position = .{ .line = 0, .character = 0 };
+    var line: usize = 0;
     for (converted_hints, hints) |*converted_hint, hint| {
-        const position = offsets.advancePosition(source, last_position, last_index, hint.index, offset_encoding);
-        last_index = hint.index;
-        last_position = position;
+        const position = if (line_starts.len != 0) blk: {
+            while (line + 1 < line_starts.len and line_starts[line + 1] <= hint.index) : (line += 1) {}
+            break :blk types.Position{
+                .line = @intCast(line),
+                .character = @intCast(hint.index - line_starts[line]),
+            };
+        } else blk: {
+            const advanced = offsets.advancePosition(source, last_position, last_index, hint.index, offset_encoding);
+            last_index = hint.index;
+            last_position = advanced;
+            break :blk advanced;
+        };
         converted_hint.* = .{
             .position = position,
             .label = .{ .string = hint.label },
@@ -260,7 +274,7 @@ test "convert inlay hints allocates only the result" {
     };
     var failing_allocator: std.testing.FailingAllocator = .init(std.testing.allocator, .{ .fail_index = 1 });
     const allocator = failing_allocator.allocator();
-    const converted = try convertInlayHints(allocator, source, &hints, .@"utf-16");
+    const converted = try convertInlayHints(allocator, source, &hints, .@"utf-16", &.{});
     defer allocator.free(converted);
 
     try std.testing.expectEqual(@as(usize, 1), failing_allocator.allocations);
