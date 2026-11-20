@@ -1864,8 +1864,12 @@ map its own copy only when a value-only binding diverges.
 The measured minima were 1212.7/1242.4/1201.0/1204.5 us against
 1205.9/1207.5/1212.8/1213.8 us before — no change. The maps hold four
 entries and allocate from the request arena, so the clones were already
-cheap; the added ownership checks offset any saving. Reverted. The
-remaining `TokenToTypeMap` growth in profiles comes from container
+cheap; the added ownership checks offset any saving. A smaller variant
+that only defers the meta-map clone (keeping the value clone eager) was
+measured later at 1168.3/1167.2/1156.0/1151.0 us against
+1167.7/1155.1/1156.8/1154.0 us — also neutral, and reverted for the same
+reason. The remaining `TokenToTypeMap` growth in profiles comes from
+container
 construction and specialization keys, not from these clones.
 
 ## Declaration lookups hash the name once per walk
