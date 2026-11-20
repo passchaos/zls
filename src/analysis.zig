@@ -17331,6 +17331,10 @@ const NodeBindingCache = struct {
     /// Keyed by `(uri id, page index)`. Each page maps a node index to the
     /// dense value index plus one, with zero meaning "not resolved".
     pages: std.AutoHashMapUnmanaged(u64, *[page_len]u32) = .empty,
+    /// Most recently used page. Resolution walks neighboring nodes, so the
+    /// next lookup usually lands in the same page and can skip the map.
+    last_page_key: u64 = std.math.maxInt(u64),
+    last_page: ?*[page_len]u32 = null,
     /// Fixed-size chunks so appending never copies earlier entries.
     chunks: std.ArrayListUnmanaged(*[chunk_len]?Binding) = .empty,
     count: usize = 0,
@@ -17339,20 +17343,36 @@ const NodeBindingCache = struct {
         return &cache.chunks.items[index >> chunk_bits][index & chunk_mask];
     }
 
-    fn lookup(cache: *const NodeBindingCache, key: u64) ?usize {
-        const page = cache.pages.get(key >> page_bits) orelse return null;
+    fn lookup(cache: *NodeBindingCache, key: u64) ?usize {
+        const page_key = key >> page_bits;
+        var page: *[page_len]u32 = undefined;
+        if (cache.last_page_key == page_key) {
+            page = cache.last_page.?;
+        } else {
+            page = cache.pages.get(page_key) orelse return null;
+            cache.last_page_key = page_key;
+            cache.last_page = page;
+        }
         const slot = page[@intCast(key & page_mask)];
         return if (slot == 0) null else slot - 1;
     }
 
     fn insert(cache: *NodeBindingCache, allocator: std.mem.Allocator, key: u64) error{OutOfMemory}!usize {
-        const gop = try cache.pages.getOrPut(allocator, key >> page_bits);
-        if (!gop.found_existing) {
-            const page = try allocator.create([page_len]u32);
-            @memset(page, 0);
-            gop.value_ptr.* = page;
+        const page_key = key >> page_bits;
+        var page: *[page_len]u32 = undefined;
+        if (cache.last_page_key == page_key) {
+            page = cache.last_page.?;
+        } else {
+            const gop = try cache.pages.getOrPut(allocator, page_key);
+            if (!gop.found_existing) {
+                const new_page = try allocator.create([page_len]u32);
+                @memset(new_page, 0);
+                gop.value_ptr.* = new_page;
+            }
+            page = gop.value_ptr.*;
+            cache.last_page_key = page_key;
+            cache.last_page = page;
         }
-        const page = gop.value_ptr.*;
         const slot = &page[@intCast(key & page_mask)];
         if (slot.* != 0) return slot.* - 1;
         const index = cache.count;

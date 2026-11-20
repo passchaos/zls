@@ -1710,3 +1710,19 @@ allocated per 200-instantiation request, so page zeroing is a small
 fraction of the request; the remaining `memset` samples in profiles come
 from inlined hash-map growth and allocation, not from page clearing.
 
+## Node binding pages keep a last-page memo
+
+`NodeBindingCache` looked up its `(uri, page)` hash map on every node
+resolution and on every insert. Resolution walks neighboring nodes, so
+consecutive accesses usually land in the same page. The cache now
+remembers the last page key and pointer; a matching key skips the hash
+lookup, and inserts skip `getOrPut` as well. Page allocations are stable,
+so the memo survives map growth.
+
+The host was under load 12 during the measurement, so the effect is close
+to the noise floor: 200-instantiation minima 1464.3/1598.3/1461.3/1464.8
+us against 1487.6/1633.7/1496.2/1493.5 us before (101 rounds per run,
+about 2% on minima). The change removes a hash lookup per node
+resolution and adds a single comparison, so it is kept despite the noisy
+measurement. The full suite is green.
+
