@@ -1946,6 +1946,7 @@ pass, 501 rounds per run, minima of two runs per side (host load about
 | global completion, plain file | 348.0/367.2 us | 269.2/269.3 us | about -25% |
 | semantic tokens after edit, doc-comment-heavy file | 1940.6/2031.9 us | 1222.7/1226.2 us | about -38% |
 | semantic tokens after edit, plain file | 804.0/861.9 us | 592.3/633.0 us | about -27% |
+| inlay hints after edit, full 2,402-line range | 1343.7/1354.8 us | 1185.8/1201.6 us | about -12% |
 | hover | 16.9/17.4 us | 16.5/17.2 us | small absolute gain |
 | references | mixed | mixed | within noise |
 
