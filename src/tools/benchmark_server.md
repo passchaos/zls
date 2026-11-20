@@ -1682,3 +1682,13 @@ The 200-instantiation file moved from 1414.2/1445.4 us to 1377.0/
 1376.4 us (about 3.7%). Plain and doc-comment-heavy completion, hover,
 references, inlay hints, and fresh-edit semantic tokens stayed within
 noise, and the full suite is green.
+
+## Reusing the generic visiting set did not pay off
+
+Generic substitution allocated a fresh cycle-detection set per call. A
+request-scoped set that is cleared between top-level calls (with a
+re-entrancy fallback) measured minima 1410.8/1419.1/1406.5/1424.8 us on
+the 200-instantiation file against 1412.3/1407.4/1403.1/1402.0 us before
+— no gain, slightly worse within noise. The arena allocation was already
+cheap, and the clear plus the guard offset the saved allocations. The
+experiment was reverted.
