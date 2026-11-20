@@ -1,11 +1,15 @@
 //! Measure in-process LSP requests without a JSON-RPC client.
-//! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method] [fresh]`.
+//! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method] [fresh] [cputime]`.
 //! `method` defaults to `completion`; `hover`, `definition`, `documentSymbol`,
-//! `semanticTokens`, `foldingRange`, `inlayHint`, `signatureHelp`,
-//! `references`, `documentHighlight`, and `selectionRange` are also accepted. `fresh` sends a whole-document edit before
+//! `semanticTokens`, `semanticTokensRange`, `foldingRange`, `inlayHint`,
+//! `signatureHelp`, `references`, `documentHighlight`, and `selectionRange`
+//! are also accepted. `completionSerialized`, `semanticTokensSerialized`,
+//! `semanticTokensRange`, `foldingRangeSerialized`, `inlayHintSerialized`,
+//! and `documentSymbolSerialized` additionally run the response writer the
+//! server uses. `fresh` sends a whole-document edit before
 //! every request, so result caches miss and the measurement covers the
 //! post-edit path. `didChange` times the edit notification itself and
-//! requires `fresh`.
+//! requires `fresh`. A trailing `cputime` switches to thread CPU time.
 const std = @import("std");
 const zls = @import("zls");
 const test_options = @import("test_options");
