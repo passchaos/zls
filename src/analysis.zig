@@ -1473,6 +1473,15 @@ fn resolveStaticConstValue(
 }
 
 pub fn resolveGenericType(analyser: *Analyser, ty: Type, bound_params: TokenToTypeMap) error{OutOfMemory}!Type {
+    // Without bindings nothing can be substituted; rebuilding the type and
+    // hashing it into the visiting set would only produce an equal value.
+    // Member lookups inside non-generic containers hit this path for every
+    // resolved declaration. Value kinds whose `typeOf` round-trip normalizes
+    // their representation keep the general path.
+    if (bound_params.count() == 0) switch (ty.data) {
+        .enum_value, .string_value, .type_info_value, .comptime_value, .ip_index, .either => {},
+        else => return ty,
+    };
     var visiting: Type.Data.GenericSet = .empty;
     defer visiting.deinit(analyser.gpa);
     return analyser.resolveGenericTypeInternal(ty, bound_params, &visiting);

@@ -1557,3 +1557,28 @@ type-function re-evaluation regressed by about 2% (the key's binding
 digest cost exceeded the saved work), so only the substitution is shared.
 The plain benchmark file stayed within noise (about 307 us), and the full
 suite is green.
+
+## Generic substitution without bindings
+
+`DeclWithHandle.resolveType` substitutes a member's resolved type with the
+container's bound parameters after resolving it. Members of non-generic
+containers (including the root containers of imported files) have no bound
+parameters, but the substitution still rebuilt the whole type tree and
+hashed every nested type into the `visiting` set to detect cycles. The
+type function of `std.AutoHashMapUnmanaged` (whose return value is a
+generic container) made that no-op walk about 2.4 us per lookup, once per
+member access.
+
+`resolveGenericType` now returns the input unchanged when the binding map
+is empty, except for value kinds whose `typeOf` round-trip normalizes
+their representation (`enum_value`, `string_value`, `type_info_value`,
+`comptime_value`, `ip_index`, `either`), which keep the general path.
+
+Global completion on the 200-instantiation file, ABBA interleaved, 21
+rounds per run: minima 2301.2/2324.3/2322.8/2336.4/2437.5/2350.8 us
+before and 1715.4/1708.5/1684.9/1701.6/1727.8/1754.0 us after (averages
+2345.5 us and 1715.4 us, about 27% faster). The plain benchmark file,
+hover, references, inlay hints, and fresh-edit semantic tokens stayed
+within noise; the doc-comment-heavy completion workload measured about
+2% faster (713.2/722.6 us before and 698.3/698.9 us after). The full suite
+is green.
