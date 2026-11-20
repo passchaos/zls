@@ -39,6 +39,41 @@ pub fn ensureTotalCapacityUnpoisoned(
     }
 }
 
+/// Grows an `std.array_hash_map` entry storage without the safe-mode poison
+/// fill, then lets the map allocate its index header when the requested
+/// capacity crosses the linear-scan threshold. Every entry is written before
+/// it is read.
+pub fn ensureMapCapacityUnpoisoned(
+    allocator: std.mem.Allocator,
+    map: anytype,
+    capacity: usize,
+) error{OutOfMemory}!void {
+    if (capacity > map.entries.capacity) {
+        try ensureTotalCapacityUnpoisoned(allocator, &map.entries, capacity);
+    }
+    // `capacity()` caps at the linear-scan threshold while no index header
+    // exists, so this only allocates the header when the map needs one.
+    if (capacity > map.capacity()) {
+        try map.ensureTotalCapacity(allocator, capacity);
+    }
+}
+
+/// Clones an `std.array_hash_map` without poisoning the entry arrays. Maps
+/// that already have an index header take the standard clone path.
+pub fn cloneMapUnpoisoned(allocator: std.mem.Allocator, map: anytype) error{OutOfMemory}!@TypeOf(map) {
+    if (map.index_header != null) return map.clone(allocator);
+    var copy: @TypeOf(map) = .empty;
+    errdefer if (copy.entries.capacity != 0) copy.entries.deinit(allocator);
+    if (map.entries.len != 0) {
+        try ensureTotalCapacityUnpoisoned(allocator, &copy.entries, map.entries.len);
+        copy.entries.len = map.entries.len;
+        inline for (std.enums.values(@TypeOf(map.entries).Field)) |field| {
+            @memcpy(copy.entries.items(field), map.entries.items(field));
+        }
+    }
+    return copy;
+}
+
 test "unpoisoned token parsing under allocation failure" {
     const source = "const a = 1;\nconst b = 2;\n";
     const Test = struct {
@@ -84,6 +119,42 @@ test "unpoisoned growth preserves elements" {
         try std.testing.expectEqual(@as(u64, index) * 101, large);
         try std.testing.expectEqual(@as(u8, @intCast(index)), small);
         try std.testing.expectEqual(@as(u32, @intCast(index * 17)), medium);
+    }
+}
+
+test "unpoisoned map growth and clone preserve entries" {
+    const Context = struct {
+        pub fn hash(_: @This(), key: u32) u32 {
+            return key;
+        }
+        pub fn eql(_: @This(), a: u32, b: u32, _: usize) bool {
+            return a == b;
+        }
+    };
+    const Map = std.array_hash_map.Custom(u32, u64, Context, true);
+    const allocator = std.testing.allocator;
+
+    var map: Map = .empty;
+    defer map.deinit(allocator);
+    try ensureMapCapacityUnpoisoned(allocator, &map, 2);
+    try map.put(allocator, 1, 10);
+    try map.put(allocator, 2, 20);
+
+    var small = try cloneMapUnpoisoned(allocator, map);
+    defer small.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), small.count());
+    try std.testing.expectEqual(@as(?u64, 10), small.get(1));
+    try std.testing.expectEqual(@as(?u64, 20), small.get(2));
+
+    // Cross the linear-scan threshold so the index header path is covered.
+    try ensureMapCapacityUnpoisoned(allocator, &map, 20);
+    for (0..20) |index| try map.put(allocator, @intCast(index), index * 3);
+
+    var large = try cloneMapUnpoisoned(allocator, map);
+    defer large.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 20), large.count());
+    for (0..20) |index| {
+        try std.testing.expectEqual(@as(?u64, index * 3), large.get(@intCast(index)));
     }
 }
 

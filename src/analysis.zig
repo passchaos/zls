@@ -15,6 +15,7 @@ const offsets = @import("offsets.zig");
 const Uri = @import("Uri.zig");
 const log = std.log.scoped(.analysis);
 const ast = @import("ast.zig");
+const multi_array_list = @import("multi_array_list.zig");
 const tracy = @import("tracy");
 const InternPool = @import("analyser/InternPool.zig");
 pub const InternedName = InternPool.String;
@@ -16105,14 +16106,14 @@ fn resolveFunctionTypeFromCallPrefix(
     }
 
     var meta_params: TokenToTypeMap = switch (func_info.container_type.data) {
-        .container => |info| try info.bound_params.clone(analyser.arena),
+        .container => |info| try multi_array_list.cloneMapUnpoisoned(analyser.arena, info.bound_params),
         else => .empty,
     };
     errdefer meta_params.deinit(analyser.arena);
-    var value_params = try meta_params.clone(analyser.arena);
+    var value_params = try multi_array_list.cloneMapUnpoisoned(analyser.arena, meta_params);
     errdefer value_params.deinit(analyser.arena);
     var display_params: TokenToNodeMap = switch (func_info.container_type.data) {
-        .container => |info| try info.display_params.clone(analyser.arena),
+        .container => |info| try multi_array_list.cloneMapUnpoisoned(analyser.arena, info.display_params),
         else => .empty,
     };
     errdefer display_params.deinit(analyser.arena);
@@ -16124,6 +16125,12 @@ fn resolveFunctionTypeFromCallPrefix(
     const parameters = func_info.parameters[parameter_offset..];
     const arguments = call.ast.params[0..@min(argument_count, call.ast.params.len)];
     const min_len = @min(parameters.len, arguments.len);
+    // Every parameter can add a key binding (and an anytype parameter can use
+    // a second key in the value map), so size the maps once without the
+    // allocator's poison fill instead of growing them per insertion.
+    try multi_array_list.ensureMapCapacityUnpoisoned(analyser.arena, &meta_params, meta_params.count() + parameters.len + 1);
+    try multi_array_list.ensureMapCapacityUnpoisoned(analyser.arena, &value_params, value_params.count() + parameters.len + 1);
+    try multi_array_list.ensureMapCapacityUnpoisoned(analyser.arena, &display_params, display_params.count() + parameters.len + 1);
     var source_parameter_buffer: [1]Ast.Node.Index = undefined;
     const source_function = func_tree.fullFnProto(&source_parameter_buffer, func_info.fn_node).?;
     var source_parameter_iterator: ast.FnParamIterator = .init(&source_function, func_tree);

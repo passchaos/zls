@@ -3371,3 +3371,39 @@ matches `@import("builtin").mode` through the new
 `testCompletionWithBuiltinMode` helper. With that, all three optimize
 modes pass the full suite: Debug and ReleaseSafe as before, and
 ReleaseFast 1379 of 1379 for the first time.
+
+## Generic call binding maps grow without the poison fill
+
+`sample` on the 200-instantiation completion fixture attributed about
+15% of the round to the allocator's uninitialized fill. The collapsed
+call tree placed the largest leaves under `TokenToTypeMap.put` and its
+`ensureTotalCapacity`, reached from `resolveFunctionTypeFromCallPrefix`:
+every generic call cloned the container's bound-parameter maps and then
+grew them one insertion at a time, and each growth poisoned both the
+key and the 152-byte `Type` value arrays before writing them. The
+`value_params` clone doubled that again.
+
+`multi_array_list` now has `ensureMapCapacityUnpoisoned` and
+`cloneMapUnpoisoned`. The first grows the map's `MultiArrayList`
+entries through the existing raw-allocation helper and only falls back
+to the standard path when an index header must be allocated or grown;
+the second copies entry arrays directly for maps still in the
+linear-scan range. `resolveFunctionTypeFromCallPrefix` clones through
+the new helper and sizes `meta_params`, `value_params`, and
+`display_params` once for the parameters it can bind.
+
+200-instantiation completion, CPU-time timer, 501 rounds, interleaved
+pairs: minima 1141.5/1141.5/1147.0/1147.7 us before and
+1108.2/1114.5/1102.5/1102.1 us after (about -3.4%, every after-run
+lower). Re-measured after the bounds fix below at load 15-16:
+1159.6/1164.5/1169.9/1183.0 us before and 1126.3/1127.9/1126.8/1117.8
+us after (about -3.2%). Completion over aliased instances moved about
+-0.6%; doc-comment completion, semantic tokens, and inlay hints stayed
+within noise.
+
+Debug and ReleaseSafe caught a bounds panic in the first clone
+version: it resliced a zero-length `items()` slice to the source
+length. Setting the destination length before the copy fixed it, and
+the new unit test covers both the linear-scan clone and a map that has
+crossed into the index-header path. All three optimize modes pass
+1380 of 1380 tests.
