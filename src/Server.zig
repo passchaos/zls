@@ -1731,6 +1731,9 @@ fn inlayHintHandler(server: *Server, arena: std.mem.Allocator, request: types.In
 
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
+    // Type hints display the declared type; evaluating const values only adds
+    // comptime work.
+    analyser.resolve_const_values = false;
 
     const hints = try inlay_hints.writeRangeInlayHint(
         arena,

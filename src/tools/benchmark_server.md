@@ -3947,3 +3947,12 @@ medians 51223-52744 us to 46223-47572 us. The range request over lines
 0-1000 improved by about 3% (minima 3274.3/3206.9 us to
 3219.5/3106.5 us), and the doc-comment fixture stayed within noise
 because its declarations do not need value evaluation.
+
+The inlay hint handler sets the same flag: a type hint shows the
+declared type, and every evaluated const value has that same type.
+Full-document inlay hints on `src/analysis.zig`, post-edit, CPU-time
+timer, 21 rounds, three interleaved pairs: minima
+101705.3/104753.3/105516.0 us before and 81377.8/83214.5/82696.7 us
+after (about -21%); medians 105251-110684 us to 85468-86772 us. A
+1000-line viewport and the doc-comment fixture stayed within noise
+because they contain few consts with explicit types.
