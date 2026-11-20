@@ -2949,3 +2949,17 @@ before creating the analyser was measured through an environment-gated
 branch in `initAnalyser` so both sides shared one binary: three
 interleaved pairs on post-edit semantic tokens moved from 1307.8 us to
 1340.8 us of minimum, every preheated run higher. Reverted.
+
+## JSON byte and token-number writers are inlined
+
+Sampling the serialized semantic token response showed
+`JsonBuffer.tokenNumber` and `JsonBuffer.byte` as the largest
+response-writer frames: about 63 us and 29 us per request across five
+thousand values. Both helpers are tiny, so forcing them inline lets the
+loop fold the bounds check and digit writes.
+
+Serialized requests, interleaved pairs: semantic tokens 1603.4 us to
+1504.0 us of minimum (about -6%, three pairs, every after-run lower),
+completion 901.1 us to 871.3 us (about -3%), document symbols about
+-2.6%, and folding ranges about -1.5%. Serializer tests still compare
+byte-identical output with the generic path. The full suite is green.
