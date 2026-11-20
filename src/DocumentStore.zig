@@ -776,7 +776,7 @@ pub const Handle = struct {
         const mode: Ast.Mode = if (std.mem.eql(u8, std.Io.Dir.path.extension(handle.uri.raw), ".zon")) .zon else .zig;
         // Appending only trivia leaves the AST, token stream, imports, and
         // scope locations unchanged; reuse them instead of reparsing.
-        if (handle.refreshTriviaOnly(old_handle, text)) return;
+        if (try handle.refreshTriviaOnly(old_handle, text, allocator)) return;
         var new_analysis_arena: AnalysisArena = blk: {
             if (arena_backing_allocator == null) {
                 // Small documents do not use an arena; release a retained one.
@@ -860,7 +860,7 @@ pub const Handle = struct {
     /// non-doc comment) by reusing the parsed tree and the built document
     /// scope. Returns false when the source changed structurally and the
     /// caller must parse it.
-    fn refreshTriviaOnly(handle: *Handle, old_handle: *Handle, text: [:0]const u8) bool {
+    fn refreshTriviaOnly(handle: *Handle, old_handle: *Handle, text: [:0]const u8, allocator: std.mem.Allocator) error{OutOfMemory}!bool {
         if (!handle.impl.has_tree_and_source) return false;
         const old_tree = &handle.tree;
         const old_source = old_tree.source;
@@ -874,32 +874,42 @@ pub const Handle = struct {
         const suffix = commonSuffixLen(old_source, text, max_prefix - prefix);
         const old_end = old_len - suffix;
 
-        // The changed region must sit inside a single gap between tokens.
-        const start_gap = triviaGap(old_tree, prefix) orelse return false;
-        const end_gap = triviaGap(old_tree, old_end) orelse return false;
-        if (!std.meta.eql(start_gap, end_gap)) return false;
-        const gap = start_gap;
         const delta: i64 = @as(i64, @intCast(new_len)) - @as(i64, @intCast(old_len));
-
-        // The new gap must reach the same right token (or EOF) at its
-        // shifted position; otherwise the edit created or swallowed tokens.
-        const left_end = if (gap.left) |left| offsets.tokenToLoc(old_tree, left).end else 0;
-        if (left_end > prefix) return false;
-        var tokenizer: std.zig.Tokenizer = .init(text);
-        tokenizer.index = left_end;
-        const first = tokenizer.next();
-        if (gap.right) |right| {
-            const right_start = @as(i64, @intCast(old_tree.tokenStart(right))) + delta;
-            if (right_start < 0 or first.tag != old_tree.tokenTag(right) or
-                first.loc.start != @as(usize, @intCast(right_start))) return false;
+        var shift_from: usize = undefined;
+        var recollect_imports = false;
+        if (triviaGapEdit(old_tree, prefix, old_end, text, new_len, delta)) |from| {
+            shift_from = from;
+        } else if (tokenContentEdit(old_tree, prefix, old_end, text, delta)) |token| {
+            shift_from = token + 1;
+            switch (old_tree.tokenTag(token)) {
+                .string_literal, .multiline_string_literal_line => recollect_imports = true,
+                else => {},
+            }
         } else {
-            if (first.tag != .eof or first.loc.start != new_len) return false;
+            return false;
+        }
+
+        var new_imports: ?[]Uri = null;
+        var new_cimports: std.MultiArrayList(CImportHandle) = .empty;
+        if (recollect_imports) {
+            var file_imports_list: std.ArrayList(Uri) = .empty;
+            errdefer {
+                for (file_imports_list.items) |uri| uri.deinit(allocator);
+                file_imports_list.deinit(allocator);
+            }
+            errdefer {
+                for (new_cimports.items(.source)) |source| allocator.free(source);
+                new_cimports.deinit(allocator);
+            }
+            var import_tree = old_tree.*;
+            import_tree.source = text;
+            try collectImports(allocator, handle.uri, &import_tree, &file_imports_list, &new_cimports);
+            new_imports = try finalizeImports(allocator, &file_imports_list, &new_cimports);
         }
 
         var new_tree = old_tree.*;
         new_tree.source = text;
         // Every token at or after the edit moves with the source bytes.
-        const shift_from: usize = if (gap.right) |right| right else old_tree.tokens.len - 1;
         for (new_tree.tokens.items(.start)[shift_from..]) |*start| {
             start.* = @intCast(@as(i64, start.*) + delta);
         }
@@ -916,8 +926,15 @@ pub const Handle = struct {
         };
         old_handle.impl.has_tree_and_source = true;
         old_handle.impl.analysis_arena = handle.impl.analysis_arena.borrow();
-        old_handle.file_imports = &.{};
-        old_handle.cimports = .empty;
+        if (new_imports) |imports| {
+            old_handle.file_imports = handle.file_imports;
+            old_handle.cimports = handle.cimports;
+            handle.file_imports = imports;
+            handle.cimports = new_cimports;
+        } else {
+            old_handle.file_imports = &.{};
+            old_handle.cimports = .empty;
+        }
         old_handle.document_scope = .unset;
         old_handle.document_scope_cached.store(null, .monotonic);
         old_handle.line_index = handle.line_index;
@@ -935,6 +952,87 @@ pub const Handle = struct {
             scope.shiftLocationsAfter(old_end, delta);
         }
         return true;
+    }
+
+    /// Returns the first token to shift when the edit stays inside one gap
+    /// between tokens, or null when the gap check fails.
+    fn triviaGapEdit(
+        tree: *const Ast,
+        prefix: usize,
+        old_end: usize,
+        text: [:0]const u8,
+        new_len: usize,
+        delta: i64,
+    ) ?usize {
+        const start_gap = triviaGap(tree, prefix) orelse return null;
+        const end_gap = triviaGap(tree, old_end) orelse return null;
+        if (!std.meta.eql(start_gap, end_gap)) return null;
+        // The new gap must reach the same right token (or EOF) at its shifted
+        // position; otherwise the edit created or swallowed tokens.
+        const left_end = if (start_gap.left) |left| offsets.tokenToLoc(tree, left).end else 0;
+        if (left_end > prefix) return null;
+        var tokenizer: std.zig.Tokenizer = .init(text);
+        tokenizer.index = left_end;
+        const first = tokenizer.next();
+        if (start_gap.right) |right| {
+            const right_start = @as(i64, @intCast(tree.tokenStart(right))) + delta;
+            if (right_start < 0 or first.tag != tree.tokenTag(right) or
+                first.loc.start != @as(usize, @intCast(right_start))) return null;
+        } else {
+            if (first.tag != .eof or first.loc.start != new_len) return null;
+        }
+        return start_gap.right orelse tree.tokens.len - 1;
+    }
+
+    /// Returns the token containing the changed region when the edit only
+    /// changes that token's content and keeps its tag, start, and shifted end,
+    /// or null when the token stream may have changed.
+    fn tokenContentEdit(
+        tree: *const Ast,
+        prefix: usize,
+        old_end: usize,
+        text: [:0]const u8,
+        delta: i64,
+    ) ?Ast.TokenIndex {
+        const token = switch (offsets.sourceIndexToTokenIndex(tree, prefix)) {
+            .one => |t| t,
+            else => return null,
+        };
+        const end_token = switch (offsets.sourceIndexToTokenIndex(tree, old_end)) {
+            .one => |t| t,
+            else => return null,
+        };
+        if (token != end_token) return null;
+        switch (tree.tokenTag(token)) {
+            .string_literal,
+            .multiline_string_literal_line,
+            .char_literal,
+            .number_literal,
+            .doc_comment,
+            .container_doc_comment,
+            => {},
+            else => return null,
+        }
+        const start = tree.tokenStart(token);
+        const old_token_end = offsets.tokenToLoc(tree, token).end;
+        // The edit must stay strictly inside the token so its tag and start
+        // cannot change.
+        if (start >= prefix or old_end > old_token_end) return null;
+        const new_token_end = @as(i64, @intCast(old_token_end)) + delta;
+        if (new_token_end < 0) return null;
+        var tokenizer: std.zig.Tokenizer = .init(text);
+        tokenizer.index = start;
+        const edited = tokenizer.next();
+        if (edited.tag != tree.tokenTag(token) or
+            edited.loc.end != @as(usize, @intCast(new_token_end))) return null;
+        // The next token must still follow at its shifted position.
+        const next_token = token + 1;
+        if (next_token >= tree.tokens.len) return null;
+        const next = tokenizer.next();
+        const next_start = @as(i64, @intCast(tree.tokenStart(next_token))) + delta;
+        if (next_start < 0 or next.tag != tree.tokenTag(next_token) or
+            next.loc.start != @as(usize, @intCast(next_start))) return null;
+        return token;
     }
 
     fn commonPrefixLen(a: []const u8, b: []const u8, max: usize) usize {
@@ -3278,7 +3376,9 @@ test "trivia-only refresh reuses the tree and document scope" {
     const spaced = "const dep = @import(\"other.zig\");\n\n// edited comment\n/// doc\nconst value = 1;\n";
     const injected = "const dep = @import(\"other.zig\");\n// edited\nconst injected = 2;\n/// doc\nconst value = 1;\n";
     const doc_edit = "const dep = @import(\"other.zig\");\n// edited\nconst injected = 2;\n/// docs\nconst value = 1;\n";
-    const changed = "// header\n" ++ doc_edit;
+    const doc_tag_change = "const dep = @import(\"other.zig\");\n// edited\nconst injected = 2;\n// docs\nconst value = 1;\n";
+    const import_edit = "const dep = @import(\"other2.zig\");\n// edited\nconst injected = 2;\n// docs\nconst value = 1;\n";
+    const changed = "// header\n" ++ import_edit;
 
     const Check = struct {
         fn treeMatchesParse(handle: *Handle, expected_source: [:0]const u8, alloc: std.mem.Allocator) !void {
@@ -3413,10 +3513,36 @@ test "trivia-only refresh reuses the tree and document scope" {
         old_live = false;
         old_handle = .dead;
 
-        // Editing inside a doc-comment token parses.
+        const injected_tokens = handle.tree.tokens;
+
+        // Editing a doc comment's text keeps its token and shifts the rest.
         try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, doc_edit, 0), allocator, arena_backing);
         old_live = true;
+        try std.testing.expectEqual(injected_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
         try Check.treeMatchesParse(&handle, doc_edit, allocator);
+        try Check.findsValue(&handle, "value");
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        // Turning a doc comment into a plain comment removes a token and parses.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, doc_tag_change, 0), allocator, arena_backing);
+        old_live = true;
+        try std.testing.expect(handle.tree.tokens.ptrs[0] != injected_tokens.ptrs[0]);
+        try Check.treeMatchesParse(&handle, doc_tag_change, allocator);
+        try Check.findsValue(&handle, "value");
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        // Editing a string literal keeps the tree and recollects imports.
+        const tag_tokens = handle.tree.tokens;
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, import_edit, 0), allocator, arena_backing);
+        old_live = true;
+        try std.testing.expectEqual(tag_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+        try std.testing.expectEqual(@as(usize, 1), handle.file_imports.len);
+        try std.testing.expect(std.mem.endsWith(u8, handle.file_imports[0].raw, "other2.zig"));
+        try Check.treeMatchesParse(&handle, import_edit, allocator);
         try Check.findsValue(&handle, "value");
         old_handle.deinit(allocator);
         old_live = false;
