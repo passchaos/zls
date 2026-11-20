@@ -2676,3 +2676,13 @@ doc-comment-heavy file moved from 487.4/497.4 us to 471.7/481.9 us (about
 3%) and the 200-instantiation file from 1359.6/1249.8 us to
 1197.8/1191.8 us (about 4-5% against the lower baseline run). The full
 suite is green.
+
+## Simple variable declarations still carry modifier tokens
+
+Skipping `fullVarDecl` in the semantic token writer broke `threadlocal
+var` and `comptime var`: the parser tags those as `simple_var_decl` while
+still storing the modifier token (and scanning backward for visibility
+and threadlocal keywords), so the fast path only applies to reads of the
+main token, type node, and initializer (the constness check, alias check,
+and type resolution). The writer keeps the full parse; the attempt was
+reverted.
