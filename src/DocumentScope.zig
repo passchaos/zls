@@ -553,6 +553,9 @@ pub fn initWithDeclarationCapacity(
     };
     errdefer document_scope.deinit(allocator);
     try document_scope.declarations.ensureTotalCapacity(allocator, declaration_capacity);
+    // Every declaration generally lives in its own scope or block, so the
+    // declaration estimate also bounds most of the scope growth.
+    try document_scope.scopes.ensureTotalCapacity(allocator, declaration_capacity);
     try document_scope.declaration_lookup_map.ensureTotalCapacityContext(
         allocator,
         declaration_capacity,

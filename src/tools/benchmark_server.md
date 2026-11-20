@@ -2053,3 +2053,19 @@ file, doc-comment-heavy semantic tokens, shared-instantiation completion,
 inlay hints, and hover stayed within noise or improved slightly. The full
 suite is green.
 
+## Document scopes reserve capacity from the declaration estimate
+
+`DocumentScope.initWithDeclarationCapacity` pre-sized the declaration and
+lookup containers but let the scope list grow from empty. Every
+declaration generally introduces a scope or block, so the scope list now
+reserves the same estimated capacity. On fresh-edit completion the scope
+walk allocates and copies fewer times.
+
+The 200-instantiation file after an edit, ABBA interleaved, 201 rounds per
+run: minima 1387.9/1363.3/1365.6/1360.7 us before and
+1369.1/1340.1/1333.6/1343.4 us after (averages 1369.4 us and 1346.6 us,
+about 1.7%). The doc-comment-heavy file after an edit moved from
+752.7/750.2 us to 728.4/725.7 us (about 3.2%). Non-fresh completion, plain
+completion, and fresh semantic tokens stayed within noise. The full suite
+is green.
+
