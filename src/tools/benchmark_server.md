@@ -3060,3 +3060,16 @@ server so the difference is measurable: post-edit `semanticTokens/full`
 on the doc-comment file stayed identical (1016.4 us retained versus
 1018.4 us fresh on the minima of three interleaved runs). Pooling
 message arenas would not pay, so the loop keeps creating them.
+
+## The token array is written without per-value checks
+
+The compact semantic token payload reserves 11 bytes per value, so the
+data loop can never grow the buffer. A dedicated pass now writes commas
+and digits directly, converting two digits per division with a 200-byte
+pair table; the checked writer remains as the fallback when a result
+does not fit the capacity.
+
+`semanticTokensSerialized` after an edit, CPU-time timer, 501 rounds,
+three interleaved pairs: 1105.5 us to 1091.3 us of minimum (about
+-1.3%, every after-run lower). Serializer tests still compare
+byte-identical output with the generic path.
