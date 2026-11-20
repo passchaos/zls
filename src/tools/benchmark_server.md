@@ -2567,3 +2567,12 @@ and then filling an exact-size array was meant to avoid the list's growth
 copies. On the doc-comment file it was neutral or slower for both semantic
 tokens and document symbols, because the per-newline `indexOfScalarPos`
 calls dominate, so the variant was reverted.
+
+## Benchmark coverage for document highlights and selection ranges
+
+The bench server now also accepts `documentHighlight` and `selectionRange`
+so those request paths can be measured. `documentHighlight` after an edit
+measures 84.3 us on the plain file and 229.0 us on the doc-comment file;
+profiling shows both are dominated by the shared lazy document scope
+build (the highlight walk itself is small). `selectionRange` is about
+3.5 us on both files. No separate optimization target was found.

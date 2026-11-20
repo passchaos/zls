@@ -1,8 +1,8 @@
 //! Measure in-process LSP requests without a JSON-RPC client.
 //! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method] [fresh]`.
 //! `method` defaults to `completion`; `hover`, `definition`, `documentSymbol`,
-//! `semanticTokens`, `foldingRange`, `inlayHint`, `signatureHelp`, and
-//! `references` are also accepted. `fresh` sends a whole-document edit before
+//! `semanticTokens`, `foldingRange`, `inlayHint`, `signatureHelp`,
+//! `references`, `documentHighlight`, and `selectionRange` are also accepted. `fresh` sends a whole-document edit before
 //! every request, so result caches miss and the measurement covers the
 //! post-edit path. `didChange` times the edit notification itself and
 //! requires `fresh`.
@@ -178,6 +178,16 @@ fn sendBenchmarkRequest(
         _ = try server.sendRequestSync(arena, "textDocument/signatureHelp", types.SignatureHelp.Params{
             .textDocument = text_document,
             .position = position,
+        });
+    } else if (std.mem.eql(u8, method, "documentHighlight")) {
+        _ = try server.sendRequestSync(arena, "textDocument/documentHighlight", types.DocumentHighlight.Params{
+            .textDocument = text_document,
+            .position = position,
+        });
+    } else if (std.mem.eql(u8, method, "selectionRange")) {
+        _ = try server.sendRequestSync(arena, "textDocument/selectionRange", types.SelectionRange.Params{
+            .textDocument = text_document,
+            .positions = &.{position},
         });
     } else if (std.mem.eql(u8, method, "references")) {
         _ = try server.sendRequestSync(arena, "textDocument/references", types.reference.Params{
