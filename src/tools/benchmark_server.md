@@ -1932,18 +1932,19 @@ same load. The full suite is green.
 ## Session totals
 
 ABBA interleaved against the binary from the start of this optimization
-pass, 201 rounds per run for completion and 101 for semantic tokens (host
-load about 19, so absolute values are inflated; the ratios held in every
-run):
+pass, 201 rounds per run for completion, 101 for the shared-instantiation
+file, and 51 for semantic tokens and inlay hints (host load about 17, so
+absolute values are inflated; the ratios held in every run):
 
 | workload | before | after | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2836.2/2836.8 us | 1484.8/1523.2 us | about -47% |
-| global completion, doc-comment-heavy file | 832.3/833.3 us | 581.5/585.7 us | about -30% |
-| global completion, plain file | 347.0/354.3 us | 300.8/295.9 us | about -14% |
-| semantic tokens after edit, doc-comment-heavy file | 2345.5/2291.8 us | 1787.5/1734.4 us | about -24% |
-| semantic tokens after edit, plain file | 952.7/962.5 us | 797.2/761.8 us | about -18% |
-| inlay hints, full 2,402-line range | 1128.3/1080.5 us | 1061.2/1059.4 us | about -3% |
+| global completion, 200 identical instantiations | 2306.9/2323.7 us | 1173.3/1176.9 us | about -49% |
+| global completion, doc-comment-heavy file | 725.7/706.2 us | 489.4/484.7 us | about -32% |
+| global completion, plain file | 309.5/311.8 us | 243.9/243.8 us | about -21% |
+| global completion, shared instantiation | 1079.9/1118.5 us | 870.3/871.9 us | about -21% |
+| semantic tokens after edit, doc-comment-heavy file | 1894.1/1956.3 us | 1420.8/1428.1 us | about -26% |
+| semantic tokens after edit, plain file | 806.5/835.6 us | 633.8/623.0 us | about -23% |
+| inlay hints, full 2,402-line range | 1039.8/1045.0 us | 965.7/986.4 us | about -6% |
 | hover | 20.8/23.1 us | 18.6/19.2 us | small absolute gain |
 | references | mixed | mixed | within noise |
 
