@@ -67,7 +67,9 @@ document_symbols_cache: std.HashMapUnmanaged(StringListCacheKey, []const lsp.typ
 /// Folding ranges, valid for one analysis generation and encoding.
 folding_ranges_cache: std.HashMapUnmanaged(StringListCacheKey, []const lsp.types.FoldingRange, StringListCacheKey.Context, 80) = .empty,
 /// Inlay hints, valid for one analysis generation, encoding, and range.
-inlay_hints_cache: std.HashMapUnmanaged(InlayHintCacheKey, CachedInlayHints, InlayHintCacheKey.Context, 80) = .empty,
+inlay_hints_cache: std.HashMapUnmanaged(RangedCacheKey, CachedInlayHints, RangedCacheKey.Context, 80) = .empty,
+/// Encoded semantic tokens for a requested range, keyed like inlay hints.
+semantic_tokens_range_cache: std.HashMapUnmanaged(RangedCacheKey, []const u32, RangedCacheKey.Context, 80) = .empty,
 /// Runtime-safety verdicts for union declarations. The value is optional
 /// because resolution can fail to determine the build mode.
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
@@ -132,14 +134,14 @@ pub const CachedStringList = struct {
     interned: []const analysis.InternedName,
 };
 
-/// Inlay hints depend on the requested range in addition to the document
-/// version and analysis context.
-pub const InlayHintCacheKey = struct {
+/// Document identity and analysis context plus the requested range. Used by
+/// results that are computed for a viewport rather than the whole document.
+pub const RangedCacheKey = struct {
     base: StringListCacheKey,
     range: lsp.types.Range,
 
     pub const Context = struct {
-        pub fn hash(_: Context, key: InlayHintCacheKey) u64 {
+        pub fn hash(_: Context, key: RangedCacheKey) u64 {
             var hasher: std.hash.Wyhash = .init(0);
             std.hash.autoHash(&hasher, key.base.uri_hash);
             std.hash.autoHash(&hasher, key.base.node);
@@ -154,7 +156,7 @@ pub const InlayHintCacheKey = struct {
             return hasher.final();
         }
 
-        pub fn eql(_: Context, a: InlayHintCacheKey, b: InlayHintCacheKey) bool {
+        pub fn eql(_: Context, a: RangedCacheKey, b: RangedCacheKey) bool {
             return a.base.uri_hash == b.base.uri_hash and
                 a.base.node == b.base.node and
                 a.base.source_ptr == b.base.source_ptr and
@@ -272,6 +274,8 @@ const inlay_hints_cache_limit = 8;
 /// copying a large result costs more than the recompute saves for them, so
 /// only results up to this size are cached.
 const inlay_hints_cache_max_hints = 512;
+/// Range token payloads are small; a few viewport versions are enough.
+const semantic_tokens_range_cache_limit = 8;
 
 pub const Config = struct {
     environ_map: *const std.process.Environ.Map,
@@ -1252,6 +1256,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.folding_ranges_cache.deinit(self.allocator);
     self.clearInlayHintsCacheLocked();
     self.inlay_hints_cache.deinit(self.allocator);
+    self.clearSemanticTokensRangeCacheLocked();
+    self.semantic_tokens_range_cache.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -1491,7 +1497,7 @@ fn clearFoldingRangesCacheLocked(self: *DocumentStore) void {
     self.folding_ranges_cache.clearRetainingCapacity();
 }
 
-pub fn getCachedInlayHints(self: *DocumentStore, key: InlayHintCacheKey) ?[]const lsp.types.InlayHint {
+pub fn getCachedInlayHints(self: *DocumentStore, key: RangedCacheKey) ?[]const lsp.types.InlayHint {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     return if (self.inlay_hints_cache.get(key)) |cached| cached.hints else null;
@@ -1500,7 +1506,7 @@ pub fn getCachedInlayHints(self: *DocumentStore, key: InlayHintCacheKey) ?[]cons
 /// Cache inlay hints. The store owns a deep copy of `hints`; the label and
 /// tooltip strings are packed into one backing block so the copy cannot fail
 /// halfway through and leave arena pointers in the cache.
-pub fn putCachedInlayHints(self: *DocumentStore, key: InlayHintCacheKey, hints: []const lsp.types.InlayHint) std.mem.Allocator.Error!void {
+pub fn putCachedInlayHints(self: *DocumentStore, key: RangedCacheKey, hints: []const lsp.types.InlayHint) std.mem.Allocator.Error!void {
     if (hints.len > inlay_hints_cache_max_hints) return;
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
@@ -1587,6 +1593,33 @@ fn clearInlayHintsCacheLocked(self: *DocumentStore) void {
     var it = self.inlay_hints_cache.valueIterator();
     while (it.next()) |value| freeCachedInlayHints(self.allocator, value.*);
     self.inlay_hints_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey) ?[]const u32 {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.semantic_tokens_range_cache.get(key);
+}
+
+/// Cache an encoded range token payload. The store owns a copy of `data`.
+pub fn putCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey, data: []const u32) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.semantic_tokens_range_cache.count() >= semantic_tokens_range_cache_limit)
+        self.clearSemanticTokensRangeCacheLocked();
+    const gop = try self.semantic_tokens_range_cache.getOrPut(self.allocator, key);
+    // The copy is allocated before releasing a previous value for this key so
+    // a failed allocation cannot leave a freed value in the cache.
+    const copy = try analysis.allocUninitialized(u32, self.allocator, data.len);
+    @memcpy(copy, data);
+    if (gop.found_existing) freeCachedTokens(self.allocator, gop.value_ptr.*);
+    gop.value_ptr.* = copy;
+}
+
+fn clearSemanticTokensRangeCacheLocked(self: *DocumentStore) void {
+    var it = self.semantic_tokens_range_cache.valueIterator();
+    while (it.next()) |value| freeCachedTokens(self.allocator, value.*);
+    self.semantic_tokens_range_cache.clearRetainingCapacity();
 }
 
 test "cached inlay hints deep-copy labels and tooltips" {

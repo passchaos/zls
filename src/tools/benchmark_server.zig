@@ -177,6 +177,14 @@ fn sendBenchmarkRequest(
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
             .textDocument = text_document,
         });
+    } else if (std.mem.eql(u8, method, "semanticTokensRange")) {
+        _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/range", types.semantic_tokens.Params.Range{
+            .textDocument = text_document,
+            .range = .{
+                .start = .{ .line = 0, .character = 0 },
+                .end = .{ .line = line, .character = character },
+            },
+        });
     } else if (std.mem.eql(u8, method, "foldingRange")) {
         _ = try server.sendRequestSync(arena, "textDocument/foldingRange", types.FoldingRange.Params{
             .textDocument = text_document,

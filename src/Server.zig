@@ -1452,6 +1452,28 @@ fn semanticTokensRangeHandler(server: *Server, arena: std.mem.Allocator, request
 
     const loc = offsets.rangeToLoc(handle.tree.source, request.range, server.offset_encoding);
 
+    // Range tokens are requested per viewport; cache them like inlay hints so
+    // scrolling and repeated requests on one document version are cheap.
+    const store = &server.document_store;
+    const source = handle.tree.source;
+    const limited = server.config_manager.config.semantic_tokens == .partial;
+    const overlapping = server.client_capabilities.supports_semantic_tokens_overlapping;
+    const cache_key: DocumentStore.RangedCacheKey = .{
+        .base = .{
+            .uri_hash = document_uri.hash(),
+            .node = 0,
+            .source_ptr = @intFromPtr(source.ptr),
+            .source_len = source.len,
+            .source_hash = handle.getSourceHash(),
+            .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
+                (@as(u64, @intFromBool(limited)) << 16) |
+                (@as(u64, @intFromBool(overlapping)) << 17) |
+                store.getAnalysisGeneration(),
+        },
+        .range = request.range,
+    };
+    if (store.getCachedSemanticTokensRange(cache_key)) |cached| return .{ .data = cached };
+
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
     // semantic tokens can be quite expensive to compute on large files
@@ -1460,15 +1482,17 @@ fn semanticTokensRangeHandler(server: *Server, arena: std.mem.Allocator, request
     // Tokens never display documentation.
     analyser.collect_doc_comments = false;
 
-    return try semantic_tokens.writeSemanticTokens(
+    const result = try semantic_tokens.writeSemanticTokens(
         arena,
         &analyser,
         handle,
         loc,
         server.offset_encoding,
-        server.config_manager.config.semantic_tokens == .partial,
-        server.client_capabilities.supports_semantic_tokens_overlapping,
+        limited,
+        overlapping,
     );
+    store.putCachedSemanticTokensRange(cache_key, result.data) catch {};
+    return result;
 }
 
 fn completionHandler(server: *Server, arena: std.mem.Allocator, request: types.completion.Params) Error!?types.completion.Result {
@@ -1671,7 +1695,7 @@ fn inlayHintHandler(server: *Server, arena: std.mem.Allocator, request: types.In
     // repeated requests after one edit cheap.
     const store = &server.document_store;
     const source = handle.tree.source;
-    const cache_key: DocumentStore.InlayHintCacheKey = .{
+    const cache_key: DocumentStore.RangedCacheKey = .{
         .base = .{
             .uri_hash = document_uri.hash(),
             .node = 0,
