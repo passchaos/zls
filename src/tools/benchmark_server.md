@@ -4031,3 +4031,11 @@ A separate `empty` iterator variant for leaf nodes (avoiding the 20-byte
 array payload write in `Iterator.init`) measured within noise on
 document symbols across six interleaved pairs (min-of-mins 3089.6 us
 before and 3067.3 us after, medians mixed), so it was reverted as well.
+
+Sizing the semantic token buffer from the requested range instead of
+the document token count measured neutral to worse with a fresh
+per-message arena (`ZLS_FRESH_ARENA=1`): 1 MB range minima
+3333/3674/3515 us before and 3533/3853/3325 us after, medians
+3919-4228 us to 4177-4546 us. The large first allocation doubles as
+the request arena's bump region, so shrinking it adds backing
+allocator calls. Reverted.
