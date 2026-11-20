@@ -219,3 +219,16 @@ median observed peak RSS from about 25.7 to 21.2 MiB (-17.5%). Another eight
 runs applied 4,096 valid partial edits ten times; median change latency changed
 from 383.9 to 369.6 milliseconds (-3.7%). All runs completed request
 synchronization and clean shutdown successfully.
+
+## Arena preheat skips the poison pass, 2026-11-20
+
+`preheatForMessage` reserves one arena node so JSON unescaping does not
+grow the arena geometrically, but it allocated through `Allocator.alloc`
+and freed through `Allocator.free`, filling the whole node twice (about
+168 KiB for a 134 KiB `didChange` message). The node is only reserved,
+so it is now raw-allocated and rewound without touching the bytes.
+
+`bench-message-parsing` with the doc-comment fixture (137 KiB input),
+production policy, 16 rounds per run, three interleaved pairs:
+189.3/195.2/172.0 us before and 158.2/147.2/166.8 us after per message
+(about -15%), with identical checksums and identical allocation counts.
