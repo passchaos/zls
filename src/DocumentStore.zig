@@ -852,7 +852,33 @@ pub const Handle = struct {
         const tracy_zone = tracy.traceNamed(@src(), "Ast.parse");
         defer tracy_zone.end();
 
-        var tree = try Ast.parse(allocator, new_text, mode);
+        // Tokenize into a raw allocation: every token slot is written before
+        // it is read, so the safe-mode poison fill of the token buffer (about
+        // one eighth of the source size) is pure overhead on every edit.
+        var tokens: Ast.TokenList = .empty;
+        errdefer if (tokens.capacity != 0) tokens.deinit(allocator);
+        try multi_array_list.ensureTotalCapacityUnpoisoned(allocator, &tokens, new_text.len / 8 + 1);
+        var tokenizer: std.zig.Tokenizer = .init(new_text);
+        while (true) {
+            const token = tokenizer.next();
+            if (tokens.len == tokens.capacity)
+                try multi_array_list.ensureTotalCapacityUnpoisoned(allocator, &tokens, tokens.len + 1);
+            tokens.appendAssumeCapacity(.{
+                .tag = token.tag,
+                .start = @intCast(token.loc.start),
+            });
+            if (token.tag == .eof) break;
+        }
+        var token_slice = tokens.slice();
+        tokens = .empty;
+
+        // On success the tree owns the token slice, so it is only freed here
+        // when parsing itself fails; a later errdefer would double free it
+        // after `tree.deinit`.
+        var tree = Ast.parseTokens(allocator, new_text, token_slice, mode) catch |err| {
+            token_slice.deinit(allocator);
+            return err;
+        };
         errdefer tree.deinit(allocator);
         // Arena frees are bulk operations. Compacting would allocate a second
         // copy while retaining the original allocation until the arena dies.
@@ -864,9 +890,9 @@ pub const Handle = struct {
         tree.nodes = nodes.slice();
 
         // remove unused capacity
-        var tokens = tree.tokens.toMultiArrayList();
-        try multi_array_list.shrinkAndFree(allocator, &tokens);
-        tree.tokens = tokens.slice();
+        var tokens_list = tree.tokens.toMultiArrayList();
+        try multi_array_list.shrinkAndFree(allocator, &tokens_list);
+        tree.tokens = tokens_list.slice();
         return tree;
     }
 
