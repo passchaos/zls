@@ -3297,3 +3297,17 @@ dedup did not matter): post-edit completion on the doc-comment fixture
 gave 580.9 us with the index and 574.6 us without on the minima, about
 1%. Maintaining the index costs ~6 us for 2,521 items, so changing the
 dedup design is not worth it. The experiment was reverted.
+
+## Sort-text generation costs about 1%
+
+The completion finalization loop computes a sort score and writes a
+`score_label` sort text per item. Skipping it entirely with a runtime
+flag in one binary gave 595.6 us before and 585.5 us after on the
+minima for the doc-comment fixture (about 1-2%, one pair tied). At
+about 4 ns per item the generation is already negligible, and the sort
+text is required for client ordering, so the experiment was reverted.
+
+The scope build's self time is also flat now: the largest leaf in its
+subtree is 12 samples of one millisecond in an eight-second sample
+(tokenizer, map insert, `fullPtrType`, name scans, `fullFnProto`), so
+no single build step stands out anymore.
