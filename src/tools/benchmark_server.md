@@ -2171,3 +2171,11 @@ run: minima 1130.5/1129.8 us before and 1110.6/1109.8 us after (about
 tokens moved from 583.0/591.5 us to 574.3/581.3 us on the plain file and
 from 1261.9/1288.4 us to 1244.8/1260.3 us on the doc-comment-heavy file
 (about 1.5%). The full suite is green.
+
+## Multi-entry node cache page memo did not clear the bar
+
+The node binding cache keeps the most recently used 128-node page to skip
+its `(uri, page)` hash map. A four-entry recent-page memo was measured to
+catch alternating page access: the 200-instantiation file moved from
+1111.0/1110.9 us to 1107.9/1108.5 us (about 0.3%) and plain completion
+stayed within noise. Below the 0.5% bar, so the variant was reverted.
