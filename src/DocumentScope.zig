@@ -663,6 +663,18 @@ fn shiftSmallLoc(value: u32, delta: i64) u32 {
     return @intCast(@as(i64, value) + delta);
 }
 
+/// Re-hashes the declaration lookup map after a declaration name changed.
+/// The entry order matches the declarations list, so clearing and re-inserting
+/// the same keys keeps the declaration-index correspondence.
+pub fn rebuildDeclarationLookup(scope: *DocumentScope) void {
+    const map = &scope.declaration_lookup_map;
+    const keys = map.keys();
+    map.clearRetainingCapacity();
+    const context: DeclarationLookupContext = .{ .source = scope.source };
+    for (keys) |key| map.putAssumeCapacityContext(key, {}, context);
+    std.debug.assert(map.count() == scope.declarations.len);
+}
+
 /// Returns whether `token` names a declaration in this scope.
 pub fn hasDeclarationName(
     scope: *DocumentScope,

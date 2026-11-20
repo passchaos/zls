@@ -877,6 +877,7 @@ pub const Handle = struct {
         const delta: i64 = @as(i64, @intCast(new_len)) - @as(i64, @intCast(old_len));
         var shift_from: usize = undefined;
         var recollect_imports = false;
+        var rebuild_lookup = false;
         if (triviaGapEdit(old_tree, prefix, old_end, text, new_len, delta)) |from| {
             shift_from = from;
         } else if (tokenContentEdit(old_tree, prefix, old_end, text, delta)) |token| {
@@ -887,7 +888,7 @@ pub const Handle = struct {
                         token,
                         handle.analysisAllocator(allocator),
                     ) catch scopeHasDeclarationName(scope, old_tree, token);
-                    if (is_declaration) return false;
+                    rebuild_lookup = is_declaration;
                 }
             }
             shift_from = token + 1;
@@ -960,6 +961,7 @@ pub const Handle = struct {
         if (handle.document_scope.value) |*scope| {
             scope.source = text;
             scope.shiftLocationsAfter(old_end, delta);
+            if (rebuild_lookup) scope.rebuildDeclarationLookup();
         }
         return true;
     }
@@ -3677,12 +3679,18 @@ test "identifier reference edits reuse the tree but declaration edits parse" {
     old_live = false;
     old_handle = .dead;
 
-    // Renaming the declaration changes the lookup map, so it parses.
+    // Renaming the declaration reuses the tree and re-hashes the lookup map.
     try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, declaration_edit, 0), allocator, null);
     old_live = true;
-    try std.testing.expect(handle.tree.tokens.ptrs[0] != source_tokens.ptrs[0]);
+    try std.testing.expectEqual(source_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
     try Check.treeMatchesParse(&handle, declaration_edit, allocator);
     try Check.finds(&handle, "valu");
+    const scope = try handle.getDocumentScope();
+    try std.testing.expect(scope.getScopeDeclaration(.{
+        .scope = .root,
+        .name = "value",
+        .kind = .other,
+    }) == .none);
     old_handle.deinit(allocator);
     old_live = false;
 }

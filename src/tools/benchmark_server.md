@@ -3678,4 +3678,7 @@ the doc-comment fixture a string edit took about 18 us against about
 310 us for the parse path. An identifier-reference edit on the 1 MB
 file measured 342-344 us with the per-edit declaration scan and
 163-166 us after the lazy name-token set (about -52%), against about
-4.8 ms for the parse.
+4.8 ms for the parse. A declaration rename on the same file measured
+247-264 us: the tree and scope are reused and the lookup map is
+re-hashed, about 90 us above a reference edit and about 18x faster than
+parsing.
