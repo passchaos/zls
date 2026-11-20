@@ -2841,11 +2841,11 @@ round of work.
 | workload | min |
 | --- | --- |
 | global completion, 200 identical instantiations | 1101.0 us |
-| global completion, doc-comment-heavy file (2,521 declarations) | 578.1 us |
+| global completion, doc-comment-heavy file (2,521 declarations) | 556.6 us |
 | global completion, plain file | 286.0 us |
-| semantic tokens, doc-comment-heavy file | 971.0 us |
+| semantic tokens, doc-comment-heavy file | 947.6 us |
 | semantic tokens, plain file | 460.9 us |
-| inlay hints, full 2,402-line range | 671.7 us |
+| inlay hints, full 2,402-line range | 641.8 us |
 | folding ranges, full 2,402-line range | 181.1 us |
 | document symbols, doc-comment-heavy file | 406.3 us |
 | didChange, doc-comment-heavy file | 310.3 us |
@@ -3476,9 +3476,9 @@ optimization pass:
 | workload | session start | now | change |
 | --- | --- | --- | --- |
 | global completion, 200 identical instantiations | 2537.8 us | 1101.0 us | about -57% |
-| global completion, doc-comment file | 991.9 us | 578.1 us | about -42% |
-| semantic tokens, doc-comment file | 1915.3 us | 971.0 us | about -49% |
-| inlay hints, full 2,402-line range | 1334.8 us | 671.7 us | about -50% |
+| global completion, doc-comment file | 991.9 us | 556.6 us | about -44% |
+| semantic tokens, doc-comment file | 1915.3 us | 947.6 us | about -50% |
+| inlay hints, full 2,402-line range | 1334.8 us | 641.8 us | about -52% |
 | document symbols, doc-comment file | 519.4 us | 406.3 us | about -22% |
 | folding ranges, full range | 193.5 us | 181.1 us | about -6% |
 | hover, doc-comment file | 14.2 us | 8.2 us | about -42% |
@@ -3488,3 +3488,22 @@ predates the benchmark mode. The later unpoisoned-deinit change alone
 moved it from about 197 us to 158 us on the 200-instantiation file and
 from about 363 us to 301 us on the doc-comment file; the current
 baselines table records the resulting minima.
+
+## Global symbol lookups advance a root-child cursor
+
+`lookupSymbolGlobal` binary-searched the root's child scopes for every
+identifier, and a large file has one top-level scope per declaration
+(2,521 in the doc-comment fixture). The analyser now remembers the last
+top-level scope and its position; lookups that move forward reuse it,
+scan at most four following siblings, and descend from the matched
+scope. Backward jumps and far gaps still take the binary search, so
+jumping between the main document and imported modules keeps the old
+cost.
+
+Doc-comment completion, CPU-time timer, 501 rounds, interleaved pairs:
+minima 580.5/584.5/579.8 us before and 559.5/556.6/559.0 us after
+(about -3.6%, every after-run lower). Semantic tokens moved from
+970.0/973.7 us to 949.4/947.6 us (about -2.5%), and inlay hints from
+670.3/672.3 us to 647.0/641.8 us (about -3.7%). The 200-instantiation
+completion stayed neutral, and the full suite passes 1382 of 1382 in
+all three optimize modes.

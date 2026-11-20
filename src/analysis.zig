@@ -149,11 +149,12 @@ std_builtin_types: std.StringHashMapUnmanaged(Type) = .empty,
 specialization_binding_hashes: specialization_cache.BindingHashCache = .{},
 /// Mutable binding environments require specialization keys to own snapshots.
 specialization_bindings_mutable: bool = false,
-/// Last innermost-scope answer, reused while identifier lookups stay inside
-/// the same scope (requests usually walk tokens in source order).
-innermost_scope_memo: ?struct {
+/// Last top-level scope and its position, reused while identifier lookups
+/// advance through the file (requests usually resolve declarations in source
+/// order). Descending from the remembered child skips the root child search.
+root_child_cursor: ?struct {
     document_scope: *const DocumentScope,
-    scope: Scope.Index,
+    index: u32,
     start: usize,
     end: usize,
 } = null,
@@ -24581,6 +24582,9 @@ pub const EnclosingScopeIterator = struct {
     document_scope: *const DocumentScope,
     current_scope: Scope.OptionalIndex,
     source_index: usize,
+    /// Position of the child selected by the last `next` call in its parent's
+    /// child list.
+    last_child_index: usize = 0,
 
     pub fn next(self: *EnclosingScopeIterator) Scope.OptionalIndex {
         const current_scope = self.current_scope.unwrap() orelse return .none;
@@ -24611,6 +24615,7 @@ pub const EnclosingScopeIterator = struct {
                 low = middle + 1;
             } else {
                 self.current_scope = scopes[middle].toOptional();
+                self.last_child_index = middle;
                 break;
             }
         }
@@ -24824,36 +24829,96 @@ pub fn lookupSymbolGlobal(
 }
 
 /// `lookupSymbolGlobal` usually runs for identifiers in source order. Reuse
-/// the last innermost scope while the cursor stays inside it and no child
-/// scope contains it, which avoids walking down from the root again.
+/// the last top-level scope and advance through the root's child list instead
+/// of binary-searching it again for every lookup.
 fn innermostScopeMemoized(
     analyser: *Analyser,
     document_scope: *const DocumentScope,
     source_index: usize,
 ) Scope.Index {
-    if (analyser.innermost_scope_memo) |memo| {
-        if (memo.document_scope == document_scope and
-            memo.start <= source_index and source_index <= memo.end)
-        {
-            var iterator: EnclosingScopeIterator = .{
-                .document_scope = document_scope,
-                .current_scope = memo.scope.toOptional(),
-                .source_index = source_index,
-            };
-            _ = iterator.next();
-            if (iterator.current_scope.unwrap() == null) return memo.scope;
+    if (analyser.root_child_cursor) |*cursor| {
+        if (cursor.document_scope == document_scope and source_index >= cursor.start) {
+            const root_children = document_scope.getScopeChildScopesConst(.root);
+            const locs = document_scope.scopes.items(.loc);
+            var index: usize = cursor.index;
+            if (source_index > cursor.end) index += 1;
+            // Only walk a few siblings: source order usually advances by one,
+            // and a far jump is cheaper through the binary search below.
+            var remaining_scan: usize = 4;
+            while (index < root_children.len and remaining_scan != 0) : ({
+                index += 1;
+                remaining_scan -= 1;
+            }) {
+                const child = root_children[index];
+                const loc = locs[@intFromEnum(child)];
+                if (loc.start > source_index) break;
+                if (loc.end < source_index) continue;
+                const scope = innermostScopeFrom(document_scope, child, source_index);
+                cursor.* = .{
+                    .document_scope = document_scope,
+                    .index = @intCast(index),
+                    .start = loc.start,
+                    .end = loc.end,
+                };
+                return scope;
+            }
         }
     }
-    const scope = innermostScopeAtIndex(document_scope, source_index);
-    const loc = document_scope.scopes.items(.loc)[@intFromEnum(scope)];
-    analyser.innermost_scope_memo = .{
+    const found = innermostScopeAndRootChild(document_scope, source_index);
+    const root_loc = document_scope.scopes.items(.loc)[@intFromEnum(found.root_child)];
+    analyser.root_child_cursor = .{
         .document_scope = document_scope,
-        .scope = scope,
-        .start = loc.start,
-        .end = loc.end,
+        .index = found.root_child_index,
+        .start = root_loc.start,
+        .end = root_loc.end,
     };
-    return scope;
+    return found.scope;
 }
+
+/// Descends from `initial` to the innermost scope containing `source_index`.
+fn innermostScopeFrom(document_scope: *const DocumentScope, initial: Scope.Index, source_index: usize) Scope.Index {
+    var iterator: EnclosingScopeIterator = .{
+        .document_scope = document_scope,
+        .current_scope = initial.toOptional(),
+        .source_index = source_index,
+    };
+    var result = initial;
+    while (iterator.next().unwrap()) |scope| result = scope;
+    return result;
+}
+
+/// Finds the innermost scope and records the root child on the path.
+fn innermostScopeAndRootChild(
+    document_scope: *const DocumentScope,
+    source_index: usize,
+) InnermostScope {
+    var iterator: EnclosingScopeIterator = .{
+        .document_scope = document_scope,
+        .current_scope = .root,
+        .source_index = source_index,
+    };
+    var result: InnermostScope = .{
+        .scope = .root,
+        .root_child = .root,
+        .root_child_index = 0,
+    };
+    var depth: usize = 0;
+    while (iterator.next().unwrap()) |scope| {
+        if (depth == 0) {
+            result.root_child = iterator.current_scope.unwrap() orelse .root;
+            result.root_child_index = @intCast(iterator.last_child_index);
+        }
+        result.scope = scope;
+        depth += 1;
+    }
+    return result;
+}
+
+const InnermostScope = struct {
+    scope: Scope.Index,
+    root_child: Scope.Index,
+    root_child_index: u32,
+};
 
 pub fn lookupSymbolGlobalFromScope(
     analyser: *Analyser,
