@@ -3607,3 +3607,18 @@ CPU-time timer:
 
 The synthetic fixtures stayed within noise. All three optimize modes
 pass 1384 of 1384 tests.
+
+## Large-file profile after the ancestry descent
+
+Sampling post-edit semantic tokens on `src/analysis.zig` (about 1 MB)
+after the binary descent shows a flat profile: the largest leaf is the
+allocator fill (about 1%), followed by binding resolution, the
+tokenizer, scope iterator steps, declaration-map probes, and
+`ast.lastToken`, each under 0.6%. No single request-side hotspot
+remains.
+
+Completion on the same file is dominated by the parse (tokenizer,
+parser, and the AST node fill) and the scope walk (`ast.Iterator`
+initialization and stepping). Further large-file gains need incremental
+parsing or scope rebuilds, or parallel semantic-token generation,
+rather than more per-call micro-optimizations.
