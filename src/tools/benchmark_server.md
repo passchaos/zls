@@ -2632,3 +2632,15 @@ rounds per run: minima 507.9/505.6 us before and 494.2/491.8 us after
 to 476.8/456.0 us. Semantic tokens improved slightly (1242.7/1243.0 us to
 1231.0/1232.5 us) and the plain file stayed within noise. The full suite
 is green.
+
+## Line starts are built in one vectorized pass
+
+The line index called `indexOfScalarPos` once per line; each call pays the
+SIMD setup, and a doc-comment-heavy file has thousands of lines. It now
+walks the source in vector blocks, turns each block's newline comparison
+into a bitmask, and appends the set bits. A standalone microbenchmark over
+the same inputs (identical output, verified) measures 12 us -> 7 us for
+the 2,163-line doc-comment file and 5 us -> 2 us for the 967-line plain
+file. End-to-end the change is below the noise floor of the host, but it
+is a strict reduction of work on every fresh request that builds the
+index (semantic tokens, document symbols, inlay hints).

@@ -27,10 +27,25 @@ pub fn lineStarts(allocator: std.mem.Allocator, text: []const u8) error{OutOfMem
     var starts: std.ArrayListUnmanaged(usize) = .empty;
     errdefer starts.deinit(allocator);
     try starts.append(allocator, 0);
+
+    // One vectorized pass over the source instead of one `indexOfScalarPos`
+    // call per line.
     var index: usize = 0;
-    while (std.mem.indexOfScalarPos(u8, text, index, '\n')) |newline| {
-        index = newline + 1;
-        try starts.append(allocator, index);
+    if (std.simd.suggestVectorLength(u8)) |block_len| {
+        const Block = @Vector(block_len, u8);
+        const newline_mask: Block = @splat('\n');
+        while (index + block_len <= text.len) : (index += block_len) {
+            const block: Block = text[index..][0..block_len].*;
+            var bits: std.meta.Int(.unsigned, block_len) = @bitCast(block == newline_mask);
+            while (bits != 0) {
+                const bit = @ctz(bits);
+                try starts.append(allocator, index + bit + 1);
+                bits &= bits - 1;
+            }
+        }
+    }
+    while (index < text.len) : (index += 1) {
+        if (text[index] == '\n') try starts.append(allocator, index + 1);
     }
     return starts.toOwnedSlice(allocator);
 }
