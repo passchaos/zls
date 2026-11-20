@@ -3260,3 +3260,15 @@ algorithmically shorter but was within noise across six interleaved
 pairs: 972.0 us before and 969.2 us after on the minima, four pairs
 favoring the change and two not. Reverted to keep the lookup path
 simple.
+
+## Symbol names skip re-tokenization
+
+`tokenNameMaybeQuotes` called `tree.tokenSlice` for every document
+symbol, and `tokenSlice` re-runs the tokenizer for tokens without a
+fixed lexeme, so every identifier name re-tokenized itself. Plain
+identifiers now scan their symbol characters; escaped and
+string-literal names keep the tokenSlice path.
+
+Post-edit `documentSymbol` on the doc-comment fixture: 419.2 us to
+413.8 us of minimum across four interleaved pairs (about -1.3%, every
+after-run lower). The full suite is green.
