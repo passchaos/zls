@@ -181,28 +181,9 @@ const Builder = struct {
         std.debug.assert(self.previous_source_index <= self.source_index);
         if (loc.start < self.previous_source_index) return;
         if (!self.overlappingTokenSupport and loc.start < self.source_index) return;
-        switch (token_type) {
-            .namespace,
-            .type,
-            .class,
-            .@"enum",
-            .interface,
-            .@"struct",
-            .typeParameter,
-            .parameter,
-            .variable,
-            .property,
-            .enumMember,
-            .event,
-            .function,
-            .method,
-            .macro,
-            .modifier,
-            .regexp,
-            .decorator,
-            .errorTag,
-            => {},
-
+        // Partial mode drops the token classes that make a full payload large;
+        // full mode skips the check entirely.
+        if (self.limited) switch (token_type) {
             .keyword,
             .comment,
             .string,
@@ -212,8 +193,9 @@ const Builder = struct {
             .builtin,
             .label,
             .keywordLiteral,
-            => if (self.limited) return,
-        }
+            => return,
+            else => {},
+        };
 
         const source = self.handle.tree.source;
         const delta_text = source[self.previous_source_index..loc.start];
