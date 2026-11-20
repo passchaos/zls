@@ -552,11 +552,15 @@ pub fn initWithDeclarationCapacity(
         .extra = .empty,
     };
     errdefer document_scope.deinit(allocator);
-    try document_scope.declarations.ensureTotalCapacity(allocator, declaration_capacity);
+    // Every slot is written before it is read, so the pre-sized lists are
+    // allocated without the safe-mode poison fill. Declarations get twice
+    // the sampled estimate because the sample undercounts parameters; the
+    // raw allocation makes the extra capacity free at build time.
+    document_scope.declarations = try initUnpoisonedList(Declaration, allocator, declaration_capacity * 2);
     // Scopes are far rarer than declarations (parameters and fields share
     // their container's scope), so half of the declaration estimate keeps
     // most files from growing the list while filling fewer unused slots.
-    try document_scope.scopes.ensureTotalCapacity(allocator, declaration_capacity / 2);
+    document_scope.scopes = try initUnpoisonedList(Scope, allocator, declaration_capacity / 2);
     try document_scope.declaration_lookup_map.ensureTotalCapacityContext(
         allocator,
         declaration_capacity,
@@ -584,6 +588,21 @@ pub fn initWithDeclarationCapacity(
     }
 
     return document_scope;
+}
+
+/// Pre-allocates a `MultiArrayList` with the capacity that
+/// `ensureTotalCapacity(requested)` would have grown to, skipping the
+/// safe-mode poison fill that `Allocator.alloc` would add.
+fn initUnpoisonedList(comptime T: type, allocator: std.mem.Allocator, requested_capacity: usize) error{OutOfMemory}!std.MultiArrayList(T) {
+    if (requested_capacity == 0) return .empty;
+    const List = std.MultiArrayList(T);
+    const capacity = List.growCapacity(requested_capacity);
+    const bytes = allocator.rawAlloc(
+        List.capacityInBytes(capacity),
+        .fromByteUnits(@alignOf(T)),
+        @returnAddress(),
+    ) orelse return error.OutOfMemory;
+    return .{ .bytes = bytes, .capacity = capacity };
 }
 
 pub fn shrinkToFit(scope: *DocumentScope, allocator: std.mem.Allocator) error{OutOfMemory}!void {

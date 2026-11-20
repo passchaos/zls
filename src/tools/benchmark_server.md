@@ -2350,3 +2350,21 @@ post-edit `semanticTokens/full` on the doc-comment-heavy file stayed
 within noise (one round slightly better, one slightly worse), so the
 variant was reverted. The per-list deinit skip is the measured arena
 win.
+
+## Document scope lists are pre-sized without the poison fill
+
+`initWithDeclarationCapacity` pre-sized the declaration and scope lists
+with the general allocator, which fills every slot with the safe-mode
+poison before the walk writes them. Both lists are now allocated with
+`rawAlloc` at the capacity `ensureTotalCapacity` would have grown to, and
+the declaration estimate is doubled: the sampled density undercounts
+function parameters (512 estimated against 963 declarations on the plain
+file), so the raw capacity removes the growth reallocation that used to
+follow.
+
+Post-edit `semanticTokens/full`, ABBA interleaved, 501 rounds per run: the
+plain file moved from 551.3/547.0 us to 533.0/532.4 us (about 3%) and the
+doc-comment-heavy file from 1185.7/1183.6 us to 1149.3/1148.0 us (about
+3%). Post-edit completion on the 200-instantiation file moved from
+1285.3/1283.1 us to 1263.7/1271.9 us, and inlay hints on the 2,402-line
+file from 836.7/834.1 us to 819.3/813.1 us. The full suite is green.
