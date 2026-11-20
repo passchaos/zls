@@ -20698,13 +20698,17 @@ pub const Type = struct {
                     // Shared specializations reuse the same resolved type
                     // value, so equal pointers identify equal signatures
                     // without walking them again.
-                    if (a_info.name == null and b_info.name == null and
-                        a_info.parameters.ptr == b_info.parameters.ptr and
+                    if (a_info.parameters.ptr == b_info.parameters.ptr and
                         a_info.parameters.len == b_info.parameters.len and
                         a_info.return_value == b_info.return_value and
                         a_info.container_type == b_info.container_type and
                         a_info.has_varargs == b_info.has_varargs and
-                        a_info.calling_convention == b_info.calling_convention)
+                        a_info.calling_convention == b_info.calling_convention and
+                        (a_info.name == null) == (b_info.name == null) and
+                        (a_info.name == null or
+                            (a_info.fn_node == b_info.fn_node and
+                                a_info.fn_token == b_info.fn_token and
+                                a_info.handle.uri.eql(b_info.handle.uri))))
                     {
                         return true;
                     }

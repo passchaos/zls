@@ -2576,3 +2576,19 @@ measures 84.3 us on the plain file and 229.0 us on the doc-comment file;
 profiling shows both are dominated by the shared lazy document scope
 build (the highlight walk itself is small). `selectionRange` is about
 3.5 us on both files. No separate optimization target was found.
+
+## Named function signatures compare by shared pointers
+
+`Type.Data.eql` short-circuited function signatures only for anonymous
+functions (`name == null`), so named functions always walked their
+parameters, return value, and container type. Callee types are cached by
+declaration node, so two calls to the same generic function share the
+parameter array, return value, and container pointers; instrumenting the
+200-instantiation completion request showed all 1,672 named-function
+comparisons hit the pointer fast path once it also compares the function
+identity (node, token, URI). The fast path now covers named functions too.
+
+The 200-instantiation completion file, ABBA interleaved, 501 rounds per
+run: minima 1069.4/1065.8 us before and 1044.3/1037.5 us after (about
+2.5%). Post-edit semantic tokens on the doc-comment file stayed within
+noise. The full suite is green.
