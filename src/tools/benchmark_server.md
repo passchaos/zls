@@ -4045,3 +4045,10 @@ before the walk made the 1 MB request about 20% slower (minima
 4852/4885/4936 us before and 5816/5838/5935 us after across three
 interleaved pairs), likely from the larger up-front allocation
 displacing the AST and scope from caches. Reverted.
+
+Growing the document symbol stack on demand instead of reserving one
+entry per AST node was also slightly slower with a fresh per-message
+arena: 1 MB minima 3031/3035/3111 us before and 3088/3128/3171 us
+after; docs minima 402.2/402.9 us to 414.1/415.4 us. The arena
+allocation is cheap enough that the per-open capacity check costs more.
+Reverted.
