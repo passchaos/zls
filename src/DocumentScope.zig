@@ -553,9 +553,10 @@ pub fn initWithDeclarationCapacity(
     };
     errdefer document_scope.deinit(allocator);
     try document_scope.declarations.ensureTotalCapacity(allocator, declaration_capacity);
-    // Every declaration generally lives in its own scope or block, so the
-    // declaration estimate also bounds most of the scope growth.
-    try document_scope.scopes.ensureTotalCapacity(allocator, declaration_capacity);
+    // Scopes are far rarer than declarations (parameters and fields share
+    // their container's scope), so half of the declaration estimate keeps
+    // most files from growing the list while filling fewer unused slots.
+    try document_scope.scopes.ensureTotalCapacity(allocator, declaration_capacity / 2);
     try document_scope.declaration_lookup_map.ensureTotalCapacityContext(
         allocator,
         declaration_capacity,

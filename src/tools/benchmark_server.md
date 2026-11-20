@@ -2179,3 +2179,21 @@ its `(uri, page)` hash map. A four-entry recent-page memo was measured to
 catch alternating page access: the 200-instantiation file moved from
 1111.0/1110.9 us to 1107.9/1108.5 us (about 0.3%) and plain completion
 stayed within noise. Below the 0.5% bar, so the variant was reverted.
+
+## Scope lists reserve half of the declaration estimate
+
+`initWithDeclarationCapacity` reserved the scope list at the declaration
+estimate. MultiArrayLists grow by `capacity + capacity/2`, so that
+reservation allocated about 1.5x the estimate, and scopes are far rarer
+than declarations (parameters and fields share their container's scope:
+363 scopes for 963 declarations on the plain file, 1081 for 2521 on the
+doc-comment file). Reserving half keeps the list from growing for typical
+files while filling fewer unused slots.
+
+Post-edit `semanticTokens/full`, ABBA interleaved, 501 rounds per run,
+two rounds per fixture: the doc-comment file moved from 1297.3/1253.5 us
+and 1389.5/1385.9 us to 1204.0/1219.6 us and 1324.2/1359.6 us (about
+3-4%, every pair lower); the plain file moved from 581.1/577.7 us and
+589.5/672.0 us to 567.5/573.7 us and 661.5/665.6 us. The
+200-instantiation file after an edit moved from 1299.0/1328.8 us to
+1285.6/1289.6 us in the clean round. The full suite is green.
