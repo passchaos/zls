@@ -2604,3 +2604,10 @@ Post-edit completion, ABBA interleaved, 501 rounds per run: the plain file
 moved from 223.7/223.6 us to 219.5/220.1 us (about 1.7%) and the
 doc-comment-heavy file from 445.7/449.4 us to 441.6/442.8 us (about 1.3%).
 The full suite is green.
+
+## Stack buffer for parameter tokens did not measure
+
+Keeping the per-call parameter token list on the stack for functions with
+up to eight parameters was meant to avoid the scratch allocation. On the
+200-instantiation completion file the minima were about 1% higher, so the
+variant was reverted.
