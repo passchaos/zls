@@ -51,6 +51,9 @@ container_this_aliases: std.AutoHashMapUnmanaged(ContainerAliasKey, bool) = .emp
 /// with the node index keeps cache lookups to 8-byte keys instead of a node
 /// plus the URI string.
 uri_ids: std.HashMapUnmanaged(Uri, u32, UriIdContext, std.hash_map.default_max_load_percentage) = .empty,
+/// Most recent `(handle, uri id)` pair. Node resolutions usually stay in one
+/// document, so the URI hash and map lookup can be skipped.
+last_uri_id: ?struct { handle: *DocumentStore.Handle, id: u32 } = null,
 resolved_nodes: NodeBindingCache = .{},
 resolved_values: NodeBindingCache = .{},
 resolved_control_flow_values: NodeBindingCache = .{},
@@ -17301,9 +17304,13 @@ fn specializationKey(
 /// Returns a compact key for one node of one document. URIs get dense
 /// per-request ids, so the key stays unique without hashing or comparing the
 /// URI string on every cache access.
-fn nodeResolutionKey(analyser: *Analyser, uri: Uri, node: Ast.Node.Index) error{OutOfMemory}!u64 {
-    const gop = try analyser.uri_ids.getOrPut(analyser.cache_allocator, uri);
+fn nodeResolutionKey(analyser: *Analyser, handle: *DocumentStore.Handle, node: Ast.Node.Index) error{OutOfMemory}!u64 {
+    if (analyser.last_uri_id) |last| {
+        if (last.handle == handle) return (@as(u64, last.id) << 32) | @intFromEnum(node);
+    }
+    const gop = try analyser.uri_ids.getOrPut(analyser.cache_allocator, handle.uri);
     if (!gop.found_existing) gop.value_ptr.* = @intCast(analyser.uri_ids.count() - 1);
+    analyser.last_uri_id = .{ .handle = handle, .id = gop.value_ptr.* };
     return (@as(u64, gop.value_ptr.*) << 32) | @intFromEnum(node);
 }
 
@@ -17525,7 +17532,7 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
         &analyser.resolved_values
     else
         &analyser.resolved_nodes;
-    const cache_key = try analyser.nodeResolutionKey(node_handle.handle.uri, node_handle.node);
+    const cache_key = try analyser.nodeResolutionKey(node_handle.handle, node_handle.node);
     if (cache.lookup(cache_key)) |index| return cache.value(index).*;
 
     // we insert null before resolving the type so that a recursive definition doesn't result in an infinite loop

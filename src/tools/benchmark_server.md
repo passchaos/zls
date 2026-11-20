@@ -1726,3 +1726,16 @@ about 2% on minima). The change removes a hash lookup per node
 resolution and adds a single comparison, so it is kept despite the noisy
 measurement. The full suite is green.
 
+## Node resolution keys remember the last document
+
+`nodeResolutionKey` hashed the URI and looked it up in the dense id map
+for every resolved node. Resolutions usually stay in one document, so the
+analyser now remembers the last `(handle, uri id)` pair and reuses the id
+when the handle matches; only the node index is packed into the key.
+
+200-instantiation file, ABBA interleaved, 101 rounds per run: minima
+1380.3/1381.7/1379.0/1381.5 us before and 1376.6/1373.3/1371.9/1371.3 us
+after (about 0.5%, every run lower). The gain is small but the fast path
+is one pointer comparison instead of a URI hash and map lookup. The full
+suite is green.
+
