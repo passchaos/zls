@@ -1230,7 +1230,11 @@ pub const Handle = struct {
             );
             errdefer document_scope.deinit(allocator);
 
-            try document_scope.shrinkToFit(allocator);
+            // With an active arena the over-allocation dies with the arena, and
+            // compacting would only copy data between retained chunks.
+            if (!handle.impl.analysis_arena.isActive()) {
+                try document_scope.shrinkToFit(allocator);
+            }
 
             return document_scope;
         }
