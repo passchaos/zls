@@ -2540,3 +2540,11 @@ Post-edit `documentSymbol`, ABBA interleaved, 501 rounds per run: the
 plain file moved from 216.0/210.7 us to 208.2/203.8 us (about 3.5%) and
 the doc-comment-heavy file from 437.8/434.4 us to 431.9/426.7 us (about
 1.5%, one noisy round mixed). The full suite is green.
+
+## Folding range positions stay on `advancePosition`
+
+Threading the line index into the folding range conversion (same cursor
+approach as document symbols) did not measure: the 2,402-line file was
+slightly slower (179.2/175.0 us before against 181.9/180.9 us after) and
+the doc-comment file was neutral, because building the line index costs
+more than the short scan it replaces. Reverted.
