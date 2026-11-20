@@ -37,6 +37,10 @@ const Builder = struct {
     prepared_completion_end: ?usize = null,
     use_snippets: bool,
     recovering_identifier: bool = false,
+    /// Last handle whose document name was checked for a cimport, so wide
+    /// completion lists do not re-parse the same URI path per declaration.
+    last_cimport_handle: ?*DocumentStore.Handle = null,
+    last_is_cimport: bool = false,
 
     const CompletionRanges = struct {
         insert: types.Range,
@@ -475,8 +479,11 @@ fn declarationNameSlice(tree: *const std.zig.Ast, token: std.zig.Ast.TokenIndex)
 fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Analyser.Error!void {
     const name = declarationNameSlice(&decl_handle.handle.tree, decl_handle.nameToken());
 
-    const is_cimport = std.mem.eql(u8, std.Io.Dir.path.basename(decl_handle.handle.uri.raw), "cimport.zig");
-    if (is_cimport) {
+    if (builder.last_cimport_handle != decl_handle.handle) {
+        builder.last_cimport_handle = decl_handle.handle;
+        builder.last_is_cimport = std.mem.eql(u8, std.Io.Dir.path.basename(decl_handle.handle.uri.raw), "cimport.zig");
+    }
+    if (builder.last_is_cimport) {
         if (std.mem.startsWith(u8, name, "_")) return;
         const exclusions: std.StaticStringMap(void) = .initComptime(.{
             .{ "linux", {} },

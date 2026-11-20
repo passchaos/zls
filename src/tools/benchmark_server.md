@@ -2592,3 +2592,15 @@ The 200-instantiation completion file, ABBA interleaved, 501 rounds per
 run: minima 1069.4/1065.8 us before and 1044.3/1037.5 us after (about
 2.5%). Post-edit semantic tokens on the doc-comment file stayed within
 noise. The full suite is green.
+
+## The cimport check parses each document name once
+
+`declToCompletion` parsed `std.Io.Dir.path.basename` of the declaration's
+document URI for every item, which on a wide completion list re-walks the
+same path a thousand times. The builder now remembers the last handle and
+its cimport verdict.
+
+Post-edit completion, ABBA interleaved, 501 rounds per run: the plain file
+moved from 223.7/223.6 us to 219.5/220.1 us (about 1.7%) and the
+doc-comment-heavy file from 445.7/449.4 us to 441.6/442.8 us (about 1.3%).
+The full suite is green.
