@@ -3143,3 +3143,16 @@ Post-edit `semanticTokens/full`: the doc-comment fixture moved from
 1038.0 us to 1023.4 us of minimum across three interleaved pairs (about
 -1.4%, every after-run lower); the plain file improved about 4% on the
 medians. The full suite is green.
+
+## Identifier locations are reused when emitting
+
+`writeIdentifier` and `writeFieldAccess` resolve the identifier's name
+location, and for a plain identifier that location equals the token's
+location. The builder now accepts that location for the next emission of
+the same token instead of scanning the name a second time; escaped and
+builtin identifiers keep the scan.
+
+Post-edit `semanticTokens/full`, CPU-time timer, 501 rounds, three
+interleaved pairs: the doc-comment fixture moved from 1034.0 us to
+1003.2 us of minimum (about -3%, every after-run lower), and the plain
+fixture improved about 8% on the medians. The full suite is green.
