@@ -79,6 +79,62 @@ const JsonBuffer = struct {
         try buffer.append(text_buffer[index..]);
     }
 
+    /// Two-digit pairs for the compact token payload.
+    const digit_pairs: [200]u8 = blk: {
+        var table: [200]u8 = undefined;
+        for (0..100) |i| {
+            table[i * 2] = '0' + @as(u8, @intCast(i / 10));
+            table[i * 2 + 1] = '0' + @as(u8, @intCast(i % 10));
+        }
+        break :blk table;
+    };
+
+    /// Writes the comma-separated token array in one pass. The response
+    /// capacity reserves 11 bytes per value, so the fast path skips every
+    /// bounds check and converts two digits per division.
+    fn appendTokenData(buffer: *JsonBuffer, data: []const u32) error{OutOfMemory}!void {
+        if (data.len == 0) return;
+        if (buffer.len + data.len *| 11 > buffer.bytes.len) {
+            for (data, 0..) |value, index| {
+                if (index != 0) try buffer.byte(',');
+                try buffer.tokenNumber(value);
+            }
+            return;
+        }
+        var at = buffer.len;
+        var text: [10]u8 = undefined;
+        for (data, 0..) |value, index| {
+            if (index != 0) {
+                buffer.bytes[at] = ',';
+                at += 1;
+            }
+            var count: usize = 0;
+            var remaining = value;
+            while (remaining >= 100) {
+                const pair = remaining % 100;
+                remaining /= 100;
+                // Least-significant digit first; the copy below reverses.
+                text[count] = digit_pairs[pair * 2 + 1];
+                text[count + 1] = digit_pairs[pair * 2];
+                count += 2;
+            }
+            if (remaining >= 10) {
+                text[count] = digit_pairs[remaining * 2 + 1];
+                text[count + 1] = digit_pairs[remaining * 2];
+                count += 2;
+            } else {
+                text[count] = '0' + @as(u8, @intCast(remaining));
+                count += 1;
+            }
+            while (count != 0) {
+                count -= 1;
+                buffer.bytes[at] = text[count];
+                at += 1;
+            }
+        }
+        buffer.len = at;
+    }
+
     /// Writes `value` without the two runtime-length `append` calls that
     /// dominate the compact semantic-token payload, whose every element is a
     /// small number.
@@ -397,10 +453,7 @@ pub fn semanticTokensResponseStringify(
             try buffer.byte(',');
         }
         try buffer.append("\"data\":[");
-        for (tokens.data, 0..) |value, index| {
-            if (index != 0) try buffer.byte(',');
-            try buffer.tokenNumber(value);
-        }
+        try buffer.appendTokenData(tokens.data);
         try buffer.append("]}");
     } else {
         try buffer.append("null");
