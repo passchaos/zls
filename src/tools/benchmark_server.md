@@ -3743,3 +3743,30 @@ edit-plus-request cycle: on the 1 MB file minima were
 371/370/383 us after. Without the capacity reuse, the same cycle was
 neutral on the large file because the patch allocated and freed a full
 array per edit.
+
+## Node range collection descends by binary search
+
+`ast.nodesAtLoc` computed a location for every child at every level
+while descending to the requested range. On files with many top-level
+declarations that made each inlay hint request pay for the whole
+sibling list even when the client asked for a small viewport. Valid
+trees now use the same reachable-child slices as the point-query
+descent (`rootDecls`, container members, block statements) and
+binary-search the enclosing run of children at each level; only the
+returned run is copied. Nodes without a sorted child slice keep the
+sequential scan, and malformed trees keep the original walker. A test
+compares the fast path with the walker for every single-byte location
+and for many ranges across a source containing containers, blocks,
+loops, conditionals, switches, and calls.
+
+Doc-comment fixture, inlay hints over lines 0-100, post-edit, CPU-time
+timer, 501 rounds, three interleaved pairs: minima
+62.5/62.9/62.5 us before and 33.8/33.6/33.8 us after (about -46%).
+Compared against the line-index build alone (54.5/54.6/54.9 us), the
+descent accounts for about -38%. Full-range inlay hints (lines
+0-2100) went from minima 577.0/576.6 us to 555.5/551.7 us (about -4%),
+and completion and semantic tokens stayed within noise.
+
+`semanticTokensRange` also uses `nodesAtLoc`; on the same fixture
+(lines 0-100, post-edit, 501 rounds, three interleaved pairs) minima
+went from 92.1/91.7/91.9 us to 70.0/69.6/69.5 us (about -24%).

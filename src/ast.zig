@@ -1736,6 +1736,61 @@ test "binary node descent matches the sequential walk" {
     }
 }
 
+test "binary node range descent matches the sequential walk" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\const std = @import("std");
+        \\const Item = struct {
+        \\    a: usize,
+        \\    b: ?*const Item = null,
+        \\    fn method(self: Item) usize {
+        \\        return self.a;
+        \\    }
+        \\};
+        \\fn foo(x: usize) usize {
+        \\    if (x > 0) {
+        \\        return x + 1;
+        \\    } else if (x < 0) {
+        \\        return 0;
+        \\    }
+        \\    while (x > 1) : (x -= 1) {
+        \\        x *= 2;
+        \\    }
+        \\    const value = switch (x) {
+        \\        0 => 1,
+        \\        else => 2,
+        \\    };
+        \\    return value;
+        \\}
+        \\const value = foo((Item{ .a = 1, .b = null }).a);
+    ;
+    var tree = try Ast.parse(allocator, source, .zig);
+    defer tree.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 0), tree.errors.len);
+
+    const Check = struct {
+        fn check(alloc: std.mem.Allocator, ast: *const Ast, loc: offsets.Loc) !void {
+            const fast = try nodesAtLoc(alloc, ast, loc);
+            defer alloc.free(fast);
+            const slow = try nodesAtLocWalk(alloc, ast, loc);
+            defer alloc.free(slow);
+            try std.testing.expectEqualSlices(Ast.Node.Index, slow, fast);
+        }
+    };
+
+    for (0..source.len + 1) |index| {
+        try Check.check(allocator, &tree, .{ .start = index, .end = index });
+    }
+    const strides = [_]usize{ 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, source.len / 4, source.len / 2, source.len - 1 };
+    for (0..source.len + 1) |start| {
+        for (strides) |stride| {
+            const end = start + stride;
+            if (end > source.len) continue;
+            try Check.check(allocator, &tree, .{ .start = start, .end = end });
+        }
+    }
+}
+
 /// returns a list of nodes that overlap with the given source code index.
 /// the list may include nodes that were discarded during error recovery in the Zig parser.
 /// sorted from smallest to largest.
@@ -1787,6 +1842,71 @@ pub fn nodesOverlappingIndexIncludingParseErrors(allocator: std.mem.Allocator, t
 pub fn nodesAtLoc(allocator: std.mem.Allocator, tree: *const Ast, loc: offsets.Loc) error{OutOfMemory}![]Ast.Node.Index {
     std.debug.assert(loc.start <= loc.end and loc.end <= tree.source.len);
 
+    // Error recovery can leave children out of source order, so malformed
+    // trees keep the sequential walk. Valid trees have sorted, non-overlapping
+    // children, so each level binary-searches the enclosing run instead of
+    // computing a location for every sibling.
+    if (tree.errors.len != 0) return nodesAtLocWalk(allocator, tree, loc);
+
+    var parent: Ast.Node.Index = .root;
+    while (true) {
+        var buffer: [2]Ast.Node.Index = undefined;
+        const children: ?[]const Ast.Node.Index = switch (tree.nodeTag(parent)) {
+            .root => tree.rootDecls(),
+            .container_decl,
+            .container_decl_trailing,
+            .container_decl_two,
+            .container_decl_two_trailing,
+            .container_decl_arg,
+            .container_decl_arg_trailing,
+            .tagged_union,
+            .tagged_union_trailing,
+            .tagged_union_enum_tag,
+            .tagged_union_enum_tag_trailing,
+            .tagged_union_two,
+            .tagged_union_two_trailing,
+            => tree.fullContainerDecl(&buffer, parent).?.ast.members,
+            .block,
+            .block_semicolon,
+            .block_two,
+            .block_two_semicolon,
+            => tree.blockStatements(&buffer, parent),
+            else => null,
+        };
+        if (children) |list| {
+            const subrange = enclosingChildRange(tree, list, loc) orelse
+                return multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, &.{parent});
+            std.debug.assert(subrange.len != 0);
+            if (subrange.len == 1) { // recurse over single child node
+                parent = list[subrange.start];
+                continue;
+            }
+            return multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, list[subrange.start..][0..subrange.len]);
+        }
+
+        // Nodes without a sorted child slice have few children; keep the
+        // sequential scan for them.
+        var nodes: std.ArrayList(Ast.Node.Index) = .empty;
+        defer nodes.deinit(allocator);
+        var locs: std.ArrayList(offsets.Loc) = .empty;
+        defer locs.deinit(allocator);
+        var it: Iterator = .init(tree, parent);
+        while (it.next(tree)) |child| {
+            try nodes.append(allocator, child);
+            try locs.append(allocator, offsets.nodeToLoc(tree, child));
+        }
+        const subrange = smallestEnclosingSubrange(locs.items, loc) orelse
+            return multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, &.{parent});
+        std.debug.assert(subrange.len != 0);
+        if (subrange.len == 1) { // recurse over single child node
+            parent = nodes.items[subrange.start];
+            continue;
+        }
+        return multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, nodes.items[subrange.start..][0..subrange.len]);
+    }
+}
+
+fn nodesAtLocWalk(allocator: std.mem.Allocator, tree: *const Ast, loc: offsets.Loc) error{OutOfMemory}![]Ast.Node.Index {
     const Context = struct {
         allocator: std.mem.Allocator,
         nodes: std.ArrayList(Ast.Node.Index) = .empty,
@@ -1833,6 +1953,34 @@ pub fn nodesAtLoc(allocator: std.mem.Allocator, tree: *const Ast, loc: offsets.L
             return try multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, context.nodes.items);
         }
     }
+}
+
+/// Binary-searches the smallest run of sorted, non-overlapping `children`
+/// whose combined range encloses `loc`.
+fn enclosingChildRange(tree: *const Ast, children: []const Ast.Node.Index, loc: offsets.Loc) ?struct {
+    start: usize,
+    len: usize,
+} {
+    var low: usize = 0;
+    var high: usize = children.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (offsets.nodeToLoc(tree, children[middle]).end < loc.start) low = middle + 1 else high = middle;
+    }
+    if (low == children.len) return null;
+    var start = low;
+    if (offsets.nodeToLoc(tree, children[start]).start > loc.start) {
+        if (start == 0) return null;
+        start -= 1;
+    }
+    low = start;
+    high = children.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (offsets.nodeToLoc(tree, children[middle]).end < loc.end) low = middle + 1 else high = middle;
+    }
+    if (low == children.len) return null;
+    return .{ .start = start, .len = low + 1 - start };
 }
 
 /// the following code can be described as the the following problem:
