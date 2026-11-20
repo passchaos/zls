@@ -24621,6 +24621,39 @@ pub fn innermostContainer(analyser: *Analyser, handle: *DocumentStore.Handle, so
         .is_type_val = true,
     };
 
+    // Fast path: with no binding maps and no enclosing function that can bind
+    // comptime values, the container carries no parameters. Walk up from the
+    // memoized innermost scope instead of walking down from the root.
+    if (analyser.generic_bindings == null and analyser.display_bindings == null) {
+        var scope = analyser.innermostScopeMemoized(document_scope, source_index).toOptional();
+        var container: ?Scope.Index = null;
+        var needs_params = false;
+        while (scope.unwrap()) |scope_index| {
+            switch (document_scope.getScopeTag(scope_index)) {
+                .container => if (container == null) {
+                    container = scope_index;
+                },
+                .function => if (container != null and document_scope.getScopeHasComptimeParams(scope_index)) {
+                    needs_params = true;
+                },
+                else => {},
+            }
+            if (needs_params) break;
+            scope = document_scope.getScopeParent(scope_index);
+        }
+        if (!needs_params) return .{
+            .data = .{ .container = .{
+                .scope_handle = .{
+                    .handle = handle,
+                    .scope = container orelse .root,
+                },
+                .bound_params = .empty,
+                .display_params = .empty,
+            } },
+            .is_type_val = true,
+        };
+    }
+
     var pending_meta_params: TokenToTypeMap = .empty;
     defer pending_meta_params.deinit(analyser.gpa);
     var pending_display_params: TokenToNodeMap = .empty;

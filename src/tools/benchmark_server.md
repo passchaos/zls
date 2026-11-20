@@ -2423,3 +2423,20 @@ Replacing the parse with `mainToken + 1` was measured on the
 doc-comment-heavy semantic token request and the 200-instantiation
 completion request: both stayed within noise, so the variant was
 reverted.
+
+## Container lookups walk up from the memoized innermost scope
+
+`innermostContainer` always walked down from the root scope, parsing
+enclosing function prototypes on the way. When no binding maps are
+active, it now starts from the memoized innermost scope and walks parent
+links instead: the first container found is the innermost container, and
+the result carries no parameters unless an enclosing function (above that
+container) records comptime-capable parameters. The down-walk remains as
+the fallback.
+
+Post-edit `semanticTokens/full`, ABBA interleaved, 501 rounds per run: the
+plain file moved from 597.5/599.0 us to 554.0/535.7 us (about 8%) and the
+doc-comment-heavy file from 1105.7/1111.3 us to 1084.2/1079.0 us (about
+2.5%). Inlay hints and the 200-instantiation file stayed within noise (the
+instantiation file falls back because its enclosing functions have
+comptime parameters). The full suite is green.
