@@ -2834,18 +2834,18 @@ after the tree already owned it. The full suite is green.
 ## Current baselines
 
 CPU-time timer, post-edit (`fresh`), 501 rounds, minima in microseconds,
-recorded after the binding-map, unpoisoned-deinit, walker, and node-range
-changes at load 16. Use these as the comparison points for the next
+recorded after the binding-map, unpoisoned-deinit, walker, node-range,
+root-child-cursor, and binding-pointer changes at load 16. Use these as the comparison points for the next
 round of work.
 
 | workload | min |
 | --- | --- |
-| global completion, 200 identical instantiations | 1101.0 us |
-| global completion, doc-comment-heavy file (2,521 declarations) | 556.6 us |
-| global completion, plain file | 286.0 us |
-| semantic tokens, doc-comment-heavy file | 947.6 us |
+| global completion, 200 identical instantiations | 1079.5 us |
+| global completion, doc-comment-heavy file (2,521 declarations) | 541.8 us |
+| global completion, plain file | 273.3 us |
+| semantic tokens, doc-comment-heavy file | 933.8 us |
 | semantic tokens, plain file | 460.9 us |
-| inlay hints, full 2,402-line range | 641.8 us |
+| inlay hints, full 2,402-line range | 640.5 us |
 | folding ranges, full 2,402-line range | 181.1 us |
 | document symbols, doc-comment-heavy file | 406.3 us |
 | didChange, doc-comment-heavy file | 310.3 us |
@@ -2853,8 +2853,9 @@ round of work.
 | didChange, 2,402-line file | 193.2 us |
 | hover, doc-comment-heavy file | 8.2 us |
 
-Re-recorded after the binding-map, deinit, walker, and node-range
-changes; earlier tables in this section are superseded.
+Re-recorded after the binding-map, deinit, walker, node-range, cursor,
+and binding-pointer changes; earlier tables in this section are
+superseded.
 
 Repeat requests without an edit are served from result caches: 0.2-1 us
 for completion (when the position has no items), semantic tokens, range
@@ -3475,10 +3476,10 @@ optimization pass:
 
 | workload | session start | now | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2537.8 us | 1101.0 us | about -57% |
-| global completion, doc-comment file | 991.9 us | 556.6 us | about -44% |
-| semantic tokens, doc-comment file | 1915.3 us | 947.6 us | about -50% |
-| inlay hints, full 2,402-line range | 1334.8 us | 641.8 us | about -52% |
+| global completion, 200 identical instantiations | 2537.8 us | 1079.5 us | about -57% |
+| global completion, doc-comment file | 991.9 us | 541.8 us | about -45% |
+| semantic tokens, doc-comment file | 1915.3 us | 933.8 us | about -51% |
+| inlay hints, full 2,402-line range | 1334.8 us | 640.5 us | about -52% |
 | document symbols, doc-comment file | 519.4 us | 406.3 us | about -22% |
 | folding ranges, full range | 193.5 us | 181.1 us | about -6% |
 | hover, doc-comment file | 14.2 us | 8.2 us | about -42% |
