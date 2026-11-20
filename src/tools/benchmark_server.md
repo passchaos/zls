@@ -2848,7 +2848,7 @@ round of work.
 | inlay hints, full 2,402-line range | 503.5 us |
 | folding ranges, full 2,402-line range | 181.1 us |
 | document symbols, doc-comment-heavy file | 406.3 us |
-| didChange, doc-comment-heavy file (append-only) | 5.5 us |
+| didChange, doc-comment-heavy file (trivia-only edits) | 5.5 us |
 | didChange, plain file | 117.6 us |
 | didChange, 2,402-line file | 193.2 us |
 | hover, doc-comment-heavy file | 8.2 us |
@@ -3631,32 +3631,35 @@ Further large-file gains need incremental parsing or scope rebuilds, or
 parallel semantic-token generation, rather than more per-call
 micro-optimizations.
 
-## Append-only edits reuse the parsed tree and scope
+## Trivia-only edits reuse the parsed tree and scope
 
-Appending trivia (whitespace or a non-doc comment) leaves the AST, the
-token stream, the imports, and every scope location unchanged. The
-handle now detects that case before parsing: it verifies that the new
-source starts with the old one, that the old tree has no parse errors,
-and that the suffix tokenizes to nothing but EOF. It then reuses the
-token, node, and extra arrays (moving the EOF token to the new end),
-keeps the imports, and keeps the built document scope after pointing it
-at the new source buffer and extending the root range. Structural
-edits, error trees, and suffixes with real tokens keep the parse path. A
-test covers both the non-arena and arena configurations, imports, scope
-lookups after the append, and the structural fallback.
+Appending trivia (whitespace or a non-doc comment) or removing a
+trailing trivia suffix leaves the AST, the token stream, the imports,
+and every scope location unchanged. The handle now detects that case
+before parsing: the new source must extend or truncate the old one, the
+old tree must have no parse errors, and the changed suffix must
+tokenize to nothing but EOF. For truncation the cut must also start
+outside any token. The handle then reuses the token, node, and extra
+arrays (moving the EOF token to the new end), keeps the imports, and
+keeps the built document scope after pointing it at the new source
+buffer and moving the root range. Structural edits, error trees, and
+suffixes with real tokens keep the parse path. A test covers both the
+non-arena and arena configurations, imports, scope lookups after both
+directions, and the structural fallback.
 
 Doc-comment fixture, post-edit, CPU-time timer, 501 rounds (the
-benchmark alternates append and removal edits, so minima are the
-append rounds):
+benchmark alternates appending and removing a comment, so every round
+now takes the trivia path):
 
 - completion: minima 562.8/563.0/549.3 us before and
-  359.4/362.1/361.8 us after (about -35%).
-- semantic tokens: 933.7/935.8 us to 751.0/748.3 us (about -20%).
-- inlay hints: 642.6/641.4 us to 517.2/503.5 us (about -20%).
-- plain completion: 268.3/268.3 us to 201.5/202.0 us (about -25%).
-- didChange: 309.9/308.3/309.3 us to 5.5/5.5/5.8 us on append rounds;
-  removal rounds keep the parse cost, so medians stay near it.
-- 200-instantiation completion: 755.8/753.8/755.6 us to
-  647.1/641.5/647.2 us (about -15%).
-- Large-file completion on `src/analysis.zig`: 7536/8147/7686 us to
-  5563/5582/5377 us (about -27% on append rounds).
+  354.2/354.3/357.9 us after (about -35%); medians 538-541 us to
+  362-366 us.
+- semantic tokens: medians 930-971 us to 760-790 us; minima about
+  745 us.
+- inlay hints: medians 638-650 us to 514-524 us; minima about 500 us.
+- plain completion: minima 268.3/268.3 us to 201.5/202.0 us.
+- didChange: medians 298 us to 5.7 us, minima 5.4 us.
+- 200-instantiation completion: medians 763-778 us to 689-702 us;
+  minima about 645 us.
+- Large-file completion on `src/analysis.zig`: medians 7507-7541 us to
+  5487-6052 us; minima about 5.1 ms.

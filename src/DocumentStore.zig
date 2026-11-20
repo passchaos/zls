@@ -776,7 +776,7 @@ pub const Handle = struct {
         const mode: Ast.Mode = if (std.mem.eql(u8, std.Io.Dir.path.extension(handle.uri.raw), ".zon")) .zon else .zig;
         // Appending only trivia leaves the AST, token stream, imports, and
         // scope locations unchanged; reuse them instead of reparsing.
-        if (handle.refreshAppendOnly(old_handle, text)) return;
+        if (handle.refreshTriviaOnly(old_handle, text)) return;
         var new_analysis_arena: AnalysisArena = blk: {
             if (arena_backing_allocator == null) {
                 // Small documents do not use an arena; release a retained one.
@@ -856,23 +856,32 @@ pub const Handle = struct {
         handle.trigram_store = .unset;
     }
 
-    /// Handles an edit that only appends trivia by reusing the parsed tree and
-    /// the built document scope. Returns false when the source changed
-    /// structurally and the caller must parse it.
-    fn refreshAppendOnly(handle: *Handle, old_handle: *Handle, text: [:0]const u8) bool {
+    /// Handles an edit that only appends or removes trailing trivia by
+    /// reusing the parsed tree and the built document scope. Returns false
+    /// when the source changed structurally and the caller must parse it.
+    fn refreshTriviaOnly(handle: *Handle, old_handle: *Handle, text: [:0]const u8) bool {
         if (!handle.impl.has_tree_and_source) return false;
         const old_tree = &handle.tree;
         const old_source = old_tree.source;
-        if (text.len < old_source.len) return false;
-        if (!std.mem.eql(u8, text[0..old_source.len], old_source)) return false;
         if (old_tree.errors.len != 0) return false;
         if (old_tree.tokens.len == 0) return false;
 
-        // Everything after the old source must tokenize to nothing but EOF;
-        // whitespace and non-doc comments qualify.
-        var tokenizer: std.zig.Tokenizer = .init(text);
-        tokenizer.index = old_source.len;
-        if (tokenizer.next().tag != .eof) return false;
+        // Appending trivia or removing a trailing trivia suffix leaves the
+        // AST, the token stream, the imports, and every scope location
+        // unchanged.
+        if (text.len >= old_source.len) {
+            if (!std.mem.eql(u8, text[0..old_source.len], old_source)) return false;
+            if (!suffixIsTrivia(text, old_source.len)) return false;
+        } else {
+            if (!std.mem.eql(u8, old_source[0..text.len], text)) return false;
+            // The removed suffix must start outside any token and consist of
+            // trivia only; whitespace and non-doc comments qualify.
+            switch (offsets.sourceIndexToTokenIndex(old_tree, text.len)) {
+                .one => return false,
+                .none, .between => {},
+            }
+            if (!suffixIsTrivia(old_source, text.len)) return false;
+        }
 
         var new_tree = old_tree.*;
         new_tree.source = text;
@@ -903,12 +912,20 @@ pub const Handle = struct {
         handle.source_hash.value = null;
 
         // The scope borrowed the old source; point it at the new buffer and
-        // extend the root range over the appended trivia.
+        // move the root range with the appended or removed trivia.
         if (handle.document_scope.value) |*scope| {
             scope.source = text;
             scope.scopes.items(.loc)[@intFromEnum(DocumentScope.Scope.Index.root)].end = @intCast(text.len);
         }
         return true;
+    }
+
+    /// Returns whether everything from `start` to the end of `source`
+    /// tokenizes to nothing but EOF.
+    fn suffixIsTrivia(source: [:0]const u8, start: usize) bool {
+        var tokenizer: std.zig.Tokenizer = .init(source);
+        tokenizer.index = start;
+        return tokenizer.next().tag == .eof;
     }
 
     fn finalizeImports(
@@ -3190,7 +3207,7 @@ test "Handle.refresh reuses the spare analysis arena" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, Test.run, .{});
 }
 
-test "append-only refresh reuses the tree and document scope" {
+test "trivia-only refresh reuses the tree and document scope" {
     const allocator = std.testing.allocator;
     const source = "const dep = @import(\"other.zig\");\nconst value = 1;\n";
     const appended = source ++ "// appended\n";
@@ -3263,6 +3280,26 @@ test "append-only refresh reuses the tree and document scope" {
         const appended_scope = try handle.getDocumentScope();
         try std.testing.expectEqual(@as(usize, @intCast(appended.len)), appended_scope.scopes.items(.loc)[0].end);
         try std.testing.expect(appended_scope.getScopeDeclaration(.{
+            .scope = .root,
+            .name = "value",
+            .kind = .other,
+        }) != .none);
+
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        // Removing the appended trivia also reuses the tree and scope.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, source, 0), allocator, arena_backing);
+        old_live = true;
+        try std.testing.expectEqualStrings(source, handle.tree.source);
+        try std.testing.expectEqual(first_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+        try std.testing.expectEqual(first_nodes.ptrs[0], handle.tree.nodes.ptrs[0]);
+        try std.testing.expectEqual(@as(u32, @intCast(source.len)), handle.tree.tokens.items(.start)[handle.tree.tokens.len - 1]);
+        try std.testing.expectEqual(@as(usize, 1), handle.file_imports.len);
+        const removed_scope = try handle.getDocumentScope();
+        try std.testing.expectEqual(@as(usize, @intCast(source.len)), removed_scope.scopes.items(.loc)[0].end);
+        try std.testing.expect(removed_scope.getScopeDeclaration(.{
             .scope = .root,
             .name = "value",
             .kind = .other,
