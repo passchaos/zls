@@ -13,8 +13,20 @@ const JsonBuffer = struct {
     len: usize = 0,
     allocator: std.mem.Allocator,
 
+    /// The buffer is written before it is read, so it is allocated and
+    /// released without the safe-mode poison pass; the tail past `len` is
+    /// never read.
+    fn init(allocator: std.mem.Allocator, capacity: usize) error{OutOfMemory}!JsonBuffer {
+        if (capacity == 0) return .{ .bytes = &.{}, .allocator = allocator };
+        const bytes = allocator.rawAlloc(capacity, .of(u8), @returnAddress()) orelse
+            return error.OutOfMemory;
+        return .{ .bytes = bytes[0..capacity], .allocator = allocator };
+    }
+
     fn deinit(buffer: *JsonBuffer) void {
-        buffer.allocator.free(buffer.bytes);
+        if (buffer.bytes.len != 0) {
+            buffer.allocator.rawFree(buffer.bytes, .of(u8), @returnAddress());
+        }
         buffer.* = undefined;
     }
 
@@ -186,7 +198,7 @@ fn completionResponseStringifyCapacity(
     result: ?types.completion.Result,
     capacity: usize,
 ) error{OutOfMemory}!?[]u8 {
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     var range_cache: RangeCache = .{};
@@ -213,7 +225,7 @@ pub fn diagnosticNotificationStringify(
             for (related) |info| capacity +|= 64 +| info.location.uri.len +| info.message.len;
         }
     }
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try buffer.append("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");
     try buffer.string(params.uri);
@@ -293,7 +305,7 @@ pub fn workspaceEditResponseStringify(
             }
         }
     }
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |edit| {
@@ -338,7 +350,7 @@ pub fn textEditsResponseStringify(
     if (result) |edits| {
         for (edits) |edit| capacity +|= 64 +| edit.newText.len;
     }
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |edits| {
@@ -374,7 +386,7 @@ pub fn semanticTokensResponseStringify(
         capacity +|= 11 *| tokens.data.len;
         if (tokens.resultId) |result_id| capacity +|= 32 +| result_id.len;
     }
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |tokens| {
@@ -414,7 +426,7 @@ pub fn foldingRangesResponseStringify(
 ) error{OutOfMemory}!?[]u8 {
     var capacity: usize = 64;
     if (result) |ranges| capacity +|= ranges.len *| 96;
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |ranges| {
@@ -481,7 +493,7 @@ pub fn documentSymbolsResponseStringify(
         // Flat symbol lists are rare; leave them to the generic serializer.
         .symbol_informations => return null,
     };
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |r| {
@@ -551,7 +563,7 @@ pub fn inlayHintsResponseStringify(
         capacity +|= 128 +| hint.label.string.len;
         if (hint.tooltip) |tooltip| capacity +|= 32 +| tooltip.markup_content.value.len;
     };
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |hints| {
@@ -652,7 +664,7 @@ pub fn workspaceSymbolResponseStringify(
             }
         },
     };
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |symbols| switch (symbols) {
@@ -740,7 +752,7 @@ pub fn locationResponseStringify(
     if (result) |locations| {
         for (locations) |location| capacity +|= 96 +| location.uri.len;
     }
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |locations| {
@@ -767,7 +779,7 @@ pub fn highlightResponseStringify(
     if (result) |highlights| {
         capacity +|= 128 *| highlights.len;
     }
-    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    var buffer: JsonBuffer = try .init(allocator, capacity);
     errdefer buffer.deinit();
     try appendResponseStart(&buffer, id);
     if (result) |highlights| {
