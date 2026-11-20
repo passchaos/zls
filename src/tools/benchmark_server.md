@@ -3929,3 +3929,21 @@ The first-request-after-an-edit paths for document highlight and
 references are unchanged (the caches are keyed by the analysis
 generation); the large gains are viewport-bounded requests, indexed
 position/range conversion, and line-index reuse across edits.
+
+## Semantic tokens skip const value evaluation
+
+Resolving a `const` with an explicit type coerces the initializer to
+recover its exact value, which can run the comptime interpreter.
+Semantic token classes depend only on the declared type, so the token
+handlers now set `resolve_const_values = false` and the var-decl
+resolution returns the declared instance type directly. Completion
+keeps the default because its generic/comptime reduction tests rely on
+the value (turning it off failed four completion tests).
+
+Large-file semantic tokens on `src/analysis.zig`, post-edit, CPU-time
+timer, 21 rounds, three interleaved pairs: minima 49829.7/50124.2/
+49673.0 us before and 44154.1/43942.1/43773.9 us after (about -12%);
+medians 51223-52744 us to 46223-47572 us. The range request over lines
+0-1000 improved by about 3% (minima 3274.3/3206.9 us to
+3219.5/3106.5 us), and the doc-comment fixture stayed within noise
+because its declarations do not need value evaluation.

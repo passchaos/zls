@@ -1439,6 +1439,8 @@ fn semanticTokensFullHandler(server: *Server, arena: std.mem.Allocator, request:
     analyser.collect_callsite_references = false;
     // Tokens never display documentation.
     analyser.collect_doc_comments = false;
+    // Token classes depend on the declared type, not the const value.
+    analyser.resolve_const_values = false;
 
     const result = try semantic_tokens.writeSemanticTokens(
         arena,
@@ -1496,6 +1498,8 @@ fn semanticTokensRangeHandler(server: *Server, arena: std.mem.Allocator, request
     analyser.collect_callsite_references = false;
     // Tokens never display documentation.
     analyser.collect_doc_comments = false;
+    // Token classes depend on the declared type, not the const value.
+    analyser.resolve_const_values = false;
 
     const result = try semantic_tokens.writeSemanticTokens(
         arena,

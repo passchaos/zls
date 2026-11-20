@@ -123,6 +123,10 @@ resolve_number_literal_values: bool,
 collect_doc_comments: bool = true,
 /// Evaluate basic comptime expressions instead of preserving only their type.
 evaluate_comptime_values: bool,
+/// Evaluate the initializer of a `const` with an explicit type to recover its
+/// exact value. Display-only consumers (completion items, semantic tokens)
+/// only need the declared type.
+resolve_const_values: bool = true,
 /// Select a known branch while evaluating comptime control flow.
 evaluate_comptime_control_flow: bool,
 /// Scoped bindings must survive recursive resolution without an explicit container.
@@ -17855,7 +17859,7 @@ fn resolveTypeOfNodeUncachedInner(analyser: *Analyser, options: ResolveOptions) 
                     fallback_type = .unknown_type;
                     break :blk;
                 }
-                if (mut_token_tag == .keyword_const) num: {
+                if (mut_token_tag == .keyword_const and analyser.resolve_const_values) num: {
                     const init_node = var_init_node.unwrap() orelse break :num;
                     if (analyser.evaluate_comptime_values and analyser.comptime_interpreter == null and
                         analyser.generatedUnionNeedsValueEvaluation(decl_type))
