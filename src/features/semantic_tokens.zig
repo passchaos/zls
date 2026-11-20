@@ -92,6 +92,11 @@ const Builder = struct {
     /// One byte per character in every supported encoding, so per-token
     /// position math can skip the per-token ASCII checks.
     source_is_ascii: bool,
+    /// Line starts for ASCII sources; lets the position math advance a cursor
+    /// instead of scanning every gap byte.
+    line_starts: []const usize = &.{},
+    previous_line: u32 = 0,
+    previous_character: u32 = 0,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -203,7 +208,24 @@ const Builder = struct {
         const token_text = source[loc.start..loc.end];
         var delta: offsets.Position = undefined;
         var length: usize = undefined;
-        if (self.source_is_ascii) {
+        if (self.source_is_ascii and self.line_starts.len != 0) {
+            // ASCII text maps one byte to one character in every supported
+            // encoding, and the precomputed line index gives the position
+            // without scanning the gap bytes.
+            var line: usize = self.previous_line;
+            while (line + 1 < self.line_starts.len and self.line_starts[line + 1] <= loc.start) : (line += 1) {}
+            const character: u32 = @intCast(loc.start - self.line_starts[line]);
+            delta = .{
+                .line = @intCast(line - self.previous_line),
+                .character = if (line == self.previous_line)
+                    character - self.previous_character
+                else
+                    character,
+            };
+            self.previous_line = @intCast(line);
+            self.previous_character = character;
+            length = token_text.len;
+        } else if (self.source_is_ascii) {
             // ASCII text maps one byte to one character in every supported
             // encoding, so the positions can be derived without decoding
             // every byte.
@@ -1271,6 +1293,7 @@ pub fn writeSemanticTokens(
     limited: bool,
     overlappingTokenSupport: bool,
 ) Analyser.Error!types.semantic_tokens.Result {
+    const source_is_ascii = Builder.isAsciiSource(handle.tree.source);
     var builder = Builder{
         .arena = arena,
         .analyser = analyser,
@@ -1278,7 +1301,8 @@ pub fn writeSemanticTokens(
         .encoding = encoding,
         .limited = limited,
         .overlappingTokenSupport = overlappingTokenSupport,
-        .source_is_ascii = Builder.isAsciiSource(handle.tree.source),
+        .source_is_ascii = source_is_ascii,
+        .line_starts = if (source_is_ascii) try handle.getLineStarts() else &.{},
     };
     // Tokens are emitted per source token; reserving that upper bound once
     // avoids the buffer's doubling copies and replaced arrays. The buffer is

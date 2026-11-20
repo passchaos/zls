@@ -2485,3 +2485,19 @@ Reading `.type` directly from the node cache slot on a hit (instead of
 copying the binding out of the cache) adds a condition check to every
 type resolution. On the 200-instantiation completion file the minima were
 2% higher with the variant (medians lower), so it was reverted.
+
+## Semantic token positions advance a line cursor
+
+The ASCII position fast path scanned the gap between the previous token
+start and the current one to count newlines and the final column. For
+full-document requests that is one scalar pass over the whole source. The
+builder now takes the handle's cached line-start index (only for ASCII
+sources) and advances a line cursor instead: the position math becomes a
+few comparisons per token, and the line index is shared with the other
+features that already build it.
+
+Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
+interleaved, 501 rounds per run: minima 1092.4/1092.6 us before and
+1071.1/1076.6 us after (about 1.7%). The plain file stayed within noise
+because its line index build offsets the shorter scan. The full suite is
+green.
