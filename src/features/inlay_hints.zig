@@ -224,7 +224,13 @@ fn convertInlayHints(
         std.mem.sort(InlayHint, hints, {}, InlayHint.lessThan);
     }
 
-    const converted_hints = try allocator.alloc(types.InlayHint, hints.len);
+    // Every field is written below, so the result array does not need the
+    // safe-mode poison fill of a general allocation.
+    const converted_hints: []types.InlayHint = if (hints.len == 0) &.{} else blk: {
+        const bytes = allocator.rawAlloc(hints.len * @sizeOf(types.InlayHint), .fromByteUnits(@alignOf(types.InlayHint)), @returnAddress()) orelse
+            return error.OutOfMemory;
+        break :blk @as([*]types.InlayHint, @ptrCast(@alignCast(bytes)))[0..hints.len];
+    };
     var last_index: usize = 0;
     var last_position: types.Position = .{ .line = 0, .character = 0 };
     for (converted_hints, hints) |*converted_hint, hint| {

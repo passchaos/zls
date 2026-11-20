@@ -2242,3 +2242,16 @@ interleaved, 501 rounds per run: minima 1141.5/1214.4 us before and
 1038.6/1092.2 us after (about 9%); the plain 966-line file stayed within
 noise (340.3 us best case). The 200-instantiation completion file was
 neutral in a reverse-order rerun. The full suite is green.
+
+## Converted inlay hints skip the poison fill
+
+The final `[]types.InlayHint` response array was allocated with the
+general allocator, which fills every slot with the safe-mode poison
+before the conversion loop overwrites all fields. The array now comes
+from `rawAlloc`, guarded by the fact that the loop writes every field.
+
+`inlayHint` over the full 2,402-line range after an edit, ABBA
+interleaved, 501 rounds per run: minima 1123.8/1102.7 us before and
+1016.1/1009.4 us after (about 9%); the plain 966-line file moved from
+338.0/340.8 us to 326.6/330.7 us (about 3%). The 200-instantiation
+completion file was neutral in a rerun. The full suite is green.
