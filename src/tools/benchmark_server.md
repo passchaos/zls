@@ -2840,17 +2840,20 @@ round of work.
 
 | workload | min |
 | --- | --- |
-| global completion, 200 identical instantiations | 1163.5 us |
-| global completion, doc-comment-heavy file (2,521 declarations) | 645.8 us |
-| global completion, plain file | 291.0 us |
-| semantic tokens, doc-comment-heavy file | 1033.7 us |
-| semantic tokens, plain file | 486.6 us |
-| inlay hints, full 2,402-line range | 679.7 us |
-| folding ranges, full 2,402-line range | 185.8 us |
-| document symbols, doc-comment-heavy file | 419.9 us |
-| didChange, doc-comment-heavy file | 395.4 us |
-| didChange, plain file | 147.0 us |
-| didChange, 2,402-line file | 244.8 us |
+| global completion, 200 identical instantiations | 1170.5 us |
+| global completion, doc-comment-heavy file (2,521 declarations) | 612.4 us |
+| global completion, plain file | 284.5 us |
+| semantic tokens, doc-comment-heavy file | 1018.6 us |
+| semantic tokens, plain file | 478.9 us |
+| inlay hints, full 2,402-line range | 676.5 us |
+| folding ranges, full 2,402-line range | 186.2 us |
+| document symbols, doc-comment-heavy file | 417.2 us |
+| didChange, doc-comment-heavy file | 362.6 us |
+| didChange, plain file | 140.6 us |
+| didChange, 2,402-line file | 235.4 us |
+
+These were re-recorded after the serialization, raw-allocation, and spare
+arena changes; the earlier table in this section is superseded.
 
 Repeat requests without an edit are served from result caches: 0.2-1 us
 for completion (when the position has no items), semantic tokens, range

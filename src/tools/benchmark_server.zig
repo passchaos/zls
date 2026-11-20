@@ -6,7 +6,9 @@
 //! are also accepted. `completionSerialized`, `semanticTokensSerialized`,
 //! `semanticTokensRange`, `foldingRangeSerialized`, `inlayHintSerialized`,
 //! and `documentSymbolSerialized` additionally run the response writer the
-//! server uses. `fresh` sends a whole-document edit before
+//! server uses. `completionAfterTokens` issues semantic tokens first so the
+//! second request's warm-cache cost is measurable. `fresh` sends a
+//! whole-document edit before
 //! every request, so result caches miss and the measurement covers the
 //! post-edit path. `didChange` times the edit notification itself and
 //! requires `fresh`. A trailing `cputime` switches to thread CPU time.
