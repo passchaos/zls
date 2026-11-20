@@ -101,12 +101,14 @@ const Builder = struct {
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
 
-        try self.handleComments(self.previous_source_index, tree.tokenStart(token));
+        // Tokens never contain comments, so the scan starts after the last
+        // emitted token instead of rescanning its text.
+        try self.handleComments(self.source_index, tree.tokenStart(token));
         try self.addDirect(token_type, token_modifiers, offsets.tokenToLoc(tree, token));
     }
 
     fn finish(self: *Builder) error{OutOfMemory}!types.semantic_tokens.Result {
-        try self.handleComments(self.previous_source_index, self.handle.tree.source.len);
+        try self.handleComments(self.source_index, self.handle.tree.source.len);
         // The buffer lives in the request arena; returning it directly keeps
         // the reserved capacity instead of copying to an exact-size slice.
         return .{ .data = self.token_buffer.items };
