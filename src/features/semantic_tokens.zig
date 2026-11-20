@@ -258,20 +258,6 @@ const Builder = struct {
         self.source_index = loc.end;
     }
 
-    fn isAsciiSource(text: []const u8) bool {
-        var i: usize = 0;
-        if (std.simd.suggestVectorLength(u8)) |block_len| {
-            const Block = @Vector(block_len, u8);
-            while (i + block_len <= text.len) : (i += block_len) {
-                const block: Block = text[i..][0..block_len].*;
-                if (@reduce(.Or, block) >= 0x80) return false;
-            }
-        }
-        for (text[i..]) |byte| {
-            if (byte >= 0x80) return false;
-        }
-        return true;
-    }
 };
 
 fn writeToken(builder: *Builder, token_idx: ?Ast.TokenIndex, tok_type: TokenType) error{OutOfMemory}!void {
@@ -1293,7 +1279,7 @@ pub fn writeSemanticTokens(
     limited: bool,
     overlappingTokenSupport: bool,
 ) Analyser.Error!types.semantic_tokens.Result {
-    const source_is_ascii = Builder.isAsciiSource(handle.tree.source);
+    const source_is_ascii = offsets.isAscii(handle.tree.source);
     var builder = Builder{
         .arena = arena,
         .analyser = analyser,

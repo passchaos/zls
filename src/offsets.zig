@@ -35,6 +35,23 @@ pub fn lineStarts(allocator: std.mem.Allocator, text: []const u8) error{OutOfMem
     return starts.toOwnedSlice(allocator);
 }
 
+/// Returns whether every byte is ASCII, in which case one byte maps to one
+/// character in every supported encoding.
+pub fn isAscii(text: []const u8) bool {
+    var i: usize = 0;
+    if (std.simd.suggestVectorLength(u8)) |block_len| {
+        const Block = @Vector(block_len, u8);
+        while (i + block_len <= text.len) : (i += block_len) {
+            const block: Block = text[i..][0..block_len].*;
+            if (@reduce(.Or, block) >= 0x80) return false;
+        }
+    }
+    for (text[i..]) |byte| {
+        if (byte >= 0x80) return false;
+    }
+    return true;
+}
+
 /// Like `indexToPosition`, but finds the line with a binary search over a
 /// precomputed line index instead of scanning the document prefix.
 pub fn indexToPositionIndexed(

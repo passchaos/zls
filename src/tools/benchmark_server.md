@@ -2526,3 +2526,17 @@ Post-edit `documentSymbol`, ABBA interleaved, 501 rounds per run: the
 doc-comment-heavy file moved from 533.3/516.8 us to 478.1/481.5 us (about
 7%) and the plain file from 229.5/220.9 us to 212.5/220.0 us. The full
 suite is green.
+
+## Document symbol positions use the line index for ASCII sources
+
+After the mappings became source-ordered, the position pass still scanned
+the gaps between them with `advancePosition`. For ASCII sources the
+handle's cached line index now advances a line cursor instead (the same
+approach as semantic tokens), falling back to `advancePosition` for
+non-ASCII sources. `offsets.isAscii` is shared with the semantic token
+builder.
+
+Post-edit `documentSymbol`, ABBA interleaved, 501 rounds per run: the
+plain file moved from 216.0/210.7 us to 208.2/203.8 us (about 3.5%) and
+the doc-comment-heavy file from 437.8/434.4 us to 431.9/426.7 us (about
+1.5%, one noisy round mixed). The full suite is green.

@@ -267,12 +267,16 @@ pub fn getDocumentSymbols(
 
     std.debug.assert(stack_len == 0);
 
+    // For ASCII sources the cached line index gives each position without
+    // scanning the gaps between mappings.
+    const line_starts = if (offsets.isAscii(tree.source)) try handle.getLineStarts() else &.{};
     return try convertSymbols(
         arena,
         tree,
         symbols.items,
         total_symbol_count,
         encoding,
+        line_starts,
     );
 }
 
@@ -283,6 +287,7 @@ fn convertSymbols(
     root_symbols: []Symbol,
     total_symbol_count: usize,
     encoding: offsets.Encoding,
+    line_starts: []const usize,
 ) error{OutOfMemory}![]types.DocumentSymbol {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
@@ -342,7 +347,7 @@ fn convertSymbols(
     for (root_symbols) |*symbol| emitSymbolMappings(symbol, mappings, &mapping_index);
     std.debug.assert(mapping_index == mappings.len);
 
-    writePositions(tree.source, symbol_buffer, mappings, encoding);
+    writePositions(tree.source, symbol_buffer, mappings, encoding, line_starts);
 
     return root_document_symbols;
 }
@@ -367,6 +372,7 @@ fn writePositions(
     symbols: []types.DocumentSymbol,
     mappings: []PositionTarget,
     encoding: offsets.Encoding,
+    line_starts: []const usize,
 ) void {
     if (!std.sort.isSorted(PositionTarget, mappings, {}, PositionTarget.lessThan)) {
         std.mem.sort(PositionTarget, mappings, {}, PositionTarget.lessThan);
@@ -374,11 +380,21 @@ fn writePositions(
 
     var last_index: usize = 0;
     var last_position: offsets.Position = .{ .line = 0, .character = 0 };
+    var line: usize = 0;
     for (mappings) |mapping| {
         const source_index: usize = mapping.source_index;
-        const position = offsets.advancePosition(source, last_position, last_index, source_index, encoding);
-        last_index = source_index;
-        last_position = position;
+        const position = if (line_starts.len != 0) blk: {
+            while (line + 1 < line_starts.len and line_starts[line + 1] <= source_index) : (line += 1) {}
+            break :blk offsets.Position{
+                .line = @intCast(line),
+                .character = @intCast(source_index - line_starts[line]),
+            };
+        } else blk: {
+            const advanced = offsets.advancePosition(source, last_position, last_index, source_index, encoding);
+            last_index = source_index;
+            last_position = advanced;
+            break :blk advanced;
+        };
 
         const symbol = &symbols[mapping.output_slot / 4];
         switch (mapping.output_slot % 4) {
@@ -408,7 +424,7 @@ test "convert document symbols uses stack mappings for small batches" {
 
     var failing_allocator: std.testing.FailingAllocator = .init(std.testing.allocator, .{ .fail_index = 2 });
     const allocator = failing_allocator.allocator();
-    const result = try convertSymbols(allocator, &tree, &symbols, symbols.len, .@"utf-16");
+    const result = try convertSymbols(allocator, &tree, &symbols, symbols.len, .@"utf-16", &.{});
     defer allocator.free(result);
 
     try std.testing.expectEqual(@as(usize, 2), failing_allocator.allocations);
