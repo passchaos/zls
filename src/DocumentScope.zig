@@ -15,6 +15,9 @@ declarations: std.MultiArrayList(Declaration),
 source: []const u8,
 /// used for looking up a child declaration in a given scope
 declaration_lookup_map: DeclarationLookupMap,
+/// Lazily built set of declaration name tokens, used to decide whether an
+/// identifier edit can reuse the scope.
+declaration_name_tokens: std.AutoHashMapUnmanaged(Ast.TokenIndex, void) = .empty,
 /// Declarations whose source spelling contains an escape sequence.
 /// Consulted only after the direct declaration lookup misses.
 escaped_declarations: std.ArrayList(Declaration.Index),
@@ -637,6 +640,7 @@ pub fn deinit(scope: *DocumentScope, allocator: std.mem.Allocator) void {
     multi_array_list.deinitUnpoisoned(allocator, &scope.scopes);
     multi_array_list.deinitUnpoisoned(allocator, &scope.declarations);
     scope.declaration_lookup_map.deinit(allocator);
+    scope.declaration_name_tokens.deinit(allocator);
     multi_array_list.deinitArrayListUnpoisoned(allocator, &scope.escaped_declarations);
     multi_array_list.deinitArrayListUnpoisoned(allocator, &scope.extra);
 }
@@ -657,6 +661,22 @@ pub fn shiftLocationsAfter(scope: *DocumentScope, threshold: usize, delta: i64) 
 
 fn shiftSmallLoc(value: u32, delta: i64) u32 {
     return @intCast(@as(i64, value) + delta);
+}
+
+/// Returns whether `token` names a declaration in this scope.
+pub fn hasDeclarationName(
+    scope: *DocumentScope,
+    tree: *const Ast,
+    token: Ast.TokenIndex,
+    allocator: std.mem.Allocator,
+) error{OutOfMemory}!bool {
+    if (scope.declaration_name_tokens.count() == 0 and scope.declarations.len != 0) {
+        try scope.declaration_name_tokens.ensureTotalCapacity(allocator, @intCast(scope.declarations.len));
+        for (0..scope.declarations.len) |index| {
+            scope.declaration_name_tokens.putAssumeCapacity(scope.declarations.get(index).nameToken(tree), {});
+        }
+    }
+    return scope.declaration_name_tokens.contains(token);
 }
 
 fn locToSmallLoc(loc: offsets.Loc) Scope.SmallLoc {

@@ -880,6 +880,16 @@ pub const Handle = struct {
         if (triviaGapEdit(old_tree, prefix, old_end, text, new_len, delta)) |from| {
             shift_from = from;
         } else if (tokenContentEdit(old_tree, prefix, old_end, text, delta)) |token| {
+            if (old_tree.tokenTag(token) == .identifier) {
+                if (handle.document_scope.value) |*scope| {
+                    const is_declaration = scope.hasDeclarationName(
+                        old_tree,
+                        token,
+                        handle.analysisAllocator(allocator),
+                    ) catch scopeHasDeclarationName(scope, old_tree, token);
+                    if (is_declaration) return false;
+                }
+            }
             shift_from = token + 1;
             switch (old_tree.tokenTag(token)) {
                 .string_literal, .multiline_string_literal_line => recollect_imports = true,
@@ -954,6 +964,15 @@ pub const Handle = struct {
         return true;
     }
 
+    /// Returns whether `token` is the name token of a scope declaration.
+    /// Renaming a declaration changes the lookup map, so those edits parse.
+    fn scopeHasDeclarationName(scope: *const DocumentScope, tree: *const Ast, token: Ast.TokenIndex) bool {
+        for (0..scope.declarations.len) |index| {
+            if (scope.declarations.get(index).nameToken(tree) == token) return true;
+        }
+        return false;
+    }
+
     /// Returns the first token to shift when the edit stays inside one gap
     /// between tokens, or null when the gap check fails.
     fn triviaGapEdit(
@@ -984,6 +1003,21 @@ pub const Handle = struct {
         return start_gap.right orelse tree.tokens.len - 1;
     }
 
+    /// Returns the token that contains `index` or touches it at an edge.
+    /// At a token boundary `prefer_left` selects the token before the index.
+    fn tokenAt(tree: *const Ast, index: usize, prefer_left: bool) ?Ast.TokenIndex {
+        return switch (offsets.sourceIndexToTokenIndex(tree, index)) {
+            .one => |token| token,
+            .between => |gap| blk: {
+                if (prefer_left and offsets.tokenToLoc(tree, gap.left).end == index) break :blk gap.left;
+                if (tree.tokenStart(gap.right) == index) break :blk gap.right;
+                if (offsets.tokenToLoc(tree, gap.left).end == index) break :blk gap.left;
+                break :blk null;
+            },
+            .none => null,
+        };
+    }
+
     /// Returns the token containing the changed region when the edit only
     /// changes that token's content and keeps its tag, start, and shifted end,
     /// or null when the token stream may have changed.
@@ -994,16 +1028,13 @@ pub const Handle = struct {
         text: [:0]const u8,
         delta: i64,
     ) ?Ast.TokenIndex {
-        const token = switch (offsets.sourceIndexToTokenIndex(tree, prefix)) {
-            .one => |t| t,
-            else => return null,
-        };
-        const end_token = switch (offsets.sourceIndexToTokenIndex(tree, old_end)) {
-            .one => |t| t,
-            else => return null,
-        };
+        // An empty region is an insertion at a token boundary; only extending
+        // the token before it can keep the token start unchanged.
+        const token = tokenAt(tree, prefix, prefix == old_end) orelse return null;
+        const end_token = tokenAt(tree, old_end, true) orelse return null;
         if (token != end_token) return null;
         switch (tree.tokenTag(token)) {
+            .identifier,
             .string_literal,
             .multiline_string_literal_line,
             .char_literal,
@@ -3331,7 +3362,7 @@ test "Handle.refresh reuses the spare analysis arena" {
 
             var first_arena: ?AnalysisArena = null;
             for (0..4) |edit| {
-                const text = try std.fmt.allocPrintSentinel(allocator, "const edit{d} = 0;\n{s}", .{ edit, source }, 0);
+                const text = try std.fmt.allocPrintSentinel(allocator, "{s} edit{d} = 0;\n{s}", .{ if (edit % 2 == 0) "const" else "var", edit, source }, 0);
                 var text_owned_by_handle = false;
                 defer if (!text_owned_by_handle) allocator.free(text);
                 try Handle.refresh(&handle, &old_handle, text, allocator, allocator);
@@ -3556,6 +3587,104 @@ test "trivia-only refresh reuses the tree and document scope" {
         old_handle.deinit(allocator);
         old_live = false;
     }
+}
+
+test "identifier reference edits reuse the tree but declaration edits parse" {
+    const allocator = std.testing.allocator;
+    const source = "const value = 1;\nconst doubled = value + value;\n";
+    const reference_edit = "const value = 1;\nconst doubled = value + valu;\n";
+    const declaration_edit = "const valu = 1;\nconst doubled = value + value;\n";
+
+    const Check = struct {
+        fn treeMatchesParse(handle: *Handle, expected_source: [:0]const u8, alloc: std.mem.Allocator) !void {
+            var fresh = try Ast.parse(alloc, expected_source, .zig);
+            defer fresh.deinit(alloc);
+            try std.testing.expectEqual(fresh.tokens.len, handle.tree.tokens.len);
+            for (fresh.tokens.items(.tag), handle.tree.tokens.items(.tag)) |expected, actual| {
+                try std.testing.expectEqual(expected, actual);
+            }
+            for (fresh.tokens.items(.start), handle.tree.tokens.items(.start)) |expected, actual| {
+                try std.testing.expectEqual(expected, actual);
+            }
+        }
+
+        fn finds(handle: *Handle, name: []const u8) !void {
+            const scope = try handle.getDocumentScope();
+            try std.testing.expect(scope.getScopeDeclaration(.{
+                .scope = .root,
+                .name = name,
+                .kind = .other,
+            }) != .none);
+        }
+    };
+
+    var diagnostics: DiagnosticsCollection = .{ .io = std.testing.io, .allocator = allocator };
+    defer diagnostics.deinit();
+    var environ_map: std.process.Environ.Map = .init(allocator);
+    defer environ_map.deinit();
+    var store: DocumentStore = .{
+        .io = std.testing.io,
+        .allocator = allocator,
+        .config = .{
+            .environ_map = &environ_map,
+            .zig_exe_path = null,
+            .zig_lib_dir = null,
+            .build_runner_path = null,
+            .builtin_path = null,
+            .global_cache_dir = null,
+            .wasi_preopens = {},
+        },
+        .diagnostics_collection = &diagnostics,
+    };
+    defer store.deinit();
+
+    var handle: Handle = .{
+        .uri = try Uri.parse(allocator, "file:///project/main.zig"),
+        .tree = undefined,
+        .file_imports = &.{},
+        .cimports = .empty,
+        .lsp_synced = false,
+        .impl = .{
+            .store = &store,
+            .has_tree_and_source = false,
+        },
+    };
+    defer handle.deinit(allocator);
+    defer handle.uri.deinit(allocator);
+    var old_handle: Handle = .dead;
+    var old_live = false;
+    defer if (old_live) old_handle.deinit(allocator);
+
+    try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, source, 0), allocator, null);
+    old_live = true;
+    const source_tokens = handle.tree.tokens;
+    try Check.finds(&handle, "value");
+
+    // Renaming a reference does not touch declarations, so the tree is reused.
+    try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, reference_edit, 0), allocator, null);
+    old_live = true;
+    try std.testing.expectEqual(source_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+    try Check.treeMatchesParse(&handle, reference_edit, allocator);
+    try Check.finds(&handle, "value");
+    old_handle.deinit(allocator);
+    old_live = false;
+    old_handle = .dead;
+
+    try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, source, 0), allocator, null);
+    old_live = true;
+    try std.testing.expectEqual(source_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+    old_handle.deinit(allocator);
+    old_live = false;
+    old_handle = .dead;
+
+    // Renaming the declaration changes the lookup map, so it parses.
+    try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, declaration_edit, 0), allocator, null);
+    old_live = true;
+    try std.testing.expect(handle.tree.tokens.ptrs[0] != source_tokens.ptrs[0]);
+    try Check.treeMatchesParse(&handle, declaration_edit, allocator);
+    try Check.finds(&handle, "valu");
+    old_handle.deinit(allocator);
+    old_live = false;
 }
 
 test "empty import metadata finalizes without allocations" {

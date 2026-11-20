@@ -3675,4 +3675,7 @@ so edits inside comments no longer pay the parser. A string-literal
 edit on the same file measured 189-192 us (the suffix scan, the token
 shift, and the import recollection), about -96% against the parse. On
 the doc-comment fixture a string edit took about 18 us against about
-310 us for the parse path.
+310 us for the parse path. An identifier-reference edit on the 1 MB
+file measured 342-344 us with the per-edit declaration scan and
+163-166 us after the lazy name-token set (about -52%), against about
+4.8 ms for the parse.
