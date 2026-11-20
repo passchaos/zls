@@ -1464,3 +1464,18 @@ measured: minima 839.7/805.3/814.5/817.8/810.8/803.8 us before and
 724.8 us, about 11% faster; medians 822.0 us and 731.4 us). The doc-free
 benchmark file stayed within noise (about 306-312 us), and the full suite
 stays green (1372/1372 with all analysis and build-runner checks).
+
+## Doc comment collection only for documentation requests
+
+Resolving a function type collected its doc comments eagerly, even though
+semantic tokens and document symbols never display them. The analyser now
+carries a `collect_doc_comments` flag (default on) that those two handlers
+turn off.
+
+Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
+interleaved, 21 rounds per run: minima 1984.8/1993.2/2009.2/2002.5/2047.2/
+2012.5 us before and 1873.5/1863.7/1858.2/1848.2/1871.0/1904.5 us after
+(averages 2008.2 us and 1869.9 us, about 7% faster; medians 2038.1 us and
+1954.6 us). Document symbols on the same file stayed within noise (about
+515 us), the doc-free benchmark file stayed within noise (about 800 us),
+and the full suite stays green.

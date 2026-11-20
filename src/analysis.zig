@@ -107,6 +107,9 @@ collect_callsite_references: bool,
 callsite_reference_depth: u8,
 /// avoid unnecessarily parsing number literals
 resolve_number_literal_values: bool,
+/// Collect doc comments when resolving function types. Requests that never
+/// display documentation (semantic tokens, document symbols) turn this off.
+collect_doc_comments: bool = true,
 /// Evaluate basic comptime expressions instead of preserving only their type.
 evaluate_comptime_values: bool,
 /// Select a known branch while evaluating comptime control flow.
@@ -393,6 +396,7 @@ pub fn init(
         .collect_callsite_references = true,
         .callsite_reference_depth = 0,
         .resolve_number_literal_values = false,
+        .collect_doc_comments = true,
         .evaluate_comptime_values = false,
         .evaluate_comptime_control_flow = false,
         .generic_bindings = null,
@@ -18882,7 +18886,10 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
             const fn_proto = tree.fullFnProto(&buf, node).?;
 
             const container_type = options.container_type orelse try analyser.innermostContainer(handle, tree.tokenStart(fn_proto.ast.fn_token));
-            const doc_comments = try getDocComments(analyser.arena, tree, node);
+            const doc_comments = if (analyser.collect_doc_comments)
+                try getDocComments(analyser.arena, tree, node)
+            else
+                null;
             const name = if (fn_proto.name_token) |t| tree.tokenSlice(t) else null;
 
             var parameters: std.ArrayList(Type.Data.Parameter) = .empty;

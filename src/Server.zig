@@ -1422,6 +1422,8 @@ fn semanticTokensFullHandler(server: *Server, arena: std.mem.Allocator, request:
     // semantic tokens can be quite expensive to compute on large files
     // and disabling callsite references can help with bringing the cost down.
     analyser.collect_callsite_references = false;
+    // Tokens never display documentation.
+    analyser.collect_doc_comments = false;
 
     const result = try semantic_tokens.writeSemanticTokens(
         arena,
@@ -1455,6 +1457,8 @@ fn semanticTokensRangeHandler(server: *Server, arena: std.mem.Allocator, request
     // semantic tokens can be quite expensive to compute on large files
     // and disabling callsite references can help with bringing the cost down.
     analyser.collect_callsite_references = false;
+    // Tokens never display documentation.
+    analyser.collect_doc_comments = false;
 
     return try semantic_tokens.writeSemanticTokens(
         arena,
@@ -1594,6 +1598,8 @@ fn documentSymbolsHandler(server: *Server, arena: std.mem.Allocator, request: ty
     if (store.getCachedDocumentSymbols(cache_key)) |cached| return .{ .document_symbols = cached };
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
+    // Document symbols never display documentation.
+    analyser.collect_doc_comments = false;
     const symbols = try document_symbol.getDocumentSymbols(&analyser, arena, handle, server.offset_encoding);
     store.putCachedDocumentSymbols(cache_key, symbols) catch {};
     return .{ .document_symbols = symbols };
