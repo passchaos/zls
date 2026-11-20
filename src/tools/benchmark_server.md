@@ -3272,3 +3272,18 @@ string-literal names keep the tokenSlice path.
 Post-edit `documentSymbol` on the doc-comment fixture: 419.2 us to
 413.8 us of minimum across four interleaved pairs (about -1.3%, every
 after-run lower). The full suite is green.
+
+## Inlay label and builtin-name micro-optimizations did not measure
+
+Two inlay paths looked promising but stayed inside the noise:
+
+- Reading a builtin call's name through `offsets.tokenToSlice` (symbol
+  scan) instead of `tree.tokenSlice` (which re-tokenizes tokens without
+  a fixed lexeme) on an 800-builtin fixture: 176.6 us before and
+  175.8 us after on four interleaved pairs, mixed order.
+- Bump-allocating hint labels and tooltips in 1 KiB chunks instead of
+  one arena allocation per string: the full 2,402-line range gave
+  697.8 us before and 703.7 us after (medians +0.9%), and the builtin
+  fixture +1.3%. Arena bump allocations are already cheap.
+
+Both reverted.
