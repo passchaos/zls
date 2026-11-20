@@ -774,6 +774,9 @@ pub const Handle = struct {
         defer tracy_zone.end();
 
         const mode: Ast.Mode = if (std.mem.eql(u8, std.Io.Dir.path.extension(handle.uri.raw), ".zon")) .zon else .zig;
+        // Appending only trivia leaves the AST, token stream, imports, and
+        // scope locations unchanged; reuse them instead of reparsing.
+        if (handle.refreshAppendOnly(old_handle, text)) return;
         var new_analysis_arena: AnalysisArena = blk: {
             if (arena_backing_allocator == null) {
                 // Small documents do not use an arena; release a retained one.
@@ -851,6 +854,61 @@ pub const Handle = struct {
         handle.source_hash.value = null;
         old_handle.trigram_store = handle.trigram_store;
         handle.trigram_store = .unset;
+    }
+
+    /// Handles an edit that only appends trivia by reusing the parsed tree and
+    /// the built document scope. Returns false when the source changed
+    /// structurally and the caller must parse it.
+    fn refreshAppendOnly(handle: *Handle, old_handle: *Handle, text: [:0]const u8) bool {
+        if (!handle.impl.has_tree_and_source) return false;
+        const old_tree = &handle.tree;
+        const old_source = old_tree.source;
+        if (text.len < old_source.len) return false;
+        if (!std.mem.eql(u8, text[0..old_source.len], old_source)) return false;
+        if (old_tree.errors.len != 0) return false;
+        if (old_tree.tokens.len == 0) return false;
+
+        // Everything after the old source must tokenize to nothing but EOF;
+        // whitespace and non-doc comments qualify.
+        var tokenizer: std.zig.Tokenizer = .init(text);
+        tokenizer.index = old_source.len;
+        if (tokenizer.next().tag != .eof) return false;
+
+        var new_tree = old_tree.*;
+        new_tree.source = text;
+        new_tree.tokens.items(.start)[new_tree.tokens.len - 1] = @intCast(text.len);
+
+        // The old handle keeps only the retired source buffer; the token,
+        // node, and extra arrays move to the new tree.
+        old_handle.tree = .{
+            .source = old_source,
+            .mode = old_tree.mode,
+            .tokens = .empty,
+            .nodes = .empty,
+            .extra_data = &.{},
+            .errors = &.{},
+        };
+        old_handle.impl.has_tree_and_source = true;
+        old_handle.impl.analysis_arena = handle.impl.analysis_arena.borrow();
+        old_handle.file_imports = &.{};
+        old_handle.cimports = .empty;
+        old_handle.document_scope = .unset;
+        old_handle.document_scope_cached.store(null, .monotonic);
+        old_handle.line_index = handle.line_index;
+        handle.line_index = .{};
+        old_handle.trigram_store = handle.trigram_store;
+        handle.trigram_store = .unset;
+
+        handle.tree = new_tree;
+        handle.source_hash.value = null;
+
+        // The scope borrowed the old source; point it at the new buffer and
+        // extend the root range over the appended trivia.
+        if (handle.document_scope.value) |*scope| {
+            scope.source = text;
+            scope.scopes.items(.loc)[@intFromEnum(DocumentScope.Scope.Index.root)].end = @intCast(text.len);
+        }
+        return true;
     }
 
     fn finalizeImports(
@@ -3095,7 +3153,7 @@ test "Handle.refresh reuses the spare analysis arena" {
 
             var first_arena: ?AnalysisArena = null;
             for (0..4) |edit| {
-                const text = try allocator.dupeSentinel(u8, source, 0);
+                const text = try std.fmt.allocPrintSentinel(allocator, "// edit {d}\n{s}", .{ edit, source }, 0);
                 var text_owned_by_handle = false;
                 defer if (!text_owned_by_handle) allocator.free(text);
                 try Handle.refresh(&handle, &old_handle, text, allocator, allocator);
@@ -3119,7 +3177,7 @@ test "Handle.refresh reuses the spare analysis arena" {
                 }
 
                 // The tree stays readable through the reused arena.
-                try std.testing.expectEqualStrings(source, handle.tree.source);
+                try std.testing.expectEqualStrings(text, handle.tree.source);
 
                 old_handle.deinit(allocator);
                 old_live = false;
@@ -3130,6 +3188,108 @@ test "Handle.refresh reuses the spare analysis arena" {
 
     try Test.run(std.testing.allocator);
     try std.testing.checkAllAllocationFailures(std.testing.allocator, Test.run, .{});
+}
+
+test "append-only refresh reuses the tree and document scope" {
+    const allocator = std.testing.allocator;
+    const source = "const dep = @import(\"other.zig\");\nconst value = 1;\n";
+    const appended = source ++ "// appended\n";
+    const changed = "// header\n" ++ source;
+
+    for ([_]?std.mem.Allocator{ null, allocator }) |arena_backing| {
+        var diagnostics: DiagnosticsCollection = .{ .io = std.testing.io, .allocator = allocator };
+        defer diagnostics.deinit();
+        var environ_map: std.process.Environ.Map = .init(allocator);
+        defer environ_map.deinit();
+        var store: DocumentStore = .{
+            .io = std.testing.io,
+            .allocator = allocator,
+            .config = .{
+                .environ_map = &environ_map,
+                .zig_exe_path = null,
+                .zig_lib_dir = null,
+                .build_runner_path = null,
+                .builtin_path = null,
+                .global_cache_dir = null,
+                .wasi_preopens = {},
+            },
+            .diagnostics_collection = &diagnostics,
+        };
+        defer store.deinit();
+
+        var handle: Handle = .{
+            .uri = try Uri.parse(allocator, "file:///project/main.zig"),
+            .tree = undefined,
+            .file_imports = &.{},
+            .cimports = .empty,
+            .lsp_synced = false,
+            .impl = .{
+                .store = &store,
+                .has_tree_and_source = false,
+            },
+        };
+        defer handle.deinit(allocator);
+        defer handle.uri.deinit(allocator);
+        var old_handle: Handle = .dead;
+        var old_live = false;
+        defer if (old_live) old_handle.deinit(allocator);
+
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, source, 0), allocator, arena_backing);
+        old_live = true;
+        const first_tokens = handle.tree.tokens;
+        const first_nodes = handle.tree.nodes;
+        const first_arena = handle.impl.analysis_arena;
+        const first_scope = try handle.getDocumentScope();
+        try std.testing.expectEqual(@as(usize, 1), handle.file_imports.len);
+        const first_import = handle.file_imports[0].raw;
+        try std.testing.expect(first_scope.getScopeDeclaration(.{
+            .scope = .root,
+            .name = "value",
+            .kind = .other,
+        }) != .none);
+
+        // Appending trivia reuses the token and node arrays, the imports, and
+        // the built scope.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, appended, 0), allocator, arena_backing);
+        try std.testing.expectEqualStrings(appended, handle.tree.source);
+        try std.testing.expectEqual(first_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+        try std.testing.expectEqual(first_nodes.ptrs[0], handle.tree.nodes.ptrs[0]);
+        try std.testing.expectEqual(@as(u32, @intCast(appended.len)), handle.tree.tokens.items(.start)[handle.tree.tokens.len - 1]);
+        try std.testing.expectEqual(@as(usize, 1), handle.file_imports.len);
+        try std.testing.expectEqualStrings(first_import, handle.file_imports[0].raw);
+        if (arena_backing != null) {
+            try std.testing.expect(AnalysisArena.sameStorage(handle.impl.analysis_arena, first_arena));
+        }
+        const appended_scope = try handle.getDocumentScope();
+        try std.testing.expectEqual(@as(usize, @intCast(appended.len)), appended_scope.scopes.items(.loc)[0].end);
+        try std.testing.expect(appended_scope.getScopeDeclaration(.{
+            .scope = .root,
+            .name = "value",
+            .kind = .other,
+        }) != .none);
+
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        // A structural edit parses a new tree and releases the reused buffers.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, changed, 0), allocator, arena_backing);
+        old_live = true;
+        try std.testing.expectEqualStrings(changed, handle.tree.source);
+        try std.testing.expect(handle.tree.tokens.ptrs[0] != first_tokens.ptrs[0]);
+        if (arena_backing != null) {
+            try std.testing.expect(!AnalysisArena.sameStorage(handle.impl.analysis_arena, first_arena));
+        }
+        const changed_scope = try handle.getDocumentScope();
+        try std.testing.expectEqualStrings(changed, changed_scope.source);
+        try std.testing.expect(changed_scope.getScopeDeclaration(.{
+            .scope = .root,
+            .name = "value",
+            .kind = .other,
+        }) != .none);
+        old_handle.deinit(allocator);
+        old_live = false;
+    }
 }
 
 test "empty import metadata finalizes without allocations" {

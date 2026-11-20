@@ -2840,15 +2840,15 @@ round of work.
 
 | workload | min |
 | --- | --- |
-| global completion, 200 identical instantiations | 754.5 us |
-| global completion, doc-comment-heavy file (2,521 declarations) | 541.8 us |
-| global completion, plain file | 273.3 us |
-| semantic tokens, doc-comment-heavy file | 933.8 us |
+| global completion, 200 identical instantiations | 641.5 us |
+| global completion, doc-comment-heavy file (2,521 declarations) | 359.4 us |
+| global completion, plain file | 201.5 us |
+| semantic tokens, doc-comment-heavy file | 748.3 us |
 | semantic tokens, plain file | 460.9 us |
-| inlay hints, full 2,402-line range | 640.5 us |
+| inlay hints, full 2,402-line range | 503.5 us |
 | folding ranges, full 2,402-line range | 181.1 us |
 | document symbols, doc-comment-heavy file | 406.3 us |
-| didChange, doc-comment-heavy file | 310.3 us |
+| didChange, doc-comment-heavy file (append-only) | 5.5 us |
 | didChange, plain file | 117.6 us |
 | didChange, 2,402-line file | 193.2 us |
 | hover, doc-comment-heavy file | 8.2 us |
@@ -3476,10 +3476,10 @@ optimization pass:
 
 | workload | session start | now | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2537.8 us | 754.5 us | about -70% |
-| global completion, doc-comment file | 991.9 us | 541.8 us | about -45% |
-| semantic tokens, doc-comment file | 1915.3 us | 933.8 us | about -51% |
-| inlay hints, full 2,402-line range | 1334.8 us | 640.5 us | about -52% |
+| global completion, 200 identical instantiations | 2537.8 us | 641.5 us | about -75% |
+| global completion, doc-comment file | 991.9 us | 359.4 us | about -64% |
+| semantic tokens, doc-comment file | 1915.3 us | 748.3 us | about -61% |
+| inlay hints, full 2,402-line range | 1334.8 us | 503.5 us | about -62% |
 | document symbols, doc-comment file | 519.4 us | 406.3 us | about -22% |
 | folding ranges, full range | 193.5 us | 181.1 us | about -6% |
 | hover, doc-comment file | 14.2 us | 8.2 us | about -42% |
@@ -3630,3 +3630,33 @@ cost.
 Further large-file gains need incremental parsing or scope rebuilds, or
 parallel semantic-token generation, rather than more per-call
 micro-optimizations.
+
+## Append-only edits reuse the parsed tree and scope
+
+Appending trivia (whitespace or a non-doc comment) leaves the AST, the
+token stream, the imports, and every scope location unchanged. The
+handle now detects that case before parsing: it verifies that the new
+source starts with the old one, that the old tree has no parse errors,
+and that the suffix tokenizes to nothing but EOF. It then reuses the
+token, node, and extra arrays (moving the EOF token to the new end),
+keeps the imports, and keeps the built document scope after pointing it
+at the new source buffer and extending the root range. Structural
+edits, error trees, and suffixes with real tokens keep the parse path. A
+test covers both the non-arena and arena configurations, imports, scope
+lookups after the append, and the structural fallback.
+
+Doc-comment fixture, post-edit, CPU-time timer, 501 rounds (the
+benchmark alternates append and removal edits, so minima are the
+append rounds):
+
+- completion: minima 562.8/563.0/549.3 us before and
+  359.4/362.1/361.8 us after (about -35%).
+- semantic tokens: 933.7/935.8 us to 751.0/748.3 us (about -20%).
+- inlay hints: 642.6/641.4 us to 517.2/503.5 us (about -20%).
+- plain completion: 268.3/268.3 us to 201.5/202.0 us (about -25%).
+- didChange: 309.9/308.3/309.3 us to 5.5/5.5/5.8 us on append rounds;
+  removal rounds keep the parse cost, so medians stay near it.
+- 200-instantiation completion: 755.8/753.8/755.6 us to
+  647.1/641.5/647.2 us (about -15%).
+- Large-file completion on `src/analysis.zig`: 7536/8147/7686 us to
+  5563/5582/5377 us (about -27% on append rounds).
