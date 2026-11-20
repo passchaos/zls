@@ -960,11 +960,15 @@ const static_snippet_items_generic = mergedSnippetItems(true, .generic);
 const static_snippet_items_top_level = mergedSnippetItems(true, .top_level);
 const static_snippet_items_plain = mergedSnippetItems(false, .generic);
 
-fn populateSnippedCompletions(builder: *Builder, kind: SnippetKind) error{OutOfMemory}!void {
-    const static_items: []const types.completion.Item = if (builder.use_snippets) switch (kind) {
+fn staticSnippetItems(use_snippets: bool, kind: SnippetKind) []const types.completion.Item {
+    return if (use_snippets) switch (kind) {
         .generic => static_snippet_items_generic,
         .top_level => static_snippet_items_top_level,
     } else static_snippet_items_plain;
+}
+
+fn populateSnippedCompletions(builder: *Builder, kind: SnippetKind) error{OutOfMemory}!void {
+    const static_items: []const types.completion.Item = staticSnippetItems(builder.use_snippets, kind);
     const first = builder.completions.count();
     try builder.completions.ensureUnusedCapacity(builder.arena, static_items.len);
     if (first <= 16) {
@@ -1235,8 +1239,12 @@ fn completeGlobal(builder: *Builder) Analyser.Error!void {
     var decls: std.ArrayList(Analyser.DeclWithHandle) = .empty;
     try builder.analyser.collectAllSymbolsAtSourceIndex(builder.orig_handle, builder.source_index, &decls);
     // Reserve the item list and label index once instead of growing both
-    // through every declaration.
-    try builder.completions.ensureUnusedCapacity(builder.arena, decls.items.len);
+    // through every declaration. Include the snippet items appended after the
+    // loop so the list never has to copy every declaration to grow.
+    try builder.completions.ensureUnusedCapacity(
+        builder.arena,
+        decls.items.len + staticSnippetItems(builder.use_snippets, .generic).len,
+    );
     for (decls.items) |decl_with_handle| {
         // A placeholder makes malformed initializers syntactically valid.
         // Keep their enclosing variables hidden while filling that hole;

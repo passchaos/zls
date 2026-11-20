@@ -3507,3 +3507,18 @@ minima 580.5/584.5/579.8 us before and 559.5/556.6/559.0 us after
 670.3/672.3 us to 647.0/641.8 us (about -3.7%). The 200-instantiation
 completion stayed neutral, and the full suite passes 1382 of 1382 in
 all three optimize modes.
+
+## Global completion reserves snippet slots up front
+
+`completeGlobal` reserved one item slot per declaration, then
+`populateSnippedCompletions` added the static snippet items and grew
+the list, copying every declaration item into a 50%-larger buffer.
+The initial reservation now includes the static snippet list, so the
+list never reallocates after the declaration loop and the final
+capacity is smaller than the growth result.
+
+Doc-comment completion, CPU-time timer, 501 rounds, interleaved pairs:
+minima 558.1/559.9/558.9/555.9 us before and 555.0/550.4/554.1/552.6 us
+after (about -1%, every after-run lower). Plain completion moved about
+-1.3%, and the 200-instantiation completion stayed neutral. The full
+suite is green.
