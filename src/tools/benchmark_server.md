@@ -1800,3 +1800,19 @@ about 6% faster). Plain semantic tokens moved from 739.1/783.6 us to
 688.9/701.4 us (about 8%). Completion and inlay hints stayed within
 noise, and the full suite is green.
 
+## Semantic token positions skip UTF-16 decoding for ASCII
+
+`addDirect` converted every token's gap and length through
+`indexToPosition`/`locLength`, which decode UTF-8 code points to count
+UTF-16 units. Zig sources are almost always ASCII, where one byte is one
+UTF-16 unit. The builder now checks both spans for non-ASCII bytes and
+derives the delta line/character and the length directly when the client
+uses UTF-16; tokens with non-ASCII bytes keep the general path.
+
+Doc-comment-heavy semantic tokens after a fresh edit, ABBA interleaved,
+51 rounds per run: minima 1582.4/1584.1/1580.3/1579.7 us before and
+1442.5/1452.8/1471.2/1483.0 us after (averages 1581.6 us and 1462.4 us,
+about 7.5% faster). Plain semantic tokens moved from 675.1/685.9 us to
+644.3/643.9 us (about 5.5%). Completion, hover, and inlay hints stayed
+within noise, and the full suite is green.
+

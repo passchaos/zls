@@ -196,8 +196,26 @@ const Builder = struct {
 
         const source = self.handle.tree.source;
         const delta_text = source[self.previous_source_index..loc.start];
-        const delta = offsets.indexToPosition(delta_text, delta_text.len, self.encoding);
-        const length = offsets.locLength(source, loc, self.encoding);
+        const token_text = source[loc.start..loc.end];
+        var delta: offsets.Position = undefined;
+        var length: usize = undefined;
+        if (self.encoding == .@"utf-16" and isAscii(delta_text) and isAscii(token_text)) {
+            // ASCII text maps one byte to one UTF-16 code unit, so the
+            // positions can be derived without decoding every byte.
+            var line: u32 = 0;
+            var line_start: usize = 0;
+            for (delta_text, 0..) |byte, index| {
+                if (byte == '\n') {
+                    line += 1;
+                    line_start = index + 1;
+                }
+            }
+            delta = .{ .line = line, .character = @intCast(delta_text.len - line_start) };
+            length = token_text.len;
+        } else {
+            delta = offsets.indexToPosition(delta_text, delta_text.len, self.encoding);
+            length = offsets.locLength(source, loc, self.encoding);
+        }
 
         // assert that the `@intCast(length)` below is safe
         comptime std.debug.assert(std.zig.max_src_size == std.math.maxInt(u32));
@@ -211,6 +229,13 @@ const Builder = struct {
         });
         self.previous_source_index = loc.start;
         self.source_index = loc.end;
+    }
+
+    fn isAscii(text: []const u8) bool {
+        for (text) |byte| {
+            if (byte >= 0x80) return false;
+        }
+        return true;
     }
 };
 
