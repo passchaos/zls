@@ -503,6 +503,16 @@ pub fn getDocCommentTokenIndex(tree: *const Ast, base_token: Ast.TokenIndex) ?As
     } else idx + 1;
 }
 
+/// Doc comment tokens end at the line break, so the text can be sliced
+/// directly instead of re-tokenizing every comment line to find its end.
+fn docCommentSlice(tree: *const Ast, token: Ast.TokenIndex) []const u8 {
+    const start = tree.tokenStart(token);
+    const source = tree.source;
+    var end = std.mem.findScalarPos(u8, source, start, '\n') orelse source.len;
+    if (end > start and source[end - 1] == '\r') end -= 1;
+    return source[start..end];
+}
+
 pub fn collectDocComments(allocator: std.mem.Allocator, tree: *const Ast, doc_comments: Ast.TokenIndex, container_doc: bool) error{OutOfMemory}![]const u8 {
     // Size the joined text up front so it needs one allocation instead of a
     // line list plus the final string.
@@ -514,7 +524,7 @@ pub fn collectDocComments(allocator: std.mem.Allocator, tree: *const Ast, doc_co
     while (true) : (curr_line_tok += 1) {
         const comm = tree.tokenTag(curr_line_tok);
         if ((container_doc and comm == .container_doc_comment) or (!container_doc and comm == .doc_comment)) {
-            const line = tree.tokenSlice(curr_line_tok)[3..];
+            const line = docCommentSlice(tree, curr_line_tok)[3..];
             if (line.len > 1 and line[0] != ' ') lines_start_with_space = false;
             raw_total += line.len;
             stripped_total += if (line.len > 1 and line[0] == ' ') line.len - 1 else line.len;
@@ -532,7 +542,7 @@ pub fn collectDocComments(allocator: std.mem.Allocator, tree: *const Ast, doc_co
         const comm = tree.tokenTag(curr_line_tok);
         if ((container_doc and comm == .container_doc_comment) or (!container_doc and comm == .doc_comment)) {
             // If all of the lines that aren't empty start with a space, remove the first space
-            var line = tree.tokenSlice(curr_line_tok)[3..];
+            var line = docCommentSlice(tree, curr_line_tok)[3..];
             if (lines_start_with_space and line.len > 1 and line[0] == ' ') line = line[1..];
             if (!first) {
                 buffer[index] = '\n';

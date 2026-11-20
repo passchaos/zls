@@ -1582,3 +1582,21 @@ hover, references, inlay hints, and fresh-edit semantic tokens stayed
 within noise; the doc-comment-heavy completion workload measured about
 2% faster (713.2/722.6 us before and 698.3/698.9 us after). The full suite
 is green.
+
+## Doc comment slices skip re-tokenization
+
+`collectDocComments` sliced every doc comment line twice, once to size
+the joined text and once to copy it. `Ast.tokenSlice` re-runs the
+tokenizer for comment tokens because only token starts are stored, so a
+three-line comment paid six tokenizer runs. Doc comment tokens end at the
+line break, so the text is now sliced directly: a vectorized
+`findScalarPos` locates the `\n` and a preceding `\r` is trimmed, which
+matches the tokenizer's end position including CRLF sources.
+
+Doc-comment-heavy completion, ABBA interleaved, 21 rounds per run:
+minima 712.7/717.8/710.0/718.3 us before and 651.5/658.3/648.8/647.1 us
+with the direct slice (averages 714.7 us and 651.4 us, about 9% faster).
+Scanning for `\n` only instead of any of `\r\n` moved the same workload to
+608.2/605.3/601.8/609.7 us (average 606.2 us, about 15% faster overall).
+Plain and 200-instantiation completion, hover, and fresh-edit semantic
+tokens stayed within noise, and the full suite is green.
