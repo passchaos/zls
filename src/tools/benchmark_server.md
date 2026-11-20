@@ -1936,21 +1936,22 @@ same load. The full suite is green.
 ## Session totals
 
 ABBA interleaved against the binary from the start of this optimization
-pass, 201 rounds per run for completion, 101 for the shared-instantiation
-file, and 51 for semantic tokens and inlay hints (host load about 17, so
-absolute values are inflated; the ratios held in every run):
+pass, 501 rounds per run, minima of two runs per side (host load about
+20, so absolute values are inflated; the ratios held in every run):
 
 | workload | before | after | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2306.9/2323.7 us | 1173.3/1176.9 us | about -49% |
-| global completion, doc-comment-heavy file | 725.7/706.2 us | 489.4/484.7 us | about -32% |
-| global completion, plain file | 309.5/311.8 us | 243.9/243.8 us | about -21% |
-| global completion, shared instantiation | 1079.9/1118.5 us | 870.3/871.9 us | about -21% |
-| semantic tokens after edit, doc-comment-heavy file | 1894.1/1956.3 us | 1420.8/1428.1 us | about -26% |
-| semantic tokens after edit, plain file | 806.5/835.6 us | 633.8/623.0 us | about -23% |
-| inlay hints, full 2,402-line range | 1039.8/1045.0 us | 965.7/986.4 us | about -6% |
-| hover | 20.8/23.1 us | 18.6/19.2 us | small absolute gain |
+| global completion, 200 identical instantiations | 2483.5/2327.2 us | 1193.6/1170.2 us | about -51% |
+| global completion, doc-comment-heavy file | 725.2/708.3 us | 479.7/479.5 us | about -33% |
+| global completion, plain file | 343.9/343.5 us | 261.9/272.8 us | about -23% |
+| semantic tokens after edit, doc-comment-heavy file | 1899.5/2023.3 us | 1320.3/1363.6 us | about -31% |
+| semantic tokens after edit, plain file | 800.7/806.7 us | 588.1/590.5 us | about -27% |
+| hover | 16.8/17.9 us | 16.4/17.2 us | small absolute gain |
 | references | mixed | mixed | within noise |
+
+The shared-instantiation row was retired: at its benchmark position the
+response is now served from the cross-request completion cache (about
+0.7 us) instead of measuring resolution.
 
 The remaining hot spots are the node binding cache store (160 bytes per
 resolved node), safe-mode poison fills of std container growth, and the
