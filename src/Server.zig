@@ -1666,10 +1666,30 @@ fn inlayHintHandler(server: *Server, arena: std.mem.Allocator, request: types.In
     const hover_kind: types.MarkupKind = if (server.client_capabilities.hover_supports_md) .markdown else .plaintext;
     const loc = offsets.rangeToLoc(handle.tree.source, request.range, server.offset_encoding);
 
+    // Hints are recomputed for every viewport range; caching them keyed by the
+    // document version, range, encoding, and markup kind makes scrolling and
+    // repeated requests after one edit cheap.
+    const store = &server.document_store;
+    const source = handle.tree.source;
+    const cache_key: DocumentStore.InlayHintCacheKey = .{
+        .base = .{
+            .uri_hash = document_uri.hash(),
+            .node = 0,
+            .source_ptr = @intFromPtr(source.ptr),
+            .source_len = source.len,
+            .source_hash = handle.getSourceHash(),
+            .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
+                (@as(u64, @intFromEnum(hover_kind)) << 9) |
+                store.getAnalysisGeneration(),
+        },
+        .range = request.range,
+    };
+    if (store.getCachedInlayHints(cache_key)) |cached| return @constCast(cached);
+
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
 
-    return try inlay_hints.writeRangeInlayHint(
+    const hints = try inlay_hints.writeRangeInlayHint(
         arena,
         &server.config_manager.config,
         &analyser,
@@ -1678,6 +1698,8 @@ fn inlayHintHandler(server: *Server, arena: std.mem.Allocator, request: types.In
         hover_kind,
         server.offset_encoding,
     );
+    store.putCachedInlayHints(cache_key, hints) catch {};
+    return hints;
 }
 
 fn codeActionHandler(server: *Server, arena: std.mem.Allocator, request: types.CodeAction.Params) Error!?[]const lsp.types.CodeAction.Result {

@@ -66,6 +66,8 @@ semantic_tokens_cache: std.HashMapUnmanaged(StringListCacheKey, []const u32, Str
 document_symbols_cache: std.HashMapUnmanaged(StringListCacheKey, []const lsp.types.DocumentSymbol, StringListCacheKey.Context, 80) = .empty,
 /// Folding ranges, valid for one analysis generation and encoding.
 folding_ranges_cache: std.HashMapUnmanaged(StringListCacheKey, []const lsp.types.FoldingRange, StringListCacheKey.Context, 80) = .empty,
+/// Inlay hints, valid for one analysis generation, encoding, and range.
+inlay_hints_cache: std.HashMapUnmanaged(InlayHintCacheKey, CachedInlayHints, InlayHintCacheKey.Context, 80) = .empty,
 /// Runtime-safety verdicts for union declarations. The value is optional
 /// because resolution can fail to determine the build mode.
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
@@ -130,9 +132,53 @@ pub const CachedStringList = struct {
     interned: []const analysis.InternedName,
 };
 
+/// Inlay hints depend on the requested range in addition to the document
+/// version and analysis context.
+pub const InlayHintCacheKey = struct {
+    base: StringListCacheKey,
+    range: lsp.types.Range,
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: InlayHintCacheKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, key.base.uri_hash);
+            std.hash.autoHash(&hasher, key.base.node);
+            std.hash.autoHash(&hasher, key.base.source_ptr);
+            std.hash.autoHash(&hasher, key.base.source_len);
+            std.hash.autoHash(&hasher, key.base.source_hash);
+            std.hash.autoHash(&hasher, key.base.extra);
+            std.hash.autoHash(&hasher, key.range.start.line);
+            std.hash.autoHash(&hasher, key.range.start.character);
+            std.hash.autoHash(&hasher, key.range.end.line);
+            std.hash.autoHash(&hasher, key.range.end.character);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: InlayHintCacheKey, b: InlayHintCacheKey) bool {
+            return a.base.uri_hash == b.base.uri_hash and
+                a.base.node == b.base.node and
+                a.base.source_ptr == b.base.source_ptr and
+                a.base.source_len == b.base.source_len and
+                a.base.source_hash == b.base.source_hash and
+                a.base.extra == b.base.extra and
+                a.range.start.line == b.range.start.line and
+                a.range.start.character == b.range.start.character and
+                a.range.end.line == b.range.end.line and
+                a.range.end.character == b.range.end.character;
+        }
+    };
+};
+
 pub const CachedStructAttributes = struct {
     alignments: []const u16,
     comptime_fields: []const bool,
+};
+
+/// Cached inlay hints with their label and tooltip strings packed into one
+/// store-owned block.
+pub const CachedInlayHints = struct {
+    hints: []const lsp.types.InlayHint,
+    strings: []u8,
 };
 
 pub const CachedTupleTypes = struct {
@@ -220,6 +266,12 @@ const semantic_tokens_cache_limit = 4;
 const document_symbols_cache_limit = 4;
 /// Folding ranges are small, so more document versions can be retained.
 const folding_ranges_cache_limit = 16;
+/// Hints are requested per viewport range; a few recent ranges are enough.
+const inlay_hints_cache_limit = 8;
+/// Viewport requests repeat far more often than whole-document requests, and
+/// copying a large result costs more than the recompute saves for them, so
+/// only results up to this size are cached.
+const inlay_hints_cache_max_hints = 512;
 
 pub const Config = struct {
     environ_map: *const std.process.Environ.Map,
@@ -1198,6 +1250,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.document_symbols_cache.deinit(self.allocator);
     self.clearFoldingRangesCacheLocked();
     self.folding_ranges_cache.deinit(self.allocator);
+    self.clearInlayHintsCacheLocked();
+    self.inlay_hints_cache.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -1435,6 +1489,138 @@ fn clearFoldingRangesCacheLocked(self: *DocumentStore) void {
     var it = self.folding_ranges_cache.valueIterator();
     while (it.next()) |value| freeCachedRanges(self.allocator, value.*);
     self.folding_ranges_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedInlayHints(self: *DocumentStore, key: InlayHintCacheKey) ?[]const lsp.types.InlayHint {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return if (self.inlay_hints_cache.get(key)) |cached| cached.hints else null;
+}
+
+/// Cache inlay hints. The store owns a deep copy of `hints`; the label and
+/// tooltip strings are packed into one backing block so the copy cannot fail
+/// halfway through and leave arena pointers in the cache.
+pub fn putCachedInlayHints(self: *DocumentStore, key: InlayHintCacheKey, hints: []const lsp.types.InlayHint) std.mem.Allocator.Error!void {
+    if (hints.len > inlay_hints_cache_max_hints) return;
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.inlay_hints_cache.count() >= inlay_hints_cache_limit)
+        self.clearInlayHintsCacheLocked();
+    const gop = try self.inlay_hints_cache.getOrPut(self.allocator, key);
+
+    // Copy before releasing a previous value for this key so a failed
+    // allocation cannot leave a freed value in the cache.
+    const cached = try copyInlayHints(self.allocator, hints) orelse return;
+    if (gop.found_existing) freeCachedInlayHints(self.allocator, gop.value_ptr.*);
+    gop.value_ptr.* = cached;
+}
+
+/// Copies `hints` into store-owned memory. Returns null when a hint uses a
+/// label form the inlay hint builder never emits, so the result is left
+/// uncached rather than copied with a second code path.
+fn copyInlayHints(allocator: std.mem.Allocator, hints: []const lsp.types.InlayHint) std.mem.Allocator.Error!?CachedInlayHints {
+    var string_bytes: usize = 0;
+    for (hints) |hint| {
+        switch (hint.label) {
+            .string => |text| string_bytes += text.len,
+            .inlay_hint_label_parts => return null,
+        }
+        if (hint.tooltip) |tooltip| switch (tooltip) {
+            .string => |text| string_bytes += text.len,
+            .markup_content => |markup| string_bytes += markup.value.len,
+        };
+    }
+
+    const strings = try analysis.allocUninitialized(u8, allocator, string_bytes);
+    errdefer freeInlayHintStrings(allocator, strings);
+    const copy = try analysis.allocUninitialized(lsp.types.InlayHint, allocator, hints.len);
+    errdefer freeInlayHintsArray(allocator, copy);
+
+    var at: usize = 0;
+    for (hints, copy) |src, *dst| {
+        dst.* = src;
+        const label_len = src.label.string.len;
+        @memcpy(strings[at..][0..label_len], src.label.string);
+        dst.label = .{ .string = strings[at..][0..label_len] };
+        at += label_len;
+        if (src.tooltip) |tooltip| {
+            dst.tooltip = switch (tooltip) {
+                .string => |text| blk: {
+                    @memcpy(strings[at..][0..text.len], text);
+                    const copied = strings[at..][0..text.len];
+                    at += text.len;
+                    break :blk .{ .string = copied };
+                },
+                .markup_content => |markup| blk: {
+                    @memcpy(strings[at..][0..markup.value.len], markup.value);
+                    const copied = strings[at..][0..markup.value.len];
+                    at += markup.value.len;
+                    break :blk .{ .markup_content = .{ .kind = markup.kind, .value = copied } };
+                },
+            };
+        }
+    }
+    std.debug.assert(at == string_bytes);
+    return .{ .hints = copy, .strings = strings };
+}
+
+fn freeInlayHintStrings(allocator: std.mem.Allocator, strings: []u8) void {
+    if (strings.len == 0) return;
+    allocator.rawFree(strings, .of(u8), @returnAddress());
+}
+
+fn freeCachedInlayHints(allocator: std.mem.Allocator, cached: CachedInlayHints) void {
+    freeInlayHintStrings(allocator, cached.strings);
+    freeInlayHintsArray(allocator, @constCast(cached.hints));
+}
+
+fn freeInlayHintsArray(allocator: std.mem.Allocator, hints: []lsp.types.InlayHint) void {
+    if (hints.len == 0) return;
+    allocator.rawFree(
+        std.mem.sliceAsBytes(hints),
+        .fromByteUnits(@alignOf(lsp.types.InlayHint)),
+        @returnAddress(),
+    );
+}
+
+fn clearInlayHintsCacheLocked(self: *DocumentStore) void {
+    var it = self.inlay_hints_cache.valueIterator();
+    while (it.next()) |value| freeCachedInlayHints(self.allocator, value.*);
+    self.inlay_hints_cache.clearRetainingCapacity();
+}
+
+test "cached inlay hints deep-copy labels and tooltips" {
+    const allocator = std.testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    const arena_allocator = arena.allocator();
+
+    const label = try arena_allocator.dupe(u8, ": usize");
+    const tooltip_text = try arena_allocator.dupe(u8, "```zig\nnoalias T\n```");
+    const hints = try arena_allocator.alloc(lsp.types.InlayHint, 2);
+    hints[0] = .{
+        .position = .{ .line = 1, .character = 2 },
+        .label = .{ .string = label },
+        .kind = .Type,
+    };
+    hints[1] = .{
+        .position = .{ .line = 3, .character = 4 },
+        .label = .{ .string = label },
+        .kind = .Parameter,
+        .tooltip = .{ .markup_content = .{ .kind = .markdown, .value = tooltip_text } },
+    };
+
+    const cached = (try copyInlayHints(allocator, hints)).?;
+    // Releasing the arena before inspecting the copy proves that no cached
+    // pointer borrows the request arena.
+    arena.deinit();
+    defer freeCachedInlayHints(allocator, cached);
+
+    try std.testing.expectEqual(@as(usize, 2), cached.hints.len);
+    try std.testing.expectEqualStrings(": usize", cached.hints[0].label.string);
+    try std.testing.expectEqualStrings(": usize", cached.hints[1].label.string);
+    try std.testing.expectEqualStrings("```zig\nnoalias T\n```", cached.hints[1].tooltip.?.markup_content.value);
+    try std.testing.expectEqual(lsp.types.InlayHint.Kind.Type, cached.hints[0].kind.?);
+    try std.testing.expectEqual(@as(u32, 3), cached.hints[1].position.line);
 }
 
 pub fn getCachedDocumentSymbols(self: *DocumentStore, key: StringListCacheKey) ?[]const lsp.types.DocumentSymbol {
