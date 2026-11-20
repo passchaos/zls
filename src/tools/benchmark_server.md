@@ -3580,3 +3580,30 @@ Four candidates measured worse and were reverted:
 - A fast path in `resolveBindingPtrOfNodeInternal` for calls without
   generic bindings or a container overlay made semantic tokens about 1%
   slower; the prologue branches were already cheap.
+
+## Node ancestry descends by binary search instead of walking siblings
+
+`ast.nodesOverlappingIndex` walked from the root and computed a
+location for every preceding sibling until it found the branch
+containing the cursor. On a large file the root has thousands of
+declarations, so each call was linear in the number of declarations
+before the cursor, and type resolution calls it repeatedly.
+
+Valid trees now descend directly: root, container, and block children
+come from sorted slices and binary-search by source range; other nodes
+have few children and are scanned in order. Trees with parse errors
+keep the sequential walker because error recovery can leave children
+out of order. A unit test compares the two implementations for every
+byte of a source containing containers, blocks, loops, and
+expressions.
+
+Measured on zls's own `src/analysis.zig` (about 1 MB), post-edit,
+CPU-time timer:
+
+- semantic tokens: minima 126.8/126.8/128.2 ms before and
+  52.1/52.3/52.9 ms after (about -59%).
+- completion inside a function body: minima 8029/8036/8366 us before
+  and 7598/7393/7533 us after (about -8%).
+
+The synthetic fixtures stayed within noise. All three optimize modes
+pass 1384 of 1384 tests.

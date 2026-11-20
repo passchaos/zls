@@ -1608,6 +1608,27 @@ pub const Walker = struct {
 pub fn nodesOverlappingIndex(allocator: std.mem.Allocator, tree: *const Ast, index: usize) error{OutOfMemory}![]Ast.Node.Index {
     std.debug.assert(index <= tree.source.len);
 
+    // Error recovery can leave children out of source order, so malformed
+    // trees keep the sequential walk. Valid trees are sorted and
+    // non-overlapping, which lets each level binary-search its children
+    // instead of visiting every preceding sibling.
+    if (tree.errors.len != 0) return nodesOverlappingIndexWalk(allocator, tree, index);
+
+    var nodes: std.ArrayList(Ast.Node.Index) = .empty;
+    defer nodes.deinit(allocator);
+
+    var node: Ast.Node.Index = .root;
+    while (containingChild(tree, node, index)) |child| {
+        try nodes.append(allocator, child);
+        node = child;
+    }
+
+    std.mem.reverse(Ast.Node.Index, nodes.items);
+    try nodes.append(allocator, .root);
+    return try nodes.toOwnedSlice(allocator);
+}
+
+fn nodesOverlappingIndexWalk(allocator: std.mem.Allocator, tree: *const Ast, index: usize) error{OutOfMemory}![]Ast.Node.Index {
     var nodes: std.ArrayList(Ast.Node.Index) = .empty;
     defer nodes.deinit(allocator);
 
@@ -1626,6 +1647,93 @@ pub fn nodesOverlappingIndex(allocator: std.mem.Allocator, tree: *const Ast, ind
     std.mem.reverse(Ast.Node.Index, nodes.items);
     try nodes.append(allocator, .root);
     return try nodes.toOwnedSlice(allocator);
+}
+
+/// Finds the child of `node` whose source range contains `index`, if any.
+/// Container, block, and root children come from slices that are sorted by
+/// source position, so those levels binary-search; other nodes have few
+/// children and are scanned in order.
+fn containingChild(tree: *const Ast, node: Ast.Node.Index, index: usize) ?Ast.Node.Index {    var buffer: [2]Ast.Node.Index = undefined;
+    const children: ?[]const Ast.Node.Index = switch (tree.nodeTag(node)) {
+        .root => tree.rootDecls(),
+        .container_decl,
+        .container_decl_trailing,
+        .container_decl_two,
+        .container_decl_two_trailing,
+        .container_decl_arg,
+        .container_decl_arg_trailing,
+        .tagged_union,
+        .tagged_union_trailing,
+        .tagged_union_enum_tag,
+        .tagged_union_enum_tag_trailing,
+        .tagged_union_two,
+        .tagged_union_two_trailing,
+        => tree.fullContainerDecl(&buffer, node).?.ast.members,
+        .block,
+        .block_semicolon,
+        .block_two,
+        .block_two_semicolon,
+        => tree.blockStatements(&buffer, node),
+        else => null,
+    };
+    if (children) |list| {
+        var low: usize = 0;
+        var high: usize = list.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            const loc = offsets.nodeToLoc(tree, list[middle]);
+            if (index < loc.start) {
+                high = middle;
+            } else if (index > loc.end) {
+                low = middle + 1;
+            } else {
+                return list[middle];
+            }
+        }
+        return null;
+    }
+    var it: Iterator = .init(tree, node);
+    while (it.next(tree)) |child| {
+        const loc = offsets.nodeToLoc(tree, child);
+        if (loc.start > index) return null;
+        if (index <= loc.end) return child;
+    }
+    return null;
+}
+
+test "binary node descent matches the sequential walk" {
+    const allocator = std.testing.allocator;
+    const source =
+        \\const std = @import("std");
+        \\const Item = struct {
+        \\    a: usize,
+        \\    b: ?*const Item = null,
+        \\};
+        \\fn foo(x: usize) usize {
+        \\    if (x > 0) {
+        \\        return x + 1;
+        \\    }
+        \\    while (x > 1) : (x -= 1) {
+        \\        x *= 2;
+        \\    }
+        \\    return x;
+        \\}
+        \\const value = foo((Item{ .a = 1, .b = null }).a);
+    ;
+    var tree = try Ast.parse(allocator, source, .zig);
+    defer tree.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 0), tree.errors.len);
+
+    for (0..source.len + 1) |index| {
+        const fast = try nodesOverlappingIndex(allocator, &tree, index);
+        defer allocator.free(fast);
+        const slow = try nodesOverlappingIndexWalk(allocator, &tree, index);
+        defer allocator.free(slow);
+        try std.testing.expectEqual(slow.len, fast.len);
+        for (slow, fast) |slow_node, fast_node| {
+            try std.testing.expectEqual(slow_node, fast_node);
+        }
+    }
 }
 
 /// returns a list of nodes that overlap with the given source code index.
