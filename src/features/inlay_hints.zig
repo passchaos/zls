@@ -172,8 +172,8 @@ const Builder = struct {
             const prefix = if (tooltip_noalias) "noalias " else if (tooltip_comptime) "comptime " else "";
 
             const text = switch (self.hover_kind) {
-                .markdown => try std.fmt.allocPrint(self.arena, "```zig\n{s}{s}\n```", .{ prefix, tooltip_text }),
-                .plaintext, .unknown_value => try std.fmt.allocPrint(self.arena, "{s}{s}", .{ prefix, tooltip_text }),
+                .markdown => try std.mem.concat(self.arena, u8, &.{ "```zig\n", prefix, tooltip_text, "\n```" }),
+                .plaintext, .unknown_value => try std.mem.concat(self.arena, u8, &.{ prefix, tooltip_text }),
             };
 
             break :tooltip .{
@@ -187,7 +187,7 @@ const Builder = struct {
                 offsets.tokenToLoc(&self.handle.tree, token_index - 1).end
             else
                 self.handle.tree.tokenStart(token_index),
-            .label = try std.fmt.allocPrint(self.arena, "{s}:", .{label}),
+            .label = try std.mem.concat(self.arena, u8, &.{ label, ":" }),
             .kind = .Parameter,
             .tooltip = tooltip,
         });
@@ -481,7 +481,7 @@ fn appendTypeHintString(builder: *Builder, type_token_index: Ast.TokenIndex, hin
 
     try builder.hints.append(builder.arena, .{
         .index = offsets.tokenToLoc(&builder.handle.tree, type_token_index).end,
-        .label = try std.fmt.allocPrint(builder.arena, ": {s}", .{hint}),
+        .label = try std.mem.concat(builder.arena, u8, &.{ ": ", hint }),
         .tooltip = null,
         .kind = .Type,
     });

@@ -2216,3 +2216,14 @@ moved from 1019.2/1031.5 us to 952.8/1014.8 us. Against the binary from
 the start of this optimization pass the post-edit range moved from
 1343.7/1354.8 us to 1185.8/1201.6 us (about 12%). The full suite is
 green.
+
+## Inlay hint labels are concatenated, not formatted
+
+Each hint built its label and tooltip through `std.fmt.allocPrint`, whose
+format machinery costs more than the few-byte copies involved. The four
+sites now use `std.mem.concat` with literal prefixes and suffixes.
+
+`inlayHint` over the full 2,402-line range after an edit, ABBA
+interleaved, 501 rounds per run: minima 1142.9/1147.3 us before and
+1133.3/1127.6 us after (about 1.3%); the plain 966-line file moved from
+340.0/340.3 us to 334.8/339.5 us. The full suite is green.
