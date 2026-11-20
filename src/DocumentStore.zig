@@ -443,6 +443,9 @@ pub const Handle = struct {
         lock: std.Io.Mutex = .init,
         has_tree_and_source: bool,
         analysis_arena: AnalysisArena = .none,
+        /// The previous version's arena, kept so the next edit can reuse its
+        /// backing chunks instead of re-faulting new pages.
+        spare_analysis_arena: AnalysisArena = .none,
 
         associated_build_file: AssociatedBuildFile.State = .init,
         associated_compilation_units: GetAssociatedCompilationUnitsResult = .unresolved,
@@ -771,7 +774,20 @@ pub const Handle = struct {
         defer tracy_zone.end();
 
         const mode: Ast.Mode = if (std.mem.eql(u8, std.Io.Dir.path.extension(handle.uri.raw), ".zon")) .zon else .zig;
-        var new_analysis_arena: AnalysisArena = try .init(allocator, arena_backing_allocator);
+        var new_analysis_arena: AnalysisArena = blk: {
+            if (arena_backing_allocator == null) {
+                // Small documents do not use an arena; release a retained one.
+                handle.impl.spare_analysis_arena.deinit(allocator);
+                break :blk .none;
+            }
+            if (handle.impl.spare_analysis_arena.isActive()) {
+                const spare = handle.impl.spare_analysis_arena;
+                handle.impl.spare_analysis_arena = .none;
+                spare.reset();
+                break :blk spare;
+            }
+            break :blk try .init(allocator, arena_backing_allocator);
+        };
         errdefer new_analysis_arena.deinit(allocator);
         const tree_allocator = new_analysis_arena.allocator(allocator);
         var new_tree = try parseTree(tree_allocator, text, mode, !new_analysis_arena.isActive());
@@ -811,7 +827,9 @@ pub const Handle = struct {
         if (handle.impl.has_tree_and_source) {
             old_handle.tree = handle.tree;
             old_handle.impl.has_tree_and_source = true;
-            old_handle.impl.analysis_arena = handle.impl.analysis_arena;
+            // Non-owning: the chunks become the next edit's spare arena, but
+            // the retired tree must not be deinitialized inside them.
+            old_handle.impl.analysis_arena = handle.impl.analysis_arena.borrow();
         }
         old_handle.cimports = handle.cimports;
 
@@ -820,6 +838,9 @@ pub const Handle = struct {
         handle.file_imports = file_imports;
         handle.cimports = new_cimports;
         handle.impl.has_tree_and_source = true;
+        if (handle.impl.analysis_arena.isActive() and handle.impl.analysis_arena.owned) {
+            handle.impl.spare_analysis_arena = handle.impl.analysis_arena;
+        }
         handle.impl.analysis_arena = new_analysis_arena;
 
         old_handle.document_scope = handle.document_scope;
@@ -1023,6 +1044,7 @@ pub const Handle = struct {
             if (!arena_owns_analysis) self.tree.deinit(analysis_allocator);
         }
         self.impl.analysis_arena.deinit(allocator);
+        self.impl.spare_analysis_arena.deinit(allocator);
         for (self.file_imports) |uri| uri.deinit(allocator);
         allocator.free(self.file_imports);
 
@@ -3020,6 +3042,70 @@ test "file imports and cimports are finalized to exact capacity" {
             try std.testing.expectEqualSlices(u8, &@as(CImportHash, @splat(2)), &cimports.items(.hash)[1]);
             try std.testing.expectEqualStrings("#include <one.h>", cimports.items(.source)[0]);
             try std.testing.expectEqualStrings("#include <two.h>", cimports.items(.source)[1]);
+        }
+    };
+
+    try Test.run(std.testing.allocator);
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Test.run, .{});
+}
+
+test "Handle.refresh reuses the spare analysis arena" {
+    const source = "const value = 1;\n";
+
+    const Test = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            const uri = try Uri.parse(allocator, "file:///project/main.zig");
+            defer uri.deinit(allocator);
+
+            var handle: Handle = .{
+                .uri = uri,
+                .tree = undefined,
+                .file_imports = &.{},
+                .cimports = .empty,
+                .lsp_synced = false,
+                .impl = .{
+                    .store = undefined,
+                    .has_tree_and_source = false,
+                },
+            };
+            defer handle.deinit(allocator);
+
+            var old_handle: Handle = .dead;
+            var old_live = false;
+            defer if (old_live) old_handle.deinit(allocator);
+
+            var first_arena: ?AnalysisArena = null;
+            for (0..4) |edit| {
+                const text = try allocator.dupeSentinel(u8, source, 0);
+                var text_owned_by_handle = false;
+                defer if (!text_owned_by_handle) allocator.free(text);
+                try Handle.refresh(&handle, &old_handle, text, allocator, allocator);
+                text_owned_by_handle = true;
+                old_live = true;
+                try std.testing.expect(handle.impl.analysis_arena.isActive());
+
+                if (edit == 0) {
+                    first_arena = handle.impl.analysis_arena;
+                    try std.testing.expect(!handle.impl.spare_analysis_arena.isActive());
+                } else if (edit == 1) {
+                    // The first arena is retired into the spare.
+                    try std.testing.expect(!AnalysisArena.sameStorage(handle.impl.analysis_arena, first_arena.?));
+                    try std.testing.expect(AnalysisArena.sameStorage(handle.impl.spare_analysis_arena, first_arena.?));
+                } else {
+                    // From here the two arenas alternate between the current
+                    // tree and the spare.
+                    const current_is_first = AnalysisArena.sameStorage(handle.impl.analysis_arena, first_arena.?);
+                    const spare_is_first = AnalysisArena.sameStorage(handle.impl.spare_analysis_arena, first_arena.?);
+                    try std.testing.expect(current_is_first != spare_is_first);
+                }
+
+                // The tree stays readable through the reused arena.
+                try std.testing.expectEqualStrings(source, handle.tree.source);
+
+                old_handle.deinit(allocator);
+                old_live = false;
+                old_handle = .dead;
+            }
         }
     };
 
