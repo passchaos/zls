@@ -17350,6 +17350,14 @@ const NodeBindingCache = struct {
         return &cache.chunks.items[index >> chunk_bits][index & chunk_mask];
     }
 
+    /// Allocates one value without the safe-mode poison fill. Every slot is
+    /// written before it can be read, and pages are zeroed explicitly.
+    fn createUnpoisoned(comptime T: type, allocator: std.mem.Allocator) error{OutOfMemory}!*T {
+        const bytes = allocator.rawAlloc(@sizeOf(T), .fromByteUnits(@alignOf(T)), @returnAddress()) orelse
+            return error.OutOfMemory;
+        return @ptrCast(@alignCast(bytes));
+    }
+
     fn lookup(cache: *NodeBindingCache, key: u64) ?usize {
         const page_key = key >> page_bits;
         var page: *[page_len]u32 = undefined;
@@ -17372,7 +17380,7 @@ const NodeBindingCache = struct {
         } else {
             const gop = try cache.pages.getOrPut(allocator, page_key);
             if (!gop.found_existing) {
-                const new_page = try allocator.create([page_len]u32);
+                const new_page = try createUnpoisoned([page_len]u32, allocator);
                 @memset(new_page, 0);
                 gop.value_ptr.* = new_page;
             }
@@ -17384,7 +17392,7 @@ const NodeBindingCache = struct {
         if (slot.* != 0) return slot.* - 1;
         const index = cache.count;
         if (index & chunk_mask == 0) {
-            try cache.chunks.append(allocator, try allocator.create([chunk_len]?Binding));
+            try cache.chunks.append(allocator, try createUnpoisoned([chunk_len]?Binding, allocator));
         }
         cache.count = index + 1;
         cache.value(index).* = null;

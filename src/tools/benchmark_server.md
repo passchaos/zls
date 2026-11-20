@@ -1739,3 +1739,32 @@ after (about 0.5%, every run lower). The gain is small but the fast path
 is one pointer comparison instead of a URI hash and map lookup. The full
 suite is green.
 
+## Node binding caches skip the safe-mode poison fill
+
+In ReleaseSafe, `Allocator.alloc` fills every allocation with `undefined`
+(0xAA) so reads of uninitialized memory are caught. The node binding
+cache allocates fixed chunks of 16 `?Binding` values (160 bytes each) and
+one 128-slot page per touched node range; a 200-instantiation request
+creates about 253 chunks and 93 pages, so roughly 700 KB of poison fill
+per request even though every slot is written before it can be read.
+
+Chunks and pages are now allocated through `rawAlloc` and released with
+`destroy` (the matching `rawFree` pair), which skips the fill; pages are
+still zeroed explicitly. A debugger trace of `memset` calls with frame
+pointers showed the fill was the dominant allocation cost: the benchmark
+profiles attributed 20-30% of request time to `memset` before this
+change.
+
+200-instantiation file, ABBA interleaved, 101 rounds per run: minima
+1596.3/1672.7/1649.2/1595.6 us before and 1399.7/1495.9/1500.6/1402.8 us
+after (about 11% faster; the host was under load 12-14, but every run
+improved). Plain completion moved from 334.0/319.9 us to 279.5/288.8 us,
+doc-comment-heavy completion from 604.7/599.5 us to 513.6/513.7 us, and
+the shared-instantiation file from 1034.8/1045.1 us to 917.5/935.3 us.
+Hover, fresh-edit semantic tokens, and inlay hints stayed within noise or
+improved slightly. The full suite is green.
+
+Unpoisoning `allocType` as well was measured separately and stayed within
+noise under the same load, so only the cache allocations keep the raw
+path.
+
