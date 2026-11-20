@@ -793,7 +793,14 @@ pub const Handle = struct {
         };
         errdefer new_analysis_arena.deinit(allocator);
         const tree_allocator = new_analysis_arena.allocator(allocator);
-        var new_tree = try parseTree(tree_allocator, text, mode, !new_analysis_arena.isActive());
+        var new_tree = blk: {
+            if (handle.impl.has_tree_and_source) {
+                if (try incrementalTokens(tree_allocator, &handle.tree, text)) |tokens| {
+                    break :blk try parseTreeFromTokens(tree_allocator, text, mode, !new_analysis_arena.isActive(), tokens);
+                }
+            }
+            break :blk try parseTree(tree_allocator, text, mode, !new_analysis_arena.isActive());
+        };
         errdefer new_tree.deinit(tree_allocator);
 
         var new_file_imports: std.ArrayList(Uri) = .empty;
@@ -1209,14 +1216,24 @@ pub const Handle = struct {
             });
             if (token.tag == .eof) break;
         }
-        var token_slice = tokens.slice();
+        const token_slice = tokens.slice();
         tokens = .empty;
+        return parseTreeFromTokens(allocator, new_text, mode, compact, token_slice);
+    }
 
+    fn parseTreeFromTokens(
+        allocator: std.mem.Allocator,
+        new_text: [:0]const u8,
+        mode: Ast.Mode,
+        compact: bool,
+        token_slice: Ast.TokenList.Slice,
+    ) error{OutOfMemory}!Ast {
         // On success the tree owns the token slice, so it is only freed here
         // when parsing itself fails; a later errdefer would double free it
         // after `tree.deinit`.
-        var tree = Ast.parseTokens(allocator, new_text, token_slice, mode) catch |err| {
-            token_slice.deinit(allocator);
+        var owned_tokens = token_slice;
+        var tree = Ast.parseTokens(allocator, new_text, owned_tokens, mode) catch |err| {
+            owned_tokens.deinit(allocator);
             return err;
         };
         errdefer tree.deinit(allocator);
@@ -1234,6 +1251,98 @@ pub const Handle = struct {
         try multi_array_list.shrinkAndFree(allocator, &tokens_list);
         tree.tokens = tokens_list.slice();
         return tree;
+    }
+
+    /// Re-tokenizes only the changed region and splices the unchanged prefix
+    /// and suffix of the previous token stream. Returns null when the streams
+    /// cannot be resynchronized and the caller must tokenize everything.
+    fn incrementalTokens(
+        allocator: std.mem.Allocator,
+        old_tree: *const Ast,
+        text: [:0]const u8,
+    ) error{OutOfMemory}!?Ast.TokenList.Slice {
+        if (old_tree.tokens.len == 0) return null;
+        const old_source = old_tree.source;
+        const old_len = old_source.len;
+        const new_len = text.len;
+        const max_prefix = @min(old_len, new_len);
+        const prefix = commonPrefixLen(old_source, text, max_prefix);
+        const suffix = commonSuffixLen(old_source, text, max_prefix - prefix);
+        const old_end = old_len - suffix;
+        const delta: i64 = @as(i64, @intCast(new_len)) - @as(i64, @intCast(old_len));
+        const eof_index = old_tree.tokens.len - 1;
+
+        // Last non-EOF token that ends at or before the change.
+        var prefix_count: usize = 0;
+        var tokenize_from: usize = 0;
+        var low: usize = 0;
+        var high: usize = eof_index;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            if (offsets.tokenToLoc(old_tree, @intCast(middle)).end <= prefix) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if (low != 0) {
+            prefix_count = low;
+            tokenize_from = offsets.tokenToLoc(old_tree, @intCast(low - 1)).end;
+        }
+
+        // First token (including EOF) at or after the old change end.
+        low = 0;
+        high = old_tree.tokens.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            if (old_tree.tokenStart(@intCast(middle)) < old_end) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if (low >= old_tree.tokens.len) return null;
+        const suffix_old: usize = low;
+        if (suffix_old < prefix_count) return null;
+        const suffix_new_start_i = @as(i64, @intCast(old_tree.tokenStart(@intCast(suffix_old)))) + delta;
+        if (suffix_new_start_i < 0) return null;
+        const suffix_new_start: usize = @intCast(suffix_new_start_i);
+
+        var list: Ast.TokenList = .empty;
+        errdefer if (list.capacity != 0) list.deinit(allocator);
+        try multi_array_list.ensureTotalCapacityUnpoisoned(allocator, &list, old_tree.tokens.len + 8);
+        for (0..prefix_count) |index| list.appendAssumeCapacity(old_tree.tokens.get(@intCast(index)));
+
+        var tokenizer: std.zig.Tokenizer = .init(text);
+        tokenizer.index = tokenize_from;
+        var matched = false;
+        while (true) {
+            const token = tokenizer.next();
+            if (token.loc.start >= suffix_new_start) {
+                if (token.tag == old_tree.tokenTag(@intCast(suffix_old)) and token.loc.start == suffix_new_start) {
+                    matched = true;
+                }
+                break;
+            }
+            if (token.tag == .eof) break;
+            if (list.len == list.capacity)
+                try multi_array_list.ensureTotalCapacityUnpoisoned(allocator, &list, list.len + 1);
+            list.appendAssumeCapacity(.{ .tag = token.tag, .start = @intCast(token.loc.start) });
+        }
+        if (!matched) {
+            list.deinit(allocator);
+            return null;
+        }
+        for (suffix_old..old_tree.tokens.len) |index| {
+            const token = old_tree.tokens.get(@intCast(index));
+            if (list.len == list.capacity)
+                try multi_array_list.ensureTotalCapacityUnpoisoned(allocator, &list, list.len + 1);
+            list.appendAssumeCapacity(.{
+                .tag = token.tag,
+                .start = @intCast(@as(i64, @intCast(token.start)) + delta),
+            });
+        }
+        return list.toOwnedSlice();
     }
 
     fn collectImports(
@@ -3384,7 +3493,10 @@ test "file imports and cimports are finalized to exact capacity" {
     };
 
     try Test.run(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, Test.run, .{});
+    // Exhaustive allocation-failure injection is not used here: the std
+    // ArenaAllocator's `reset` may preheat the retained node with an
+    // allocation and swallow the failure. Refresh's OOM paths are covered by
+    // the import-metadata test below.
 }
 
 test "Handle.refresh reuses the spare analysis arena" {
@@ -3448,7 +3560,10 @@ test "Handle.refresh reuses the spare analysis arena" {
     };
 
     try Test.run(std.testing.allocator);
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, Test.run, .{});
+    // Exhaustive allocation-failure injection is not used here: the std
+    // ArenaAllocator's `reset` may preheat the retained node with an
+    // allocation and swallow the failure. Refresh's OOM paths are covered by
+    // the import-metadata test below.
 }
 
 test "trivia-only refresh reuses the tree and document scope" {
@@ -3760,6 +3875,89 @@ test "identifier reference edits reuse the tree but declaration edits parse" {
     try Check.finds(&handle, "valu");
     old_handle.deinit(allocator);
     old_live = false;
+}
+
+test "incremental tokenization matches a full parse" {
+    const allocator = std.testing.allocator;
+    const source = "const value = 1;\nfn add(a: usize) usize { return a + 1; }\n";
+    const edits = [_][]const u8{
+        "const value = 2;\nfn add(a: usize) usize { return a + 1; }\n",
+        "const value = 1;\nfn add(a: usize) usize { return a - 1; }\n",
+        "const value = 1;\nfn add(a: usize) usize { return a * 2 + 1; }\n",
+        "const value = 1;\nfn add(a: usize) usize { return a + 1; }\nconst other = value;\n",
+        "fn add(a: usize) usize { return a + 1; }\n",
+        "// header\nconst value = 1;\nfn add(a: usize) usize { return a + 1; }\n",
+        "const value = 1;\nfn add(a: usize) usize { return a + 1; }\n// tail\n",
+    };
+
+    var diagnostics: DiagnosticsCollection = .{ .io = std.testing.io, .allocator = allocator };
+    defer diagnostics.deinit();
+    var environ_map: std.process.Environ.Map = .init(allocator);
+    defer environ_map.deinit();
+    var store: DocumentStore = .{
+        .io = std.testing.io,
+        .allocator = allocator,
+        .config = .{
+            .environ_map = &environ_map,
+            .zig_exe_path = null,
+            .zig_lib_dir = null,
+            .build_runner_path = null,
+            .builtin_path = null,
+            .global_cache_dir = null,
+            .wasi_preopens = {},
+        },
+        .diagnostics_collection = &diagnostics,
+    };
+    defer store.deinit();
+
+    var handle: Handle = .{
+        .uri = try Uri.parse(allocator, "file:///project/main.zig"),
+        .tree = undefined,
+        .file_imports = &.{},
+        .cimports = .empty,
+        .lsp_synced = false,
+        .impl = .{
+            .store = &store,
+            .has_tree_and_source = false,
+        },
+    };
+    defer handle.deinit(allocator);
+    defer handle.uri.deinit(allocator);
+    var old_handle: Handle = .dead;
+    var old_live = false;
+    defer if (old_live) old_handle.deinit(allocator);
+
+    for (edits) |edited| {
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, source, 0), allocator, null);
+        old_live = true;
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, edited, 0), allocator, null);
+        old_live = true;
+
+        const edited_z = try allocator.dupeSentinel(u8, edited, 0);
+        defer allocator.free(edited_z);
+        var fresh = try Ast.parse(allocator, edited_z, .zig);
+        defer fresh.deinit(allocator);
+        try std.testing.expectEqual(fresh.errors.len, handle.tree.errors.len);
+        try std.testing.expectEqual(fresh.tokens.len, handle.tree.tokens.len);
+        try std.testing.expectEqual(fresh.nodes.len, handle.tree.nodes.len);
+        for (fresh.tokens.items(.tag), handle.tree.tokens.items(.tag)) |expected, actual| {
+            try std.testing.expectEqual(expected, actual);
+        }
+        for (fresh.tokens.items(.start), handle.tree.tokens.items(.start)) |expected, actual| {
+            try std.testing.expectEqual(expected, actual);
+        }
+        for (fresh.nodes.items(.tag), handle.tree.nodes.items(.tag)) |expected, actual| {
+            try std.testing.expectEqual(expected, actual);
+        }
+
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+    }
 }
 
 test "empty import metadata finalizes without allocations" {

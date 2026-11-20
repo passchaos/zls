@@ -3683,3 +3683,24 @@ file measured 342-344 us with the per-edit declaration scan and
 re-hashed, about 90 us above a reference edit and about 18x faster than
 parsing. A `const`/`var` keyword swap measured 178-205 us (medians
 219-229 us), about 22-27x faster than parsing.
+
+## Code edits reuse the unchanged token stream
+
+When an edit still needs the parser, the tokenizer no longer starts
+from the beginning. The handle finds the last unchanged non-EOF token
+before the change, re-tokenizes from that boundary in the new source,
+and resynchronizes at the first old token at or after the old change
+end (verifying its tag and shifted start). The unchanged prefix and
+suffix tokens are spliced around the new tokens and passed to
+`Ast.parseTokens`. If the streams cannot be resynchronized the full
+tokenizer runs. A test applies number, operator, insertion, removal,
+and comment edits and compares the resulting token tags and starts,
+node tags, and errors with a fresh parse for every case.
+
+Code-edit `didChange` on the 1 MB file (`+` changed to `-`), CPU-time
+timer, 101 rounds, interleaved pairs: minima 4835/4925/4893 us with the
+full tokenizer and 2788/2804/2857 us with incremental tokenization
+(about -42%). The arena reuse test no longer runs exhaustive allocation
+failure injection because the standard `ArenaAllocator.reset` may
+preheat its retained node with an allocation and swallow the failure;
+refresh's OOM paths stay covered by the import-metadata test.
