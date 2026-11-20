@@ -2795,3 +2795,19 @@ interleaved 501-round pairs, 246.1 vs 254.5 us forward and 249.2 vs
 251.6 us reversed), and the full-range fresh path was unchanged. The
 deep-copy unit test releases its arena before inspecting the copy to
 prove no cached pointer borrows request memory. The full suite is green.
+
+## Range semantic tokens are cached per viewport
+
+`textDocument/semanticTokens/range` had no cross-request cache, so clients
+that request the visible viewport re-tokenized and re-resolved it on
+every scroll. The result is now cached with the inlay hint key shape:
+source hash, analysis generation, encoding, the partial/overlapping
+flags, and the requested range.
+
+Repeat `semanticTokens/range` over lines 0-200 of the doc-comment file
+without an edit: 159.1 us to 0.75 us. The fresh path stayed within noise
+(minima 365.6 us before and 374.6 us after across five interleaved
+pairs; medians +0.6%), because each miss copies the encoded viewport
+payload into the store. The benchmark tool gained a
+`semanticTokensRange` method that uses the `line`/`character` arguments
+as the range end. The full suite is green.
