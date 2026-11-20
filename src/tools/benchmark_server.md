@@ -2396,3 +2396,20 @@ Post-edit `foldingRange`, ABBA interleaved, 501 rounds per run: the
 2,402-line file moved from 198.8/198.0 us to 185.8/186.5 us (about 6%)
 and the doc-comment-heavy file from 252.7/253.8 us to 247.6/250.6 us.
 The full suite is green.
+
+## Function scopes record whether any parameter can bind comptime values
+
+`innermostContainer` parsed every enclosing function's prototype and
+iterated its parameters on each call, even though only implicit (`type`)
+or explicit `comptime` parameters can contribute bindings. The document
+scope build already iterates those parameters, so it now records a
+`has_comptime_params` bit on the scope, and the container walk skips
+prototype parsing for functions without one (unless binding maps are
+active).
+
+Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
+interleaved, 501 rounds per run: minima 1152.3/1149.6 us before and
+1108.5/1099.5 us after (about 4%). Post-edit completion on the
+200-instantiation file moved from 1239.3/1259.7 us to 1218.0/1222.1 us;
+inlay hints and the plain file stayed within noise. The full suite is
+green.

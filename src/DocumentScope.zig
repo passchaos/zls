@@ -304,7 +304,10 @@ pub const Scope = struct {
         tag: Tag,
         is_child_scopes_small: bool,
         is_child_decls_small: bool,
-        _: u27 = undefined,
+        /// Set for function scopes whose parameters can contribute comptime
+        /// bindings (`type` parameters and explicit `comptime` parameters).
+        has_comptime_params: bool,
+        _: u26 = undefined,
         data: Data,
     },
     // offsets.Loc store `usize` instead of `u32`
@@ -472,6 +475,7 @@ const ScopeContext = struct {
                 .tag = tag,
                 .is_child_scopes_small = true,
                 .is_child_decls_small = true,
+                .has_comptime_params = false,
                 .data = data,
             },
             .loc = loc,
@@ -960,6 +964,7 @@ noinline fn walkFuncNode(
     );
 
     var param_index: u16 = 0;
+    var has_comptime_params = false;
     var it: ast.FnParamIterator = .init(&func, tree);
     while (it.next()) |param| : (param_index += 1) {
         if (param.name_token) |name_token| {
@@ -970,9 +975,19 @@ noinline fn walkFuncNode(
             );
         }
         if (param.type_expr) |type_expr| {
+            if (param.name_token != null and !has_comptime_params) {
+                const is_meta_type = tree.nodeTag(type_expr) == .identifier and
+                    std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(type_expr)), "type");
+                const is_explicit_comptime = if (param.comptime_noalias) |modifier|
+                    tree.tokenTag(modifier) == .keyword_comptime
+                else
+                    false;
+                has_comptime_params = is_meta_type or is_explicit_comptime;
+            }
             try walkNode(context, tree, type_expr);
         }
     }
+    context.doc_scope.scopes.items(.data)[@intFromEnum(scope.scope)].has_comptime_params = has_comptime_params;
 
     if (func.ast.return_type.unwrap()) |return_type| {
         try walkNode(context, tree, return_type);
@@ -1357,6 +1372,10 @@ noinline fn walkOtherNode(
 }
 
 // Lookup
+
+pub fn getScopeHasComptimeParams(doc_scope: DocumentScope, scope: Scope.Index) bool {
+    return doc_scope.scopes.items(.data)[@intFromEnum(scope)].has_comptime_params;
+}
 
 pub fn getScopeTag(
     doc_scope: DocumentScope,

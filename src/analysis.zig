@@ -24644,6 +24644,10 @@ pub fn innermostContainer(analyser: *Analyser, handle: *DocumentStore.Handle, so
                 pending_display_params.clearRetainingCapacity();
             },
             .function => {
+                // Without active binding maps only implicit (`type`) and
+                // explicit `comptime` parameters can contribute bindings.
+                if (analyser.generic_bindings == null and analyser.display_bindings == null and
+                    !document_scope.getScopeHasComptimeParams(scope_index)) continue;
                 const function_node = document_scope.getScopeAstNode(scope_index).?;
                 var buf: [1]Ast.Node.Index = undefined;
                 const func = tree.fullFnProto(&buf, function_node).?;
