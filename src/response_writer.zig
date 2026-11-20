@@ -1249,6 +1249,17 @@ test "document symbols response json" {
     const fast = (try documentSymbolsResponseStringify(std.testing.allocator, .{ .number = 7 }, result)) orelse return error.FastPathRejected;
     defer std.testing.allocator.free(fast);
     try std.testing.expectEqualStrings(generic, fast);
+
+    // Fields the direct writer does not emit must fall back to the generic
+    // serializer instead of being dropped.
+    const tagged = [_]types.DocumentSymbol{.{
+        .name = "old",
+        .kind = .Function,
+        .tags = &.{.Deprecated},
+        .range = symbols[0].range,
+        .selectionRange = symbols[0].selectionRange,
+    }};
+    try std.testing.expect(try documentSymbolsResponseStringify(std.testing.allocator, .{ .number = 7 }, .{ .document_symbols = &tagged }) == null);
 }
 
 test "inlay hints response json" {
@@ -1277,6 +1288,14 @@ test "inlay hints response json" {
     const fast = (try inlayHintsResponseStringify(std.testing.allocator, .{ .number = 8 }, result)) orelse return error.FastPathRejected;
     defer std.testing.allocator.free(fast);
     try std.testing.expectEqualStrings(generic, fast);
+
+    // Text edits and non-string labels are not emitted by the direct writer.
+    const with_edits = [_]types.InlayHint{.{
+        .position = hints[0].position,
+        .label = .{ .string = ": u8" },
+        .textEdits = &.{},
+    }};
+    try std.testing.expect(try inlayHintsResponseStringify(std.testing.allocator, .{ .number = 8 }, &with_edits) == null);
 }
 
 test "folding ranges response json" {
