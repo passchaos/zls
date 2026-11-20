@@ -24566,8 +24566,17 @@ pub const EnclosingScopeIterator = struct {
 
     pub fn next(self: *EnclosingScopeIterator) Scope.OptionalIndex {
         const current_scope = self.current_scope.unwrap() orelse return .none;
-        const scopes = self.document_scope.getScopeChildScopesConst(current_scope);
-        const scope_locs = self.document_scope.scopes.items(.loc);
+        // One field slice serves both the child list and the locations.
+        const slice = self.document_scope.scopes.slice();
+        const child_scopes = slice.items(.child_scopes)[@intFromEnum(current_scope)];
+        const scopes: []const Scope.Index = if (slice.items(.data)[@intFromEnum(current_scope)].is_child_scopes_small) blk: {
+            const small = &child_scopes.small;
+            for (0..Scope.ChildScopes.small_size) |idx| {
+                if (small[idx] == .none) break :blk @ptrCast(small[0..idx]);
+            }
+            break :blk @ptrCast(small[0..Scope.ChildScopes.small_size]);
+        } else @ptrCast(self.document_scope.extra.items[child_scopes.other.start..child_scopes.other.end]);
+        const scope_locs = slice.items(.loc);
         const result = self.current_scope;
 
         // Child scopes are sorted by location. Search inline instead of going
