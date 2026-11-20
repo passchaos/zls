@@ -3131,3 +3131,15 @@ didOpen, completion, `semanticTokens/full`, shutdown, exit) returns a
 0. The full test suite passes in Debug and ReleaseSafe. Note that zls
 sends a `window/logMessage` notification before the initialize response,
 so probes must skip notifications when waiting for replies.
+
+## Comment scanning starts at the last emitted token's end
+
+`Builder.add` scanned for comments from the previous token's start, so
+every token's text was scanned once more even though tokens never
+contain comments. Starting at the last emitted token's end keeps the
+scan covering only trivia.
+
+Post-edit `semanticTokens/full`: the doc-comment fixture moved from
+1038.0 us to 1023.4 us of minimum across three interleaved pairs (about
+-1.4%, every after-run lower); the plain file improved about 4% on the
+medians. The full suite is green.
