@@ -97,14 +97,24 @@ const Builder = struct {
     line_starts: []const usize = &.{},
     previous_line: u32 = 0,
     previous_character: u32 = 0,
+    /// A caller already resolved this token's location (a plain identifier's
+    /// name location equals its token location); the next emission of that
+    /// token reuses it instead of scanning the name again.
+    known_loc_token: ?Ast.TokenIndex = null,
+    known_loc: offsets.Loc = .{ .start = 0, .end = 0 },
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
 
+        const loc = if (self.known_loc_token) |known| blk: {
+            self.known_loc_token = null;
+            if (known != token) break :blk offsets.tokenToLoc(tree, token);
+            break :blk self.known_loc;
+        } else offsets.tokenToLoc(tree, token);
         // Tokens never contain comments, so the scan starts after the last
         // emitted token instead of rescanning its text.
-        try self.handleComments(self.source_index, tree.tokenStart(token));
-        try self.addDirect(token_type, token_modifiers, offsets.tokenToLoc(tree, token));
+        try self.handleComments(self.source_index, loc.start);
+        try self.addDirect(token_type, token_modifiers, loc);
     }
 
     fn finish(self: *Builder) error{OutOfMemory}!types.semantic_tokens.Result {
@@ -1162,8 +1172,13 @@ fn writeIdentifier(builder: *Builder, name_token: Ast.TokenIndex) Analyser.Error
     const handle = builder.handle;
     const tree = &handle.tree;
 
-    const name = offsets.identifierTokenToNameSlice(tree, name_token);
+    const name_loc = offsets.identifierTokenToNameLoc(tree, name_token);
+    const name = offsets.locToSlice(tree.source, name_loc);
     const is_escaped_identifier = tree.source[tree.tokenStart(name_token)] == '@';
+    if (!is_escaped_identifier) {
+        builder.known_loc_token = name_token;
+        builder.known_loc = name_loc;
+    }
 
     if (!is_escaped_identifier) {
         if (std.mem.eql(u8, name, "_")) return;
@@ -1212,9 +1227,14 @@ fn writeFieldAccess(builder: *Builder, node: Ast.Node.Index) Analyser.Error!void
     const tree = &builder.handle.tree;
     const lhs_node, const field_name_token = tree.nodeData(node).node_and_token;
 
-    const symbol_name = offsets.identifierTokenToNameSlice(tree, field_name_token);
+    const field_name_loc = offsets.identifierTokenToNameLoc(tree, field_name_token);
+    const symbol_name = offsets.locToSlice(tree.source, field_name_loc);
 
     try writeNodeTokens(builder, lhs_node);
+    if (tree.source[tree.tokenStart(field_name_token)] != '@') {
+        builder.known_loc_token = field_name_token;
+        builder.known_loc = field_name_loc;
+    }
 
     const lhs = try builder.analyser.resolveTypeOfNode(.of(lhs_node, handle)) orelse {
         try writeToken(builder, field_name_token, .variable);
