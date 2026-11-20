@@ -2002,3 +2002,24 @@ the reason they were not taken in this pass:
   so child scope lists can be unsorted and overlapping (see above). This
   is a correctness review, not a performance change.
 
+Three further candidates were reviewed and rejected without measuring:
+
+- Deferring `resolveGenericType` and argument resolution for
+  non-comptime parameters in `resolveFunctionTypeFromCallPrefix` was
+  implemented (including a direct check for bare type parameters bound to
+  `type`, which keeps implicitly comptime parameters bound) and measured:
+  minima 1181.2/1254.4/1192.4/1189.0 us against
+  1223.3/1174.8/1169.2/1214.5 us before, with the suite green. No
+  improvement, so it was reverted; the node caches already make those
+  resolutions cheap.
+- Transferring ownership of the document symbol tree to the store cache
+  instead of deep-copying it would save the clone on fresh symbol
+  requests, but the tree would have to be built with the store allocator
+  and every error path would need to free a partially built tree; the
+  current arena build plus clone keeps error handling leak-free.
+- Returning pointers from the node binding cache (see above) needs the
+  cached and uncached paths to agree on storage lifetime; the comptime
+  interpreter path builds bindings without caching, so it would need a
+  separate allocation per call, which costs more than the copies it
+  removes.
+
