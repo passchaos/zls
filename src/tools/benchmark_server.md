@@ -1979,3 +1979,26 @@ completion request, and reserving inlay hint capacity from the number of
 nodes in range (the range node list is much larger than the hint count, so
 the reservation allocated more than the growth it replaced).
 
+## Remaining candidates
+
+The measured request paths are flat now. The largest remaining items, with
+the reason they were not taken in this pass:
+
+- Node binding cache traffic: `Binding` is 160 bytes (`Type` alone is
+  152), and every `resolveBindingOfNodeInternal` call returns it by value
+  while the cache also stores a copy. Returning pointers into the cache
+  would avoid roughly five thousand 160-byte copies per large completion
+  request (estimated 1-2%), but the API is shared by the cached and
+  uncached paths and the specialization cache can move its entries, so it
+  needs a careful refactor.
+- Safe-mode poison fills of std container growth (about 8% of a large
+  completion request) need arena-friendly small maps for the binding
+  tables.
+- Fresh-edit requests spend roughly a quarter of their time rebuilding the
+  document scope after the edit; incremental parsing or a cross-request
+  analysis cache would be required to move that.
+- Scope ordering: `walkWhileNode` appends a continue-expression scope
+  before the then scope whose range starts at the earlier payload token,
+  so child scope lists can be unsorted and overlapping (see above). This
+  is a correctness review, not a performance change.
+
