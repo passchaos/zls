@@ -1941,17 +1941,16 @@ pass, 501 rounds per run, minima of two runs per side (host load about
 
 | workload | before | after | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2302.7/2305.7 us | 1109.0/1111.7 us | about -52% |
-| global completion after edit, 200 identical instantiations | 2474.6/2480.8 us | 1202.4/1204.8 us | about -51% |
-| global completion, doc-comment-heavy file | 700.4/701.8 us | 475.3/478.0 us | about -32% |
-| global completion, plain file | 311.0/311.2 us | 233.1/237.7 us | about -25% |
-| semantic tokens after edit, doc-comment-heavy file | 1858.9/1863.4 us | 1086.5/1099.3 us | about -42% |
-| semantic tokens after edit, plain file | 803.9/822.9 us | 557.7/561.3 us | about -31% |
-| inlay hints after edit, full 2,402-line range | 1347.1/1362.5 us | 815.3/825.3 us | about -39% |
-| folding ranges after edit, full 2,402-line range | 191.7/193.8 us | 186.3/189.1 us | about -3% |
-| document symbols after edit, plain file | 228.9/251.2 us | 213.3/216.7 us | about -9% |
-| document symbols after edit, doc-comment-heavy file | 553.8/577.3 us | 441.8/463.3 us | about -20% |
-| hover | 16.8/16.8 us | 16.1/16.2 us | small absolute gain |
+| global completion, 200 identical instantiations | 2419.4/2459.5 us | 1181.5/1356.0 us | about -51% |
+| global completion, doc-comment-heavy file | 713.3/752.4 us | 468.0/501.8 us | about -34% |
+| global completion, plain file | 343.2/345.2 us | 237.7/240.8 us | about -30% |
+| semantic tokens after edit, doc-comment-heavy file | 1879.0/1879.6 us | 1051.5/1054.1 us | about -44% |
+| semantic tokens after edit, plain file | 799.0/802.2 us | 496.8/501.6 us | about -38% |
+| inlay hints after edit, full 2,402-line range | 1327.9/1331.2 us | 816.7/832.7 us | about -38% |
+| folding ranges after edit, full 2,402-line range | 192.2/194.4 us | 181.5/182.5 us | about -5% |
+| document symbols after edit, plain file | 227.5/228.9 us | 195.8/196.0 us | about -14% |
+| document symbols after edit, doc-comment-heavy file | 518.5/581.4 us | 426.2/483.2 us | about -18% |
+| hover | 18.7/18.8 us | 17.8/17.8 us | small absolute gain |
 | references | mixed | mixed | within noise |
 
 The shared-instantiation row was retired: at its benchmark position the
