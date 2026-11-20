@@ -2456,3 +2456,18 @@ Adding `a.handle == b.handle` short-circuits to `ScopeWithHandle`,
 `TokenWithHandle`) stayed within noise on the 200-instantiation
 completion and doc-comment semantic token requests, so the variant was
 reverted.
+
+## Document scope lookups skip the lazy mutex
+
+`Handle.getDocumentScope` goes through the lazy resource's mutex on every
+call. A plain semantic token request performs about 1,800 such lookups
+(measured with a temporary counter), and each pays an uncontended
+lock/unlock pair. The handle now keeps the resolved scope pointer in an
+atomic (acquire/release), cleared whenever the tree is replaced, so
+repeated lookups are a single load.
+
+Post-edit `semanticTokens/full` on the plain file, ABBA interleaved, 501
+rounds per run: minima 500.0/499.3 us before and 488.8/491.1 us after
+(about 2%); a second round under higher host load was mixed. Plain
+completion (about 240 lookups per request) stayed within noise. The full
+suite is green.

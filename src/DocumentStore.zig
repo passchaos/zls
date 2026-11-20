@@ -367,6 +367,9 @@ pub const Handle = struct {
     /// or has been closed with `textDocument/didClose`.
     lsp_synced: bool,
     document_scope: Lazy(DocumentScope, DocumentStoreContext) = .unset,
+    /// Cached result of `getDocumentScope`, so repeated lookups in one request
+    /// skip the lazy resource's mutex. Cleared whenever the tree is replaced.
+    document_scope_cached: std.atomic.Value(?*const DocumentScope) = .init(null),
     /// When set, `getDocumentScope` uses this shared lazy instead of the
     /// handle-local one. Snapshot handles point at the cached tree's scope.
     document_scope_override: ?*DocumentScopeLazy = null,
@@ -452,8 +455,13 @@ pub const Handle = struct {
     }
 
     pub fn getDocumentScope(self: *Handle) error{OutOfMemory}!*const DocumentScope {
-        if (self.document_scope_override) |lazy| return try lazy.get(self);
-        return try self.document_scope.get(self);
+        if (self.document_scope_cached.load(.acquire)) |scope| return scope;
+        const scope = if (self.document_scope_override) |lazy|
+            try lazy.get(self)
+        else
+            try self.document_scope.get(self);
+        self.document_scope_cached.store(scope, .release);
+        return scope;
     }
 
     /// Returns the document scope if it has already been built. Snapshot
@@ -760,6 +768,7 @@ pub const Handle = struct {
 
         old_handle.document_scope = handle.document_scope;
         handle.document_scope = .unset;
+        handle.document_scope_cached.store(null, .monotonic);
         old_handle.line_index = handle.line_index;
         handle.line_index = .{};
         handle.source_hash.value = null;
