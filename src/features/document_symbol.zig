@@ -38,6 +38,15 @@ comptime {
 }
 
 pub fn tokenNameMaybeQuotes(tree: *const Ast, token: Ast.TokenIndex) []const u8 {
+    const source = tree.source;
+    const start = tree.tokenStart(token);
+    // `tokenSlice` re-tokenizes identifiers to find their end; a plain
+    // identifier is just its symbol characters.
+    if (tree.tokenTag(token) == .identifier and start < source.len and source[start] != '@') {
+        var end = start;
+        while (end < source.len and offsets.isSymbolChar(source[end])) end += 1;
+        return source[start..end];
+    }
     return tokenNameFromSlice(tree.tokenSlice(token), tree.tokenTag(token));
 }
 
