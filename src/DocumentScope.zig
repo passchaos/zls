@@ -641,6 +641,24 @@ pub fn deinit(scope: *DocumentScope, allocator: std.mem.Allocator) void {
     multi_array_list.deinitArrayListUnpoisoned(allocator, &scope.extra);
 }
 
+/// Shifts every scope and declaration-name location at or after `threshold`
+/// by `delta` bytes. Used when an edit inside trivia changes the source
+/// length without changing the token stream or the AST.
+pub fn shiftLocationsAfter(scope: *DocumentScope, threshold: usize, delta: i64) void {
+    for (scope.scopes.items(.loc)) |*loc| {
+        if (loc.start >= threshold) loc.start = shiftSmallLoc(loc.start, delta);
+        if (loc.end >= threshold) loc.end = shiftSmallLoc(loc.end, delta);
+    }
+    for (scope.declaration_lookup_map.entries.items(.key)) |*key| {
+        if (key.name_loc.start >= threshold) key.name_loc.start = shiftSmallLoc(key.name_loc.start, delta);
+        if (key.name_loc.end >= threshold) key.name_loc.end = shiftSmallLoc(key.name_loc.end, delta);
+    }
+}
+
+fn shiftSmallLoc(value: u32, delta: i64) u32 {
+    return @intCast(@as(i64, value) + delta);
+}
+
 fn locToSmallLoc(loc: offsets.Loc) Scope.SmallLoc {
     return .{
         .start = @intCast(loc.start),

@@ -3633,19 +3633,23 @@ micro-optimizations.
 
 ## Trivia-only edits reuse the parsed tree and scope
 
-Appending trivia (whitespace or a non-doc comment) or removing a
-trailing trivia suffix leaves the AST, the token stream, the imports,
-and every scope location unchanged. The handle now detects that case
-before parsing: the new source must extend or truncate the old one, the
-old tree must have no parse errors, and the changed suffix must
-tokenize to nothing but EOF. For truncation the cut must also start
-outside any token. The handle then reuses the token, node, and extra
-arrays (moving the EOF token to the new end), keeps the imports, and
-keeps the built document scope after pointing it at the new source
-buffer and moving the root range. Structural edits, error trees, and
-suffixes with real tokens keep the parse path. A test covers both the
-non-arena and arena configurations, imports, scope lookups after both
-directions, and the structural fallback.
+An edit that stays inside one gap between tokens (whitespace or a
+non-doc comment, anywhere in the file) leaves the AST, the token
+stream, the imports, and the declaration structure unchanged. The
+handle now detects that case before parsing: it finds the common
+prefix and suffix with a vectorized scan, requires both ends of the
+changed region to fall in the same trivia gap, and re-tokenizes the new
+gap from the left token's end to verify that the same right token (or
+EOF) still follows at its shifted position. When that holds it reuses
+the token, node, and extra arrays, shifts every later token start by
+the length delta, keeps the imports, and keeps the built document scope
+after pointing it at the new source buffer and shifting every scope and
+declaration-name location after the edit. Structural edits, error
+trees, doc-comment edits, and edits that create tokens keep the parse
+path. A test covers both the non-arena and arena configurations,
+imports, scope lookups, append and removal, line-comment and whitespace
+edits, code insertion and doc-comment fallbacks, and compares the
+resulting token tags and starts with a fresh parse for every case.
 
 Doc-comment fixture, post-edit, CPU-time timer, 501 rounds (the
 benchmark alternates appending and removing a comment, so every round
@@ -3663,3 +3667,8 @@ now takes the trivia path):
   minima about 645 us.
 - Large-file completion on `src/analysis.zig`: medians 7507-7541 us to
   5487-6052 us; minima about 5.1 ms.
+
+A mid-file comment insertion on the 1 MB file measured 101-130 us of
+`didChange` (the vectorized prefix/suffix scan plus shifting roughly
+half the token starts), against about 4.8 ms for the full parse path,
+so edits inside comments no longer pay the parser.

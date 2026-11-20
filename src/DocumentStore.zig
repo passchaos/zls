@@ -856,9 +856,10 @@ pub const Handle = struct {
         handle.trigram_store = .unset;
     }
 
-    /// Handles an edit that only appends or removes trailing trivia by
-    /// reusing the parsed tree and the built document scope. Returns false
-    /// when the source changed structurally and the caller must parse it.
+    /// Handles an edit that stays inside one trivia gap (whitespace or a
+    /// non-doc comment) by reusing the parsed tree and the built document
+    /// scope. Returns false when the source changed structurally and the
+    /// caller must parse it.
     fn refreshTriviaOnly(handle: *Handle, old_handle: *Handle, text: [:0]const u8) bool {
         if (!handle.impl.has_tree_and_source) return false;
         const old_tree = &handle.tree;
@@ -866,26 +867,42 @@ pub const Handle = struct {
         if (old_tree.errors.len != 0) return false;
         if (old_tree.tokens.len == 0) return false;
 
-        // Appending trivia or removing a trailing trivia suffix leaves the
-        // AST, the token stream, the imports, and every scope location
-        // unchanged.
-        if (text.len >= old_source.len) {
-            if (!std.mem.eql(u8, text[0..old_source.len], old_source)) return false;
-            if (!suffixIsTrivia(text, old_source.len)) return false;
+        const old_len = old_source.len;
+        const new_len = text.len;
+        const max_prefix = @min(old_len, new_len);
+        const prefix = commonPrefixLen(old_source, text, max_prefix);
+        const suffix = commonSuffixLen(old_source, text, max_prefix - prefix);
+        const old_end = old_len - suffix;
+
+        // The changed region must sit inside a single gap between tokens.
+        const start_gap = triviaGap(old_tree, prefix) orelse return false;
+        const end_gap = triviaGap(old_tree, old_end) orelse return false;
+        if (!std.meta.eql(start_gap, end_gap)) return false;
+        const gap = start_gap;
+        const delta: i64 = @as(i64, @intCast(new_len)) - @as(i64, @intCast(old_len));
+
+        // The new gap must reach the same right token (or EOF) at its
+        // shifted position; otherwise the edit created or swallowed tokens.
+        const left_end = if (gap.left) |left| offsets.tokenToLoc(old_tree, left).end else 0;
+        if (left_end > prefix) return false;
+        var tokenizer: std.zig.Tokenizer = .init(text);
+        tokenizer.index = left_end;
+        const first = tokenizer.next();
+        if (gap.right) |right| {
+            const right_start = @as(i64, @intCast(old_tree.tokenStart(right))) + delta;
+            if (right_start < 0 or first.tag != old_tree.tokenTag(right) or
+                first.loc.start != @as(usize, @intCast(right_start))) return false;
         } else {
-            if (!std.mem.eql(u8, old_source[0..text.len], text)) return false;
-            // The removed suffix must start outside any token and consist of
-            // trivia only; whitespace and non-doc comments qualify.
-            switch (offsets.sourceIndexToTokenIndex(old_tree, text.len)) {
-                .one => return false,
-                .none, .between => {},
-            }
-            if (!suffixIsTrivia(old_source, text.len)) return false;
+            if (first.tag != .eof or first.loc.start != new_len) return false;
         }
 
         var new_tree = old_tree.*;
         new_tree.source = text;
-        new_tree.tokens.items(.start)[new_tree.tokens.len - 1] = @intCast(text.len);
+        // Every token at or after the edit moves with the source bytes.
+        const shift_from: usize = if (gap.right) |right| right else old_tree.tokens.len - 1;
+        for (new_tree.tokens.items(.start)[shift_from..]) |*start| {
+            start.* = @intCast(@as(i64, start.*) + delta);
+        }
 
         // The old handle keeps only the retired source buffer; the token,
         // node, and extra arrays move to the new tree.
@@ -912,20 +929,66 @@ pub const Handle = struct {
         handle.source_hash.value = null;
 
         // The scope borrowed the old source; point it at the new buffer and
-        // move the root range with the appended or removed trivia.
+        // move every location after the edit.
         if (handle.document_scope.value) |*scope| {
             scope.source = text;
-            scope.scopes.items(.loc)[@intFromEnum(DocumentScope.Scope.Index.root)].end = @intCast(text.len);
+            scope.shiftLocationsAfter(old_end, delta);
         }
         return true;
     }
 
-    /// Returns whether everything from `start` to the end of `source`
-    /// tokenizes to nothing but EOF.
-    fn suffixIsTrivia(source: [:0]const u8, start: usize) bool {
-        var tokenizer: std.zig.Tokenizer = .init(source);
-        tokenizer.index = start;
-        return tokenizer.next().tag == .eof;
+    fn commonPrefixLen(a: []const u8, b: []const u8, max: usize) usize {
+        const Vec = @Vector(16, u8);
+        var i: usize = 0;
+        while (i + 16 <= max) : (i += 16) {
+            const va: Vec = a[i..][0..16].*;
+            const vb: Vec = b[i..][0..16].*;
+            if (!@reduce(.And, va == vb)) break;
+        }
+        while (i < max and a[i] == b[i]) : (i += 1) {}
+        return i;
+    }
+
+    fn commonSuffixLen(a: []const u8, b: []const u8, max: usize) usize {
+        const Vec = @Vector(16, u8);
+        var i: usize = 0;
+        while (i + 16 <= max) : (i += 16) {
+            const va: Vec = a[a.len - i - 16 ..][0..16].*;
+            const vb: Vec = b[b.len - i - 16 ..][0..16].*;
+            if (!@reduce(.And, va == vb)) break;
+        }
+        while (i < max and a[a.len - 1 - i] == b[b.len - 1 - i]) : (i += 1) {}
+        return i;
+    }
+
+    const TriviaGap = struct {
+        left: ?Ast.TokenIndex,
+        right: ?Ast.TokenIndex,
+    };
+
+    /// Returns the gap between two tokens that contains `index`, or null when
+    /// the index is inside a token. A token edge counts as the gap next to it.
+    fn triviaGap(tree: *const Ast, index: usize) ?TriviaGap {
+        return switch (offsets.sourceIndexToTokenIndex(tree, index)) {
+            .none => |gap| .{ .left = gap.left, .right = gap.right },
+            .between => |gap| .{ .left = gap.left, .right = gap.right },
+            .one => |token| blk: {
+                if (tree.tokenStart(token) == index) {
+                    break :blk .{
+                        .left = if (token == 0) null else token - 1,
+                        .right = if (tree.tokenTag(token) == .eof) null else token,
+                    };
+                }
+                if (offsets.tokenToLoc(tree, token).end == index) {
+                    const next: ?Ast.TokenIndex = if (token + 1 < tree.tokens.len) token + 1 else null;
+                    break :blk .{
+                        .left = token,
+                        .right = if (next) |n| if (tree.tokenTag(n) == .eof) null else n else null,
+                    };
+                }
+                break :blk null;
+            },
+        };
     }
 
     fn finalizeImports(
@@ -3170,7 +3233,7 @@ test "Handle.refresh reuses the spare analysis arena" {
 
             var first_arena: ?AnalysisArena = null;
             for (0..4) |edit| {
-                const text = try std.fmt.allocPrintSentinel(allocator, "// edit {d}\n{s}", .{ edit, source }, 0);
+                const text = try std.fmt.allocPrintSentinel(allocator, "const edit{d} = 0;\n{s}", .{ edit, source }, 0);
                 var text_owned_by_handle = false;
                 defer if (!text_owned_by_handle) allocator.free(text);
                 try Handle.refresh(&handle, &old_handle, text, allocator, allocator);
@@ -3209,9 +3272,37 @@ test "Handle.refresh reuses the spare analysis arena" {
 
 test "trivia-only refresh reuses the tree and document scope" {
     const allocator = std.testing.allocator;
-    const source = "const dep = @import(\"other.zig\");\nconst value = 1;\n";
+    const source = "const dep = @import(\"other.zig\");\n// comment\n/// doc\nconst value = 1;\n";
     const appended = source ++ "// appended\n";
-    const changed = "// header\n" ++ source;
+    const mid_comment = "const dep = @import(\"other.zig\");\n// edited comment\n/// doc\nconst value = 1;\n";
+    const spaced = "const dep = @import(\"other.zig\");\n\n// edited comment\n/// doc\nconst value = 1;\n";
+    const injected = "const dep = @import(\"other.zig\");\n// edited\nconst injected = 2;\n/// doc\nconst value = 1;\n";
+    const doc_edit = "const dep = @import(\"other.zig\");\n// edited\nconst injected = 2;\n/// docs\nconst value = 1;\n";
+    const changed = "// header\n" ++ doc_edit;
+
+    const Check = struct {
+        fn treeMatchesParse(handle: *Handle, expected_source: [:0]const u8, alloc: std.mem.Allocator) !void {
+            var fresh = try Ast.parse(alloc, expected_source, .zig);
+            defer fresh.deinit(alloc);
+            try std.testing.expectEqual(fresh.tokens.len, handle.tree.tokens.len);
+            try std.testing.expectEqual(fresh.nodes.len, handle.tree.nodes.len);
+            for (fresh.tokens.items(.tag), handle.tree.tokens.items(.tag)) |expected, actual| {
+                try std.testing.expectEqual(expected, actual);
+            }
+            for (fresh.tokens.items(.start), handle.tree.tokens.items(.start)) |expected, actual| {
+                try std.testing.expectEqual(expected, actual);
+            }
+        }
+
+        fn findsValue(handle: *Handle, name: []const u8) !void {
+            const scope = try handle.getDocumentScope();
+            try std.testing.expect(scope.getScopeDeclaration(.{
+                .scope = .root,
+                .name = name,
+                .kind = .other,
+            }) != .none);
+        }
+    };
 
     for ([_]?std.mem.Allocator{ null, allocator }) |arena_backing| {
         var diagnostics: DiagnosticsCollection = .{ .io = std.testing.io, .allocator = allocator };
@@ -3256,35 +3347,22 @@ test "trivia-only refresh reuses the tree and document scope" {
         const first_tokens = handle.tree.tokens;
         const first_nodes = handle.tree.nodes;
         const first_arena = handle.impl.analysis_arena;
-        const first_scope = try handle.getDocumentScope();
         try std.testing.expectEqual(@as(usize, 1), handle.file_imports.len);
         const first_import = handle.file_imports[0].raw;
-        try std.testing.expect(first_scope.getScopeDeclaration(.{
-            .scope = .root,
-            .name = "value",
-            .kind = .other,
-        }) != .none);
+        try Check.findsValue(&handle, "value");
 
         // Appending trivia reuses the token and node arrays, the imports, and
         // the built scope.
         try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, appended, 0), allocator, arena_backing);
-        try std.testing.expectEqualStrings(appended, handle.tree.source);
         try std.testing.expectEqual(first_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
         try std.testing.expectEqual(first_nodes.ptrs[0], handle.tree.nodes.ptrs[0]);
-        try std.testing.expectEqual(@as(u32, @intCast(appended.len)), handle.tree.tokens.items(.start)[handle.tree.tokens.len - 1]);
         try std.testing.expectEqual(@as(usize, 1), handle.file_imports.len);
         try std.testing.expectEqualStrings(first_import, handle.file_imports[0].raw);
         if (arena_backing != null) {
             try std.testing.expect(AnalysisArena.sameStorage(handle.impl.analysis_arena, first_arena));
         }
-        const appended_scope = try handle.getDocumentScope();
-        try std.testing.expectEqual(@as(usize, @intCast(appended.len)), appended_scope.scopes.items(.loc)[0].end);
-        try std.testing.expect(appended_scope.getScopeDeclaration(.{
-            .scope = .root,
-            .name = "value",
-            .kind = .other,
-        }) != .none);
-
+        try Check.treeMatchesParse(&handle, appended, allocator);
+        try Check.findsValue(&handle, "value");
         old_handle.deinit(allocator);
         old_live = false;
         old_handle = .dead;
@@ -3292,19 +3370,54 @@ test "trivia-only refresh reuses the tree and document scope" {
         // Removing the appended trivia also reuses the tree and scope.
         try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, source, 0), allocator, arena_backing);
         old_live = true;
-        try std.testing.expectEqualStrings(source, handle.tree.source);
         try std.testing.expectEqual(first_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
         try std.testing.expectEqual(first_nodes.ptrs[0], handle.tree.nodes.ptrs[0]);
-        try std.testing.expectEqual(@as(u32, @intCast(source.len)), handle.tree.tokens.items(.start)[handle.tree.tokens.len - 1]);
-        try std.testing.expectEqual(@as(usize, 1), handle.file_imports.len);
-        const removed_scope = try handle.getDocumentScope();
-        try std.testing.expectEqual(@as(usize, @intCast(source.len)), removed_scope.scopes.items(.loc)[0].end);
-        try std.testing.expect(removed_scope.getScopeDeclaration(.{
-            .scope = .root,
-            .name = "value",
-            .kind = .other,
-        }) != .none);
+        try Check.treeMatchesParse(&handle, source, allocator);
+        try Check.findsValue(&handle, "value");
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
 
+        // Editing inside a line comment shifts the following tokens in place.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, mid_comment, 0), allocator, arena_backing);
+        old_live = true;
+        try std.testing.expectEqual(first_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+        try std.testing.expectEqual(first_nodes.ptrs[0], handle.tree.nodes.ptrs[0]);
+        try Check.treeMatchesParse(&handle, mid_comment, allocator);
+        try Check.findsValue(&handle, "value");
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        // Inserting whitespace before the comment is also trivia-only.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, spaced, 0), allocator, arena_backing);
+        old_live = true;
+        try std.testing.expectEqual(first_tokens.ptrs[0], handle.tree.tokens.ptrs[0]);
+        try Check.treeMatchesParse(&handle, spaced, allocator);
+        try Check.findsValue(&handle, "value");
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        // Inserting code into the comment gap creates tokens and parses.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, injected, 0), allocator, arena_backing);
+        old_live = true;
+        try std.testing.expect(handle.tree.tokens.ptrs[0] != first_tokens.ptrs[0]);
+        if (arena_backing != null) {
+            try std.testing.expect(!AnalysisArena.sameStorage(handle.impl.analysis_arena, first_arena));
+        }
+        try Check.treeMatchesParse(&handle, injected, allocator);
+        try Check.findsValue(&handle, "value");
+        try Check.findsValue(&handle, "injected");
+        old_handle.deinit(allocator);
+        old_live = false;
+        old_handle = .dead;
+
+        // Editing inside a doc-comment token parses.
+        try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, doc_edit, 0), allocator, arena_backing);
+        old_live = true;
+        try Check.treeMatchesParse(&handle, doc_edit, allocator);
+        try Check.findsValue(&handle, "value");
         old_handle.deinit(allocator);
         old_live = false;
         old_handle = .dead;
@@ -3312,18 +3425,8 @@ test "trivia-only refresh reuses the tree and document scope" {
         // A structural edit parses a new tree and releases the reused buffers.
         try Handle.refresh(&handle, &old_handle, try allocator.dupeSentinel(u8, changed, 0), allocator, arena_backing);
         old_live = true;
-        try std.testing.expectEqualStrings(changed, handle.tree.source);
-        try std.testing.expect(handle.tree.tokens.ptrs[0] != first_tokens.ptrs[0]);
-        if (arena_backing != null) {
-            try std.testing.expect(!AnalysisArena.sameStorage(handle.impl.analysis_arena, first_arena));
-        }
-        const changed_scope = try handle.getDocumentScope();
-        try std.testing.expectEqualStrings(changed, changed_scope.source);
-        try std.testing.expect(changed_scope.getScopeDeclaration(.{
-            .scope = .root,
-            .name = "value",
-            .kind = .other,
-        }) != .none);
+        try Check.treeMatchesParse(&handle, changed, allocator);
+        try Check.findsValue(&handle, "value");
         old_handle.deinit(allocator);
         old_live = false;
     }
