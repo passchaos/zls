@@ -1899,3 +1899,18 @@ load 16): minima 598.5/569.4/596.0/635.6 us before and
 under the same load; plain completion, hover, and inlay hints stayed
 within noise. The full suite is green.
 
+## Error-free container scopes skip per-declaration visibility
+
+`collectAllSymbolsAtSourceIndex` checked every declaration's visibility
+while gathering global completion symbols. In container scopes of
+error-free documents that check always succeeds, so it now skips the
+per-declaration call (and its `fullVarDecl` and range work) for those
+scopes; documents with parse errors keep the check.
+
+Doc-comment-heavy completion, ABBA interleaved, 51 rounds per run (host
+load 18): minima 621.5/567.9/567.1/600.5 us before and
+576.6/575.6/589.1/567.2 us after (averages 589.3 us and 577.1 us, about
+2%). The 200-instantiation file minima moved from 1561.4/1544.8 us to
+1496.4/1440.2 us under the same load; plain completion stayed within
+noise. The full suite is green.
+

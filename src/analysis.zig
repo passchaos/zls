@@ -24449,14 +24449,20 @@ pub fn collectAllSymbolsAtSourceIndex(
     std.debug.assert(source_index <= handle.tree.source.len);
 
     const document_scope = try handle.getDocumentScope();
+    // Container scopes expose every declaration when the document has no
+    // parse errors, so their per-declaration visibility check is redundant.
+    const error_free = handle.tree.errors.len == 0;
     var scope_iterator = iterateEnclosingScopes(document_scope, source_index);
     while (scope_iterator.next().unwrap()) |scope_index| {
+        const skip_visibility = error_free and
+            document_scope.getScopeTag(scope_index) == .container;
         const scope_decls = document_scope.getScopeDeclarationsConst(scope_index);
         for (scope_decls) |decl_index| {
             const decl = document_scope.declarations.get(@intFromEnum(decl_index));
             if (decl == .ast_node and handle.tree.nodeTag(decl.ast_node).isContainerField()) continue;
             if (decl == .label) continue;
-            if (!declarationIsVisibleAtSourceIndex(document_scope, &handle.tree, scope_index, decl, source_index)) continue;
+            if (!skip_visibility and
+                !declarationIsVisibleAtSourceIndex(document_scope, &handle.tree, scope_index, decl, source_index)) continue;
             try decl_collection.append(analyser.arena, .{ .decl = decl, .handle = handle });
         }
     }
