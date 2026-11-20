@@ -3891,3 +3891,41 @@ on the doc-comment fixture line 100 minima went from 180.1 us to
 1.0 us. The first request after an edit (cache miss) stayed within
 noise: minima 3243/3275/3148 us before and 3212/3261/3175 us after
 across three interleaved pairs.
+
+## Cumulative request timings after the line-index and range work
+
+Post-edit (`fresh`), CPU-time timer, minima of one run per method
+(101 rounds on the doc-comment fixture, 21 rounds on the 1 MB file),
+comparing the build before this optimization pass with the current
+one:
+
+| method (doc-comment fixture) | before | after |
+| --- | --- | --- |
+| completion | 363.0 us | 351.7 us |
+| semantic tokens | 749.9 us | 739.3 us |
+| inlay hints (0-100) | 63.0 us | 33.7 us |
+| document symbols | 408.8 us | 399.3 us |
+| folding ranges | 243.3 us | 242.5 us |
+| document highlight | 170.5 us | 170.4 us |
+| references | 169.8 us | 170.5 us |
+| hover | 12.3 us | 2.4 us |
+| definition | 2.3 us | 2.0 us |
+| selection range | 4.8 us | 3.1 us |
+
+| method (1 MB `analysis.zig`) | before | after |
+| --- | --- | --- |
+| completion | 5051.3 us | 5023.6 us |
+| semantic tokens | 52903.7 us | 52052.0 us |
+| inlay hints (0-100) | 106327.8 us | 4785.4 us |
+| document symbols | 3278.7 us | 3111.0 us |
+| folding ranges | 5194.0 us | 4947.2 us |
+| document highlight | 3169.0 us | 3141.9 us |
+| references | 3149.1 us | 3101.5 us |
+| hover | 188.7 us | 10.5 us |
+| definition | 12.1 us | 12.5 us |
+| selection range | 11.3 us | 3.4 us |
+
+The first-request-after-an-edit paths for document highlight and
+references are unchanged (the caches are keyed by the analysis
+generation); the large gains are viewport-bounded requests, indexed
+position/range conversion, and line-index reuse across edits.
