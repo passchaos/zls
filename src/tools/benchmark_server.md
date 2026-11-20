@@ -2830,3 +2830,30 @@ they exclude the edit notification. An allocation-failure test runs the
 tokenizer and `Ast.parseTokens` through every failure index; it caught a
 double free where a later `errdefer` freed the token slice a second time
 after the tree already owned it. The full suite is green.
+
+## Current baselines
+
+CPU-time timer, post-edit (`fresh`), 501 rounds, minima in microseconds,
+recorded after the scope-capacity, scope-member-name, viewport-cache, and
+unpoisoned-token changes. Use these as the comparison points for the next
+round of work.
+
+| workload | min |
+| --- | --- |
+| global completion, 200 identical instantiations | 1163.5 us |
+| global completion, doc-comment-heavy file (2,521 declarations) | 645.8 us |
+| global completion, plain file | 291.0 us |
+| semantic tokens, doc-comment-heavy file | 1033.7 us |
+| semantic tokens, plain file | 486.6 us |
+| inlay hints, full 2,402-line range | 679.7 us |
+| folding ranges, full 2,402-line range | 185.8 us |
+| document symbols, doc-comment-heavy file | 419.9 us |
+| didChange, doc-comment-heavy file | 395.4 us |
+| didChange, plain file | 147.0 us |
+| didChange, 2,402-line file | 244.8 us |
+
+Repeat requests without an edit are served from result caches: 0.2-1 us
+for completion (when the position has no items), semantic tokens, range
+semantic tokens, document symbols, folding ranges, hover, definition,
+document highlight, and references; 0.3-0.8 us for viewport inlay hints
+and range tokens.
