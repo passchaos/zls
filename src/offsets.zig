@@ -1237,6 +1237,30 @@ pub const multiple = struct {
         indexToPositionWithOrderedMappings(text, mappings, encoding);
     }
 
+    /// Like `indexToPositionWithMappings`, but starts the ordered pass from
+    /// the first mapping using the line index instead of scanning the document
+    /// prefix.
+    pub fn indexToPositionWithMappingsIndexed(
+        line_starts: []const usize,
+        text: []const u8,
+        mappings: []IndexToPositionMapping,
+        encoding: Encoding,
+    ) void {
+        if (!std.sort.isSorted(IndexToPositionMapping, mappings, {}, IndexToPositionMapping.lessThan)) {
+            std.mem.sort(IndexToPositionMapping, mappings, {}, IndexToPositionMapping.lessThan);
+        }
+        if (mappings.len == 0) return;
+        var last_index = mappings[0].source_index;
+        var last_position = indexToPositionIndexed(line_starts, text, last_index, encoding);
+        for (mappings) |mapping| {
+            const index = mapping.source_index;
+            const position = advancePosition(text, last_position, last_index, index, encoding);
+            last_index = index;
+            last_position = position;
+            mapping.output.* = position;
+        }
+    }
+
     fn indexToPositionWithUnsortedMappings(
         text: []const u8,
         mappings: []IndexToPositionMapping,

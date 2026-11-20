@@ -24,35 +24,20 @@ pub fn generateSelectionRanges(
     var mappings: std.ArrayList(Mapping) = .empty;
     defer mappings.deinit(mapping_allocator);
     try mappings.ensureTotalCapacityPrecise(mapping_allocator, stack_mapping_capacity);
+    const line_starts = try handle.getLineStarts();
     const result = try arena.alloc(types.SelectionRange, positions.len);
     for (positions, result) |position, *root_selection_range| {
-        const source_index = offsets.positionToIndexIndexed(try handle.getLineStarts(), handle.tree.source, position, offset_encoding);
+        const source_index = offsets.positionToIndexIndexed(line_starts, handle.tree.source, position, offset_encoding);
 
-        var stack: std.ArrayList(struct { Ast.Node.Index, offsets.Loc }) = .empty;
-        var walker: ast.Walker = try .init(arena, tree, .root);
-        defer walker.deinit(arena);
-        while (try walker.next(arena, tree)) |event| {
-            switch (event) {
-                .open => |node| {
-                    const loc = offsets.nodeToLoc(tree, node);
-                    if (loc.start <= source_index and source_index <= loc.end) {
-                        try stack.append(arena, .{ node, loc });
-                    } else {
-                        walker.skip();
-                    }
-                },
-                .close => break,
-            }
-        }
+        const chain = try collectSelectionChain(arena, tree, source_index);
 
         var builder: Builder = .init(root_selection_range, &mappings, mapping_allocator);
-        if (stack.items.len == 0) {
+        if (chain.len == 0) {
             try builder.add(arena, offsets.nodeToLoc(tree, .root));
             continue;
         }
-        while (stack.pop()) |item| {
-            const node = item[0];
-            const loc = item[1];
+        for (chain) |node| {
+            const loc = offsets.nodeToLoc(tree, node);
 
             switch (tree.nodeTag(node)) {
                 // Function parameters are not stored in the AST explicitly, iterate over them
@@ -74,8 +59,41 @@ pub fn generateSelectionRanges(
             try builder.add(arena, loc);
         }
     }
-    offsets.multiple.indexToPositionWithMappings(tree.source, mappings.items, offset_encoding);
+    offsets.multiple.indexToPositionWithMappingsIndexed(line_starts, tree.source, mappings.items, offset_encoding);
     return result;
+}
+
+/// Returns the nodes enclosing `source_index`, deepest first. Valid trees
+/// descend by binary search; error trees keep the sequential walk because
+/// recovery can leave children out of source order.
+fn collectSelectionChain(arena: std.mem.Allocator, tree: *const Ast, source_index: usize) error{OutOfMemory}![]Ast.Node.Index {
+    if (tree.errors.len == 0) {
+        const nodes = try ast.nodesOverlappingIndex(arena, tree, source_index);
+        // The root is always appended last and is added separately when the
+        // chain is empty.
+        return nodes[0 .. nodes.len - 1];
+    }
+
+    var chain: std.ArrayList(Ast.Node.Index) = .empty;
+    var walker: ast.Walker = try .init(arena, tree, .root);
+    defer walker.deinit(arena);
+    while (try walker.next(arena, tree)) |event| {
+        switch (event) {
+            .open => |node| {
+                const loc = offsets.nodeToLoc(tree, node);
+                if (loc.start <= source_index and source_index <= loc.end) {
+                    try chain.append(arena, node);
+                } else {
+                    walker.skip();
+                }
+            },
+            .close => break,
+        }
+    }
+    // The walk pushes parents before children; selection ranges start at the
+    // deepest node.
+    std.mem.reverse(Ast.Node.Index, chain.items);
+    return chain.items;
 }
 
 const Builder = struct {

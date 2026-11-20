@@ -3822,3 +3822,17 @@ at line 20000, `definition` (which returns no symbol there, so the
 measurement is the conversion) went from 33.3 us to 0.75 us, and
 `selectionRange` from 104.3 us to 70.6 us; at line 1000 the savings
 are 1.5-1.7 us. CPU-time timer, 21 rounds.
+
+`selectionRange` also stopped walking the whole AST from the root for
+each requested position. Valid trees now use the same binary descent as
+`nodesOverlappingIndex` to collect the enclosing chain (root excluded,
+matching the walker's open/close order); error trees keep the
+sequential walker. The final index-to-position pass starts from the
+first mapping with the cached line index instead of scanning the
+document prefix.
+
+On `src/analysis.zig`, post-edit, CPU-time timer, 21 rounds:
+`selectionRange` at line 20000 went from 101.1 us to 10.2 us, at line
+1000 from 11.1 us to 3.4 us, and at line 100 from 75.7 us to 42.0 us.
+On the doc-comment fixture (line 100, 201 rounds) it went from 4.8 us
+to 3.0 us.
