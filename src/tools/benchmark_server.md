@@ -1527,3 +1527,14 @@ path), which made the doc-comment-heavy completion workload about 17%
 slower (715 to 840 us). The per-request `collect_doc_comments` gate and the
 completion-side reuse remain the better trade-off; the experiment was
 reverted.
+
+## References compare the target name first
+
+The references walk classified every identifier with
+`std.zig.isPrimitive` before comparing it to the target symbol name. The
+name comparison now runs first, so primitive classification only happens
+for the identifiers that actually match. A 9,002-line file measured minima
+783.1/769.5/777.4/777.7/780.2/766.0 us before and
+750.1/743.8/737.7/750.8/743.9/744.9 us after (averages 775.6 us and
+745.2 us, about 4% faster); the 966-line file moved from about 72.5 us to
+68.5 us. The full suite stays green.

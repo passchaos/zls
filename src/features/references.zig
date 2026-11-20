@@ -150,12 +150,13 @@ const Builder = struct {
                 const name = offsets.identifierTokenToNameSlice(tree, name_token);
                 const is_escaped_identifier = tree.source[tree.tokenStart(name_token)] == '@';
 
+                // Most identifiers do not name the target; compare first and
+                // only classify the ones that match.
+                if (!std.mem.eql(u8, name, target_symbol_name)) return;
                 if (!is_escaped_identifier) {
                     if (std.mem.eql(u8, name, "_")) return;
                     if (std.zig.isPrimitive(name)) return;
                 }
-
-                if (!std.mem.eql(u8, name, target_symbol_name)) return;
                 if (try builder.identifierMatchesTarget(handle, name, name_token)) {
                     try builder.add(handle, name_token);
                 }
