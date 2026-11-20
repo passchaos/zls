@@ -2437,6 +2437,24 @@ test "token classes replay across trivia edits" {
             return response.data;
         }
 
+        fn rangeTokens(context: *Context, document: zls.Uri, range: types.Range) ![]const u32 {
+            const params: types.semantic_tokens.Params.Range = .{
+                .textDocument = .{ .uri = document.raw },
+                .range = range,
+            };
+            const response = try context.server.sendRequestSync(context.arena.allocator(), "textDocument/semanticTokens/range", params) orelse
+                return error.InvalidResponse;
+            return response.data;
+        }
+
+        fn expectRangeMatchesFresh(source_text: []const u8, range: types.Range, actual: []const u32) !void {
+            var fresh: Context = try .init();
+            defer fresh.deinit();
+            const fresh_uri = try fresh.addDocument(.{ .source = source_text });
+            const expected = try rangeTokens(&fresh, fresh_uri, range);
+            try std.testing.expectEqualSlices(u32, expected, actual);
+        }
+
         fn change(context: *Context, document: zls.Uri, version: i32, text: []const u8) !void {
             _ = try context.server.sendNotificationSync(context.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
                 .textDocument = .{ .uri = document.raw, .version = version },
@@ -2462,6 +2480,18 @@ test "token classes replay across trivia edits" {
     const replayed = try Check.tokens(&ctx, uri);
     try Check.expectMatchesFresh(edited, replayed);
 
+    // Range requests replay the recorded classes for tokens in the range.
+    const whole_range: types.Range = .{
+        .start = .{ .line = 0, .character = 0 },
+        .end = .{ .line = 3, .character = 0 },
+    };
+    try Check.expectRangeMatchesFresh(edited, whole_range, try Check.rangeTokens(&ctx, uri, whole_range));
+    const middle_range: types.Range = .{
+        .start = .{ .line = 1, .character = 0 },
+        .end = .{ .line = 3, .character = 0 },
+    };
+    try Check.expectRangeMatchesFresh(edited, middle_range, try Check.rangeTokens(&ctx, uri, middle_range));
+
     // Inserting a blank line keeps the classes but shifts every later token.
     try Check.change(&ctx, uri, 422, shifted);
     const shifted_tokens = try Check.tokens(&ctx, uri);
@@ -2471,4 +2501,13 @@ test "token classes replay across trivia edits" {
     try Check.change(&ctx, uri, 423, renamed);
     const recomputed = try Check.tokens(&ctx, uri);
     try Check.expectMatchesFresh(renamed, recomputed);
+
+    // A range request records its own token span; a later request for a
+    // subrange replays it after a trivia edit.
+    var range_ctx: Context = try .init();
+    defer range_ctx.deinit();
+    const range_uri = try range_ctx.addDocument(.{ .source = source });
+    try Check.expectRangeMatchesFresh(source, whole_range, try Check.rangeTokens(&range_ctx, range_uri, whole_range));
+    try Check.change(&range_ctx, range_uri, 421, edited);
+    try Check.expectRangeMatchesFresh(edited, middle_range, try Check.rangeTokens(&range_ctx, range_uri, middle_range));
 }

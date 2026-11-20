@@ -269,8 +269,12 @@ pub const CachedTokenClassification = struct {
     structural_generation: u32,
     overlapping: bool,
     token_count: usize,
-    /// One entry per token: 0 means the token emits no semantic token,
-    /// otherwise the token type plus one.
+    /// Token index span the request covered; `types`/`mods` are offset by
+    /// `valid_start`.
+    valid_start: usize,
+    valid_end: usize,
+    /// One entry per token in the span: 0 means the token emits no semantic
+    /// token, otherwise the token type plus one.
     types: []u8,
     mods: []u16,
 };

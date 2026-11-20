@@ -116,6 +116,7 @@ const Builder = struct {
     record_last_token: Ast.TokenIndex = 0,
     record_has_last: bool = false,
     record_valid: bool = true,
+    record_base: usize = 0,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -136,8 +137,13 @@ const Builder = struct {
             if (self.record_has_last and token <= self.record_last_token) self.record_valid = false;
             self.record_has_last = true;
             self.record_last_token = token;
-            record_types[token] = @intCast(@intFromEnum(token_type) + 1);
-            self.record_mods.?[token] = @bitCast(token_modifiers);
+            const index = @as(usize, token) -| self.record_base;
+            if (token < self.record_base or index >= record_types.len) {
+                self.record_valid = false;
+            } else {
+                record_types[index] = @intCast(@intFromEnum(token_type) + 1);
+                self.record_mods.?[index] = @bitCast(token_modifiers);
+            }
         }
     }
 
@@ -1344,17 +1350,44 @@ pub fn writeSemanticTokens(
     // edits reuse the token and node arrays and keep every class. Replaying
     // the recorded classes skips the AST walk and all symbol resolution.
     const store = handle.impl.store;
-    const cacheable = loc == null and !limited and handle.creation_id != 0;
+    const starts = handle.tree.tokens.items(.start);
+    // Tokens the request can emit. A range starts one token early so a token
+    // straddling its start is included; tokens starting at or after its end
+    // are dropped by the range clamp.
+    var span_start: usize = 0;
+    var span_end: usize = starts.len;
+    if (loc) |l| {
+        var low: usize = 0;
+        var high: usize = starts.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            if (starts[middle] < l.start) low = middle + 1 else high = middle;
+        }
+        span_start = if (low == 0) 0 else low - 1;
+        var end_low = span_start;
+        var end_high: usize = starts.len;
+        while (end_low < end_high) {
+            const middle = end_low + (end_high - end_low) / 2;
+            if (starts[middle] < l.end) end_low = middle + 1 else end_high = middle;
+        }
+        span_end = end_low;
+    }
+
+    const cacheable = !limited and handle.creation_id != 0;
     if (cacheable) {
         if (store.getTokenClassification(handle.creation_id)) |cached| {
             if (cached.structural_generation == handle.structural_generation and
                 cached.overlapping == overlappingTokenSupport and
-                cached.token_count == handle.tree.tokens.len)
+                cached.token_count == handle.tree.tokens.len and
+                span_start >= cached.valid_start and
+                span_end <= cached.valid_end)
             {
-                for (cached.types, 0..) |encoded, token_index| {
+                var token_index = span_start;
+                while (token_index < span_end) : (token_index += 1) {
+                    const encoded = cached.types[token_index - cached.valid_start];
                     if (encoded == 0) continue;
                     const token_type: TokenType = @enumFromInt(encoded - 1);
-                    const token_mods: TokenModifiers = @bitCast(cached.mods[token_index]);
+                    const token_mods: TokenModifiers = @bitCast(cached.mods[token_index - cached.valid_start]);
                     try builder.add(@intCast(token_index), token_type, token_mods);
                 }
                 return try builder.finish();
@@ -1364,13 +1397,15 @@ pub fn writeSemanticTokens(
 
     var recorded: ?struct { types: []u8, mods: []u16 } = null;
     if (cacheable) {
-        const record_types = try store.allocator.alloc(u8, handle.tree.tokens.len);
+        const count = span_end - span_start;
+        const record_types = try store.allocator.alloc(u8, count);
         errdefer store.allocator.free(record_types);
-        const record_mods = try store.allocator.alloc(u16, handle.tree.tokens.len);
+        const record_mods = try store.allocator.alloc(u16, count);
         errdefer store.allocator.free(record_mods);
         @memset(record_types, 0);
         builder.record_types = record_types;
         builder.record_mods = record_mods;
+        builder.record_base = span_start;
         recorded = .{ .types = record_types, .mods = record_mods };
     }
 
@@ -1392,6 +1427,8 @@ pub fn writeSemanticTokens(
                 .structural_generation = handle.structural_generation,
                 .overlapping = overlappingTokenSupport,
                 .token_count = handle.tree.tokens.len,
+                .valid_start = span_start,
+                .valid_end = span_end,
                 .types = record.types,
                 .mods = record.mods,
             });

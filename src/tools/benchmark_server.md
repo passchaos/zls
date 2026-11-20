@@ -4084,3 +4084,18 @@ before and 2716.8/2618.3/2675.0 us after (about -94%). Range requests
 and repeated requests without edits (served by the encoded payload
 cache) stayed unchanged. The agent-learn end-to-end probe still
 reports the expected 1270/1265 token words after its comment edits.
+
+Range requests record and replay a token-index span as well. The
+recorded classes are stored offset by the span start, so a viewport
+request only allocates and records the tokens it can emit; a later
+request whose token span lies inside the recorded span replays it. The
+span starts one token before the range so a token straddling the start
+is included, and ends at the first token starting at or after the
+range end. The test now also requests a range, edits a comment, and
+requests a subrange, comparing every payload with a fresh computation.
+
+`semanticTokensRange` over lines 0-1000 of `src/analysis.zig`,
+post-edit, CPU-time timer, 21 rounds, three interleaved pairs: minima
+3421.6/3497.5/3270.3 us before and 181.4/128.5/130.9 us after (about
+-96%). On the doc-comment fixture (201 rounds) minima went from
+44.1/44.2 us to 14.3/14.5 us.
