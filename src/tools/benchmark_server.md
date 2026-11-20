@@ -2929,3 +2929,23 @@ initial allocation about twice the final size on the doc-comment
 fixture, and the closing `realloc` to the exact size then copies and
 poisons the discarded tail. Three interleaved pairs: 885.7 us before and
 909.8 us after on the minima, every after-run higher. Reverted.
+
+## Skipping the exact-size response shrink did not pay off
+
+`finishResponse` reallocates the JSON buffer down to the written length.
+Skipping that shrink (leaving the capacity hint's slack in place) was
+measured on the serialized completion and semantic token responses:
+completion minima averaged 942.2 us before and 943.4 us after, semantic
+tokens 1791.6 us and 1760.7 us with mixed order. The allocator resizes
+large buffers in place, so the shrink is not a cost worth changing the
+ownership contract for. Reverted.
+
+## Preheating the request arena did not pay off
+
+Analysis requests start from an empty message arena and grow
+geometrically; a 134 KiB document allocates a few megabytes per request.
+Preheating the arena with one chunk of `max(64 KiB, source length)`
+before creating the analyser was measured through an environment-gated
+branch in `initAnalyser` so both sides shared one binary: three
+interleaved pairs on post-edit semantic tokens moved from 1307.8 us to
+1340.8 us of minimum, every preheated run higher. Reverted.
