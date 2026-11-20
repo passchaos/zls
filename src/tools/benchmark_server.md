@@ -2101,3 +2101,14 @@ interleaved, 501 rounds per run: minima 1431.0/1435.6 us before and
 1626.3/1629.5 us). The 966-line file moved from 630.7/682.7 us to
 611.5/645.7 us under a noisy host. Completion is unaffected (it does not
 use this builder). The full suite is green.
+
+## Comment bodies jump to the next newline
+
+`Builder.handleComments` walked comment bytes one at a time to find the
+comment end. The scan now uses the vectorized `std.mem.findScalarPos` for
+the next newline, so long doc comments are skipped in blocks.
+
+Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
+interleaved, 501 rounds per run: minima 1338.9/1340.8 us before and
+1304.6/1312.1 us after (about 2.3%). The 966-line code file stayed within
+noise. The full suite is green.

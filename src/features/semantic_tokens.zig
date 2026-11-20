@@ -152,9 +152,10 @@ const Builder = struct {
             if (i + 2 < to and (source[i + 2] == '!' or source[i + 2] == '/'))
                 mods.documentation = true;
 
-            while (i < to and source[i] != '\n') : (i += 1) {}
+            const comment_end = std.mem.findScalarPos(u8, source[0..to], comment_start, '\n') orelse to;
+            i = comment_end;
 
-            try self.addDirect(.comment, mods, .{ .start = comment_start, .end = i });
+            try self.addDirect(.comment, mods, .{ .start = comment_start, .end = comment_end });
         }
     }
 
