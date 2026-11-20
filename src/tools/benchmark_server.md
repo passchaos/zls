@@ -3434,3 +3434,19 @@ Completion and semantic token requests stayed within noise on both
 fixtures (their rounds include the same edit, but the freed buffers are
 reused by the following analysis). The full suite passes 1381 of 1381
 in all three optimize modes.
+
+## Inlay walks start from an unpoisoned stack
+
+The inlay builder creates one `ast.Walker` per top-level node, and
+every walker started with a single `append` and freed its stack after
+the walk. On the 2,402-line fixture that is roughly 800 small stacks
+per request, each poisoned on allocation and again on free. Walkers
+now reserve eight entries through the new
+`ensureArrayListCapacityUnpoisoned` helper, grow through it, and
+release the stack without the poison pass.
+
+Inlay hints over the full range, CPU-time timer, 501 rounds,
+interleaved pairs: minima 739.2/741.7/742.3/743.3 us before and
+693.4/695.5/693.3/701.1 us after (about -6%, every after-run lower).
+Semantic tokens and completion stayed within noise, and all three
+optimize modes pass 1382 of 1382 tests.

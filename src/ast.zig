@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const offsets = @import("offsets.zig");
+const multi_array_list = @import("multi_array_list.zig");
 const Ast = std.zig.Ast;
 const Node = Ast.Node;
 const full = Ast.full;
@@ -1532,9 +1533,15 @@ pub const Iterator = union(enum) {
 pub const Walker = struct {
     stack: std.ArrayList(Stack),
 
+    /// Most walks stay shallow, so the initial stack is allocated without the
+    /// allocator's poison fill and covers a typical expression depth.
+    const initial_capacity = 8;
+
     pub fn init(allocator: std.mem.Allocator, tree: *const Ast, node: Ast.Node.Index) error{OutOfMemory}!Walker {
         var stack: std.ArrayList(Stack) = .empty;
-        try stack.append(allocator, .{
+        errdefer stack.deinit(allocator);
+        try multi_array_list.ensureArrayListCapacityUnpoisoned(allocator, &stack, initial_capacity);
+        stack.appendAssumeCapacity(.{
             .node = node,
             .it = .init(tree, node),
         });
@@ -1542,7 +1549,7 @@ pub const Walker = struct {
     }
 
     pub fn deinit(walker: *Walker, allocator: std.mem.Allocator) void {
-        walker.stack.deinit(allocator);
+        multi_array_list.deinitArrayListUnpoisoned(allocator, &walker.stack);
         walker.* = undefined;
     }
 
@@ -1560,7 +1567,10 @@ pub const Walker = struct {
                 return .{ .close = node };
             };
             std.debug.assert(node != .root);
-            try walker.stack.append(allocator, .{
+            if (walker.stack.items.len == walker.stack.capacity) {
+                try multi_array_list.ensureArrayListCapacityUnpoisoned(allocator, &walker.stack, walker.stack.items.len + 1);
+            }
+            walker.stack.appendAssumeCapacity(.{
                 .node = node,
                 .it = .init(tree, node),
             });

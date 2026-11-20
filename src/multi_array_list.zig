@@ -71,6 +71,30 @@ pub fn deinitArrayListUnpoisoned(allocator: std.mem.Allocator, list: anytype) vo
     list.* = .empty;
 }
 
+/// Grows an `std.ArrayList` without the safe-mode poison fill. The caller
+/// must write every appended element before it is read.
+pub fn ensureArrayListCapacityUnpoisoned(
+    allocator: std.mem.Allocator,
+    list: anytype,
+    minimum_capacity: usize,
+) error{OutOfMemory}!void {
+    if (minimum_capacity <= list.capacity) return;
+    const T = std.meta.Elem(@TypeOf(list.items));
+    const new_capacity = std.ArrayList(T).growCapacity(minimum_capacity);
+    const new_bytes = allocator.rawAlloc(
+        new_capacity * @sizeOf(T),
+        .fromByteUnits(@alignOf(T)),
+        @returnAddress(),
+    ) orelse return error.OutOfMemory;
+    const new_items: [*]T = @ptrCast(@alignCast(new_bytes));
+    @memcpy(new_items[0..list.items.len], list.items);
+    if (list.capacity != 0) {
+        allocator.rawFree(std.mem.sliceAsBytes(list.allocatedSlice()), .fromByteUnits(@alignOf(T)), @returnAddress());
+    }
+    list.items.ptr = new_items;
+    list.capacity = new_capacity;
+}
+
 /// Grows an `std.array_hash_map` entry storage without the safe-mode poison
 /// fill, then lets the map allocate its index header when the requested
 /// capacity crosses the linear-scan threshold. Every entry is written before
@@ -211,6 +235,26 @@ test "unpoisoned deinit releases storage" {
     try array.append(allocator, 7);
     deinitArrayListUnpoisoned(allocator, &array);
     try std.testing.expectEqual(@as(usize, 0), array.capacity);
+}
+
+test "unpoisoned array list growth preserves elements" {
+    const Item = struct { large: u64, small: u8 };
+    const allocator = std.testing.allocator;
+    var list: std.ArrayList(Item) = .empty;
+    defer deinitArrayListUnpoisoned(allocator, &list);
+
+    for (0..100) |index| {
+        if (list.items.len == list.capacity) {
+            try ensureArrayListCapacityUnpoisoned(allocator, &list, list.items.len + 1);
+        }
+        list.appendAssumeCapacity(.{ .large = index * 7, .small = @intCast(index) });
+    }
+
+    try std.testing.expectEqual(@as(usize, 100), list.items.len);
+    for (list.items, 0..) |item, index| {
+        try std.testing.expectEqual(@as(u64, index) * 7, item.large);
+        try std.testing.expectEqual(@as(u8, @intCast(index)), item.small);
+    }
 }
 
 /// Shrinks a MultiArrayList to its current length. The fields are first
