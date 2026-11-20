@@ -3250,3 +3250,13 @@ slice before the loop was measured across eight interleaved pairs:
 the original. Loading the slice's pointer array costs more than
 recomputing it from comptime-known offsets, the same result as the
 earlier scope-view cache attempt. Reverted.
+
+## Reusing the validation child for the scope descent did not measure
+
+When the scope memo's range contained the position but a child scope did
+too, the descent restarted from the root even though the validation had
+already found the containing child. Descending from that child is
+algorithmically shorter but was within noise across six interleaved
+pairs: 972.0 us before and 969.2 us after on the minima, four pairs
+favoring the change and two not. Reverted to keep the lookup path
+simple.
