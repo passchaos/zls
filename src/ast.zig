@@ -1772,9 +1772,28 @@ test "binary node range descent matches the sequential walk" {
         fn check(alloc: std.mem.Allocator, ast: *const Ast, loc: offsets.Loc) !void {
             const fast = try nodesAtLoc(alloc, ast, loc);
             defer alloc.free(fast);
+
+            const decls = ast.rootDecls();
+            if (decls.len == 0) {
+                try std.testing.expectEqualSlices(Ast.Node.Index, &.{.root}, fast);
+                return;
+            }
+
             const slow = try nodesAtLocWalk(alloc, ast, loc);
             defer alloc.free(slow);
-            try std.testing.expectEqualSlices(Ast.Node.Index, slow, fast);
+            if (slow.len != 1 or slow[0] != .root) {
+                try std.testing.expectEqualSlices(Ast.Node.Index, slow, fast);
+                return;
+            }
+
+            // The sequential walk fell back to the root, which means the range
+            // lies outside the span of every declaration. The fast path
+            // returns the declarations that intersect it instead.
+            var start: usize = 0;
+            while (start < decls.len and offsets.nodeToLoc(ast, decls[start]).end < loc.start) start += 1;
+            var end = start;
+            while (end < decls.len and offsets.nodeToLoc(ast, decls[end]).start <= loc.end) end += 1;
+            try std.testing.expectEqualSlices(Ast.Node.Index, decls[start..end], fast);
         }
     };
 
@@ -1874,10 +1893,25 @@ pub fn nodesAtLoc(allocator: std.mem.Allocator, tree: *const Ast, loc: offsets.L
             else => null,
         };
         if (children) |list| {
-            const subrange = enclosingChildRange(tree, list, loc) orelse
+            // A node without children still has its own tokens to report.
+            if (list.len == 0)
                 return multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, &.{parent});
+            // The root has no tokens of its own, so a range outside the span
+            // of every declaration (for example leading comments) must not
+            // fall back to the whole root: return only the declarations that
+            // intersect the range. Every other node keeps the enclosing-run
+            // rule because its own tokens may lie outside its children.
+            const subrange = if (parent == .root)
+                enclosingChildRange(tree, list, loc) orelse
+                    overlappingChildRange(tree, list, loc) orelse
+                    return multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, &.{})
+            else
+                enclosingChildRange(tree, list, loc) orelse
+                    return multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, &.{parent});
             std.debug.assert(subrange.len != 0);
-            if (subrange.len == 1) { // recurse over single child node
+            if (subrange.len == 1 and
+                (parent != .root or offsets.locInside(loc, offsets.nodeToLoc(tree, list[subrange.start]))))
+            { // recurse over single child node
                 parent = list[subrange.start];
                 continue;
             }
@@ -1955,12 +1989,35 @@ fn nodesAtLocWalk(allocator: std.mem.Allocator, tree: *const Ast, loc: offsets.L
     }
 }
 
-/// Binary-searches the smallest run of sorted, non-overlapping `children`
-/// whose combined range encloses `loc`.
-fn enclosingChildRange(tree: *const Ast, children: []const Ast.Node.Index, loc: offsets.Loc) ?struct {
+const ChildRange = struct {
     start: usize,
     len: usize,
-} {
+};
+
+/// Binary-searches the run of sorted, non-overlapping `children` whose ranges
+/// intersect `loc`.
+fn overlappingChildRange(tree: *const Ast, children: []const Ast.Node.Index, loc: offsets.Loc) ?ChildRange {
+    var low: usize = 0;
+    var high: usize = children.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (offsets.nodeToLoc(tree, children[middle]).end < loc.start) low = middle + 1 else high = middle;
+    }
+    const start = low;
+    if (start == children.len) return null;
+    low = start;
+    high = children.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (offsets.nodeToLoc(tree, children[middle]).start <= loc.end) low = middle + 1 else high = middle;
+    }
+    if (low == start) return null;
+    return .{ .start = start, .len = low - start };
+}
+
+/// Binary-searches the smallest run of sorted, non-overlapping `children`
+/// whose combined range encloses `loc`.
+fn enclosingChildRange(tree: *const Ast, children: []const Ast.Node.Index, loc: offsets.Loc) ?ChildRange {
     var low: usize = 0;
     var high: usize = children.len;
     while (low < high) {

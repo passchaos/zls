@@ -102,6 +102,13 @@ const Builder = struct {
     /// token reuses it instead of scanning the name again.
     known_loc_token: ?Ast.TokenIndex = null,
     known_loc: offsets.Loc = .{ .start = 0, .end = 0 },
+    /// Bounds a range request: tokens outside the requested range are not
+    /// emitted, and the final comment scan stops at `range_end`. The defaults
+    /// cover the whole document without optional checks on the emit path.
+    range_start: usize = 0,
+    range_end: usize = std.math.maxInt(usize),
+    /// Whether `range_start`/`range_end` bound this request.
+    bounded: bool = false,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -112,13 +119,16 @@ const Builder = struct {
             break :blk self.known_loc;
         } else offsets.tokenToLoc(tree, token);
         // Tokens never contain comments, so the scan starts after the last
-        // emitted token instead of rescanning its text.
-        try self.handleComments(self.source_index, loc.start);
+        // emitted token instead of rescanning its text. A range request stops
+        // the scan at its end so later comments are not emitted.
+        const scan_end = if (self.bounded) @min(self.range_end, loc.start) else loc.start;
+        try self.handleComments(self.source_index, scan_end);
         try self.addDirect(token_type, token_modifiers, loc);
     }
 
     fn finish(self: *Builder) error{OutOfMemory}!types.semantic_tokens.Result {
-        try self.handleComments(self.source_index, self.handle.tree.source.len);
+        const source_len = self.handle.tree.source.len;
+        try self.handleComments(self.source_index, @min(self.range_end, source_len));
         // The buffer lives in the request arena; returning it directly keeps
         // the reserved capacity instead of copying to an exact-size slice.
         return .{ .data = self.token_buffer.items };
@@ -179,6 +189,10 @@ const Builder = struct {
     fn addDirect(self: *Builder, token_type: TokenType, token_modifiers: TokenModifiers, loc: offsets.Loc) error{OutOfMemory}!void {
         std.debug.assert(loc.start <= loc.end);
         std.debug.assert(self.previous_source_index <= self.source_index);
+        // A range request only reports tokens that intersect the range.
+        if (self.bounded) {
+            if (loc.end <= self.range_start or loc.start >= self.range_end) return;
+        }
         if (loc.start < self.previous_source_index) return;
         if (!self.overlappingTokenSupport and loc.start < self.source_index) return;
         // Partial mode drops the token classes that make a full payload large;
@@ -1293,6 +1307,9 @@ pub fn writeSemanticTokens(
         .overlappingTokenSupport = overlappingTokenSupport,
         .source_is_ascii = source_is_ascii,
         .line_starts = if (source_is_ascii) try handle.getLineStarts() else &.{},
+        .range_start = if (loc) |l| l.start else 0,
+        .range_end = if (loc) |l| l.end else std.math.maxInt(usize),
+        .bounded = loc != null,
     };
     // Tokens are emitted per source token; reserving that upper bound once
     // avoids the buffer's doubling copies and replaced arrays. The buffer is

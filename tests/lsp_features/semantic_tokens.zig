@@ -2278,6 +2278,59 @@ fn testSemanticTokens(source: [:0]const u8, expected_tokens: []const TokenData) 
     try testSemanticTokensOptions(source, expected_tokens, .{});
 }
 
+test "range tokens stay inside the requested range" {
+    const source =
+        \\// leading comment
+        \\const alpha = 1;
+        \\const beta = alpha + 1;
+        \\const gamma = beta + 1;
+    ;
+    const Check = struct {
+        fn check(src: [:0]const u8, range: types.Range) !void {
+            var ctx: Context = try .init();
+            defer ctx.deinit();
+
+            const uri = try ctx.addDocument(.{ .source = src });
+            const params: types.semantic_tokens.Params.Range = .{
+                .textDocument = .{ .uri = uri.raw },
+                .range = range,
+            };
+            const response = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/semanticTokens/range", params) orelse
+                return error.InvalidResponse;
+
+            const loc = offsets.rangeToLoc(src, range, .@"utf-16");
+            var token_it: TokenIterator = .init(src, response.data);
+            var token_count: usize = 0;
+            while (token_it.next()) |token| {
+                token_count += 1;
+                try std.testing.expect(token.loc.start >= loc.start);
+                try std.testing.expect(token.loc.end <= loc.end);
+            }
+            try std.testing.expect(token_count != 0);
+        }
+    };
+
+    // A range that only covers the leading comment must not report tokens for
+    // the declarations below it.
+    try Check.check(source, .{
+        .start = .{ .line = 0, .character = 0 },
+        .end = .{ .line = 1, .character = 0 },
+    });
+
+    // A range starting at the top of the file and ending in the middle must
+    // clamp both ends.
+    try Check.check(source, .{
+        .start = .{ .line = 0, .character = 0 },
+        .end = .{ .line = 2, .character = 23 },
+    });
+
+    // A range covering a single declaration line.
+    try Check.check(source, .{
+        .start = .{ .line = 2, .character = 0 },
+        .end = .{ .line = 2, .character = 23 },
+    });
+}
+
 fn testSemanticTokensOptions(
     source: [:0]const u8,
     expected_tokens: []const TokenData,

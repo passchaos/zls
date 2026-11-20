@@ -3770,3 +3770,36 @@ and completion and semantic tokens stayed within noise.
 `semanticTokensRange` also uses `nodesAtLoc`; on the same fixture
 (lines 0-100, post-edit, 501 rounds, three interleaved pairs) minima
 went from 92.1/91.7/91.9 us to 70.0/69.6/69.5 us (about -24%).
+
+## Range requests no longer walk the whole file
+
+A range that starts before the first declaration (for example at line 0
+of a file with leading comments) made `ast.nodesAtLoc` return the root
+node, so `semanticTokens/range` and `inlayHint` walked every top-level
+declaration even for a one-line viewport. The root has no tokens of its
+own, so it now returns the root declarations that intersect the range
+instead; a single declaration that fully encloses the range is still
+descended. Every other node keeps the enclosing-run rule because its
+own tokens may lie outside its children. `semanticTokens/range` also
+clamps emitted tokens and its comment scan to the requested range, so
+the result no longer includes tokens outside the viewport. A new test
+checks that every returned token stays inside the range, and the node
+range test compares the fast path against a sequential reference.
+
+Doc-comment fixture, `semanticTokensRange` over lines 0-100,
+post-edit, CPU-time timer, 501 rounds, interleaved pairs: minima
+69.5/71.0 us before and 44.0/44.0 us after (about -37%).
+
+Large-file results on `src/analysis.zig` (about 1 MB), post-edit,
+CPU-time timer, 21 rounds:
+- `semanticTokensRange` over leading comments only (line 1, column 0):
+  51.6 ms to 68.9 us.
+- `semanticTokensRange` over lines 0-100: 53.1 ms to 173.7 us.
+- `semanticTokensRange` over lines 0-1000: 50.4 ms to 3.48 ms.
+- `inlayHint` over leading comments only: 104.8 ms to 66.7 us.
+- `inlayHint` over lines 0-100: 106.1 ms to 364.9 us.
+
+Full-document semantic tokens stayed within noise (minima 737-742 us
+before and 741-744 us after across three interleaved pairs); the range
+bounds are checked behind one `bounded` flag so the full path keeps its
+previous emit loop.

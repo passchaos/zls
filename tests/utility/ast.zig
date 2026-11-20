@@ -90,7 +90,7 @@ test "nodesAtLoc" {
     );
     try testNodesAtLoc(
         \\<outer><inner>fn foo(alpha: u32) void {}
-        \\const _ = foo(5);<inner><outer>
+        \\const _ = foo(5)<inner><outer>;
     );
     try testNodesAtLoc(
         \\var alpha = 1;
