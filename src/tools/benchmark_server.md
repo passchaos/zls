@@ -3522,3 +3522,20 @@ minima 558.1/559.9/558.9/555.9 us before and 555.0/550.4/554.1/552.6 us
 after (about -1%, every after-run lower). Plain completion moved about
 -1.3%, and the 200-instantiation completion stayed neutral. The full
 suite is green.
+
+## Binding resolution returns cached entries by pointer
+
+`resolveTypeOfNodeInternal` asked `resolveBindingOfNodeInternal` for a
+whole `Binding` (160 bytes: a 152-byte `Type` plus `is_const`) and then
+kept only `.type`. The core now returns a pointer: cached entries point
+into the node cache's fixed chunks, specialization entries point into
+the map after a re-lookup, and uncached results (comptime interpreter,
+computed bindings) are written to a caller-provided stack slot. The
+value-returning wrapper stays for the other call sites.
+
+Doc-comment completion, CPU-time timer, 501 rounds, interleaved pairs:
+minima 552.5/549.8/546.2/550.1 us before and 541.8/546.6/545.9/543.0 us
+after (about -1.2%, every after-run lower). The 200-instantiation
+completion moved about -1.2%, semantic tokens about -1.7%, and inlay
+hints about -1.1%. The full suite passes 1382 of 1382 in all three
+optimize modes.

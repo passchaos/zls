@@ -17282,7 +17282,8 @@ pub fn resolveTypeOfNode(analyser: *Analyser, options: ResolveOptions) Error!?Ty
 }
 
 fn resolveTypeOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Error!?Type {
-    const binding = try analyser.resolveBindingOfNodeInternal(options) orelse return null;
+    var storage: Binding = undefined;
+    const binding = try analyser.resolveBindingPtrOfNodeInternal(options, &storage) orelse return null;
     return binding.type;
 }
 
@@ -17448,9 +17449,24 @@ pub fn resolveBindingOfNode(analyser: *Analyser, options: ResolveOptions) Error!
 }
 
 fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Error!?Binding {
+    var storage: Binding = undefined;
+    const binding = try analyser.resolveBindingPtrOfNodeInternal(options, &storage) orelse return null;
+    return binding.*;
+}
+
+/// Resolves a binding and returns a pointer to it. Cached bindings point into
+/// the node cache; other results are written to `storage`. The pointer stays
+/// valid until the caller resolves another specialized node.
+fn resolveBindingPtrOfNodeInternal(
+    analyser: *Analyser,
+    options: ResolveOptions,
+    storage: *Binding,
+) Error!?*const Binding {
     if (analyser.typeof_comptime_values) |values| {
         if (values.get(options.node_handle)) |cached| {
-            return if (cached) |value| .{ .type = value, .is_const = true } else null;
+            const value = cached orelse return null;
+            storage.* = .{ .type = value, .is_const = true };
+            return storage;
         }
     }
     const old_bindings = analyser.generic_bindings;
@@ -17504,7 +17520,9 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
         // while leaving the interpreter's normal expression budget unchanged.
         if (!interpreter.enterExpressionWithLimit(16)) return null;
         defer interpreter.leaveExpression();
-        return analyser.resolveBindingOfNodeUncached(options);
+        const binding = try analyser.resolveBindingOfNodeUncached(options) orelse return null;
+        storage.* = binding;
+        return storage;
     }
 
     // A bound identifier already carries the complete specialization value.
@@ -17519,14 +17537,19 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
             const is_escaped = tree.source[tree.tokenStart(name_token)] == '@';
             if (!is_escaped) {
                 if (std.mem.eql(u8, name, "_")) return null;
-                if (try analyser.resolvePrimitive(name)) |primitive| return .{
-                    .type = Type.fromIP(analyser, analyser.ip.typeOf(primitive), primitive),
-                    .is_const = true,
-                };
+                if (try analyser.resolvePrimitive(name)) |primitive| {
+                    storage.* = .{
+                        .type = Type.fromIP(analyser, analyser.ip.typeOf(primitive), primitive),
+                        .is_const = true,
+                    };
+                    return storage;
+                }
             }
             if (try analyser.lookupSymbolGlobal(handle, name, tree.tokenStart(name_token))) |declaration| {
-                if (bindings.get(.{ .handle = declaration.handle, .token = declaration.nameToken() })) |bound|
-                    return .{ .type = bound, .is_const = true };
+                if (bindings.get(.{ .handle = declaration.handle, .token = declaration.nameToken() })) |bound| {
+                    storage.* = .{ .type = bound, .is_const = true };
+                    return storage;
+                }
             }
         }
     }
@@ -17544,7 +17567,7 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
             if (analyser.display_bindings) |display_bindings| display_bindings.* else .empty,
         );
         const cached = try analyser.resolved_specialized_nodes.getOrPut(analyser.gpa, analyser.arena, key);
-        if (cached.found_existing) return cached.value_ptr.*;
+        if (cached.found_existing) return if (cached.value_ptr.*) |*binding| binding else null;
         cached.value_ptr.* = null;
         errdefer _ = analyser.resolved_specialized_nodes.remove(key);
 
@@ -17560,8 +17583,10 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
             std.debug.assert(finished.node == node_with_uri.node and finished.uri.eql(node_with_uri.uri));
         }
         const binding = try analyser.resolveBindingOfNodeUncached(options);
-        analyser.resolved_specialized_nodes.getPtr(key).?.* = binding;
-        return binding;
+        // Resolving may have grown the map, so re-lookup before storing.
+        const entry = analyser.resolved_specialized_nodes.getPtr(key).?;
+        entry.* = binding;
+        return if (entry.*) |*resolved| resolved else null;
     }
 
     const node_handle = options.node_handle;
@@ -17572,17 +17597,21 @@ fn resolveBindingOfNodeInternal(analyser: *Analyser, options: ResolveOptions) Er
     else
         &analyser.resolved_nodes;
     const cache_key = try analyser.nodeResolutionKey(node_handle.handle, node_handle.node);
-    if (cache.lookup(cache_key)) |index| return cache.value(index).*;
+    if (cache.lookup(cache_key)) |index| {
+        return if (cache.value(index).*) |*binding| binding else null;
+    }
 
     // we insert null before resolving the type so that a recursive definition doesn't result in an infinite loop
     const index = try cache.insert(analyser.cache_allocator, cache_key);
 
     const binding = try analyser.resolveBindingOfNodeUncached(options);
-    if (binding != null) {
-        cache.value(index).* = binding;
+    if (binding) |resolved| {
+        cache.value(index).* = resolved;
+        if (cache.value(index).*) |*stored| return stored;
+        unreachable;
     }
 
-    return binding;
+    return null;
 }
 
 fn fieldAccessChainContainsCall(tree: *const Ast, node: Ast.Node.Index, depth: u8) bool {
