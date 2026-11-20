@@ -24499,24 +24499,23 @@ pub const EnclosingScopeIterator = struct {
         const scope_locs = self.document_scope.scopes.items(.loc);
         const result = self.current_scope;
 
-        const Context = struct {
-            scope_locs: []const DocumentScope.Scope.SmallLoc,
-            source_index: usize,
-
-            fn compare(ctx: @This(), scope_index: Scope.Index) std.math.Order {
-                const child_scope = ctx.scope_locs[@intFromEnum(scope_index)];
-                if (ctx.source_index < child_scope.start) return .lt;
-                if (child_scope.end < ctx.source_index) return .gt;
-                return .eq;
+        // Child scopes are sorted by location. Search inline instead of going
+        // through `std.sort.binarySearch` and its comparator context.
+        var low: usize = 0;
+        var high: usize = scopes.len;
+        self.current_scope = .none;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            const child_scope = scope_locs[@intFromEnum(scopes[middle])];
+            if (self.source_index < child_scope.start) {
+                high = middle;
+            } else if (child_scope.end < self.source_index) {
+                low = middle + 1;
+            } else {
+                self.current_scope = scopes[middle].toOptional();
+                break;
             }
-        };
-
-        self.current_scope = if (std.sort.binarySearch(
-            Scope.Index,
-            scopes,
-            Context{ .scope_locs = scope_locs, .source_index = self.source_index },
-            Context.compare,
-        )) |scope_index| scopes[scope_index].toOptional() else .none;
+        }
 
         return result;
     }

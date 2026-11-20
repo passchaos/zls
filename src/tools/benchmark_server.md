@@ -1768,3 +1768,19 @@ Unpoisoning `allocType` as well was measured separately and stayed within
 noise under the same load, so only the cache allocations keep the raw
 path.
 
+## Scope iterator searches children inline
+
+`EnclosingScopeIterator.next` binary-searched the child scopes through
+`std.sort.binarySearch` with a comparator context for every enclosing
+level of every identifier lookup. The search is now written inline over
+the scope locations, removing the generic comparator call and the context
+copy.
+
+200-instantiation file, ABBA interleaved, 101 rounds per run (host load
+15, so absolute values are inflated): minima 1563.8/1339.2/1273.5/1397.9
+us before and 1397.0/1326.7/1278.6/1285.9 us after (all four pairs lower;
+averages 1393.6 us and 1322.1 us). Doc-comment-heavy completion moved
+from 573.0/571.4 us to 545.4/545.8 us (about 4.7%); plain completion,
+hover, shared-instantiation completion, and inlay hints stayed within
+noise. The full suite is green.
+
