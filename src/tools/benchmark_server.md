@@ -1516,3 +1516,14 @@ call sites measured minima 2,433.9/2,437.6/2,446.7/2,523.2/2,450.4/
 2,493.3 us before and 183.3/176.8/174.1/174.5/173.2/175.5 us after (about
 14x faster). The doc-free benchmark file stayed within noise (about
 93 us), and the full suite stays green.
+
+## Lazy function doc comments did not pay off
+
+Making `Type.docComments` extract function documentation on demand instead
+of collecting it during type resolution removed the eager work for
+requests that never display documentation, but completion then extracted
+the same block twice per function (the declaration path and the type
+path), which made the doc-comment-heavy completion workload about 17%
+slower (715 to 840 us). The per-request `collect_doc_comments` gate and the
+completion-side reuse remain the better trade-off; the experiment was
+reverted.
