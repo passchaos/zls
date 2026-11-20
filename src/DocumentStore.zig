@@ -922,7 +922,13 @@ pub const Handle = struct {
         }
         self.line_index.deinit(allocator);
         if (self.impl.has_tree_and_source) {
-            allocator.free(self.tree.source);
+            // The whole document is about to be released; skip the safe-mode
+            // poison pass that `free` would run over its bytes.
+            allocator.rawFree(
+                @constCast(self.tree.source.ptr[0 .. self.tree.source.len + 1]),
+                .of(u8),
+                @returnAddress(),
+            );
             if (!arena_owns_analysis) self.tree.deinit(analysis_allocator);
         }
         self.impl.analysis_arena.deinit(allocator);

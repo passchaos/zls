@@ -2327,3 +2327,16 @@ interleaved, 501 rounds per run: `didChange` on the doc-comment-heavy
 134 KiB file moved from 503.0/503.9 us to 417.5/415.1 us (about 17%).
 Files below the arena threshold are unchanged. The new `didChange`
 benchmark mode times the edit notification itself.
+
+## The document source is freed without the poison pass
+
+`Handle.deinit` released the whole document source with `Allocator.free`,
+which runs the safe-mode poison pass over every byte before the free. The
+buffer is allocated as a sentinel-terminated `u8` slice by both the
+`didChange` duplication and `readFileAlloc`, so it is now released with
+`rawFree` over the same byte range.
+
+`didChange` after an edit, ABBA interleaved, 501 rounds per run: the
+doc-comment-heavy file moved from 528.0/500.3 us to 496.5/486.7 us, and
+the plain 966-line file from 190.4/184.4 us to 176.1/176.9 us (about
+5%). The full suite is green.
