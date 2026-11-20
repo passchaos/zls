@@ -23971,6 +23971,9 @@ pub const TokenWithHandle = struct {
 
     pub fn eql(a: TokenWithHandle, b: TokenWithHandle) bool {
         if (a.token != b.token) return false;
+        // A request usually keeps one handle per document, so the pointer
+        // check avoids comparing the URI strings for every binding lookup.
+        if (a.handle == b.handle) return true;
         if (!a.handle.uri.eql(b.handle.uri)) return false;
         return true;
     }
@@ -23978,9 +23981,13 @@ pub const TokenWithHandle = struct {
     pub const Context = struct {
         pub fn hash(self: Context, token_handle: TokenWithHandle) u32 {
             _ = self;
-            var hasher: std.hash.Wyhash = .init(0);
-            token_handle.hashWithHasher(&hasher);
-            return @truncate(hasher.final());
+            // Mix the token index into the cached URI hash directly instead
+            // of constructing a Wyhash for every small binding lookup.
+            var h = token_handle.handle.uri.hash() +% (@as(u64, token_handle.token) *% 0x9e3779b97f4a7c15);
+            h ^= h >> 33;
+            h *%= 0xff51afd7ed558ccd;
+            h ^= h >> 33;
+            return @truncate(h);
         }
 
         pub fn eql(self: Context, a: TokenWithHandle, b: TokenWithHandle, b_index: usize) bool {

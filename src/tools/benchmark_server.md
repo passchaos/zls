@@ -2112,3 +2112,19 @@ Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
 interleaved, 501 rounds per run: minima 1338.9/1340.8 us before and
 1304.6/1312.1 us after (about 2.3%). The 966-line code file stayed within
 noise. The full suite is green.
+
+## Binding keys mix the URI hash without Wyhash
+
+`TokenWithHandle.Context.hash` built a Wyhash state for every binding map
+lookup; the key is only a token index plus the URI's cached hash. It now
+mixes those two values with a short splitmix-style finalizer, and
+`TokenWithHandle.eql` returns early when both tokens come from the same
+document handle instead of comparing URI strings.
+
+The 200-instantiation file, ABBA interleaved, 501 rounds per run, two
+rounds: minima 1172.0/1166.7 us and 1157.0/1154.7 us before against
+1144.2/1145.0 us and 1129.9/1128.6 us after (about 2.2% both times;
+medians 1270.6/1223.7 and 1225.4/1200.1 us against 1388.3/1207.3 and
+1200.0/1160.1 us). Post-edit semantic tokens on the doc-comment-heavy
+file moved from 1307.5/1328.5 us to 1289.5/1307.8 us (about 1.4%). The
+full suite is green.
