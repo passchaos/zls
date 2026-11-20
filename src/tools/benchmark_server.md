@@ -2834,27 +2834,27 @@ after the tree already owned it. The full suite is green.
 ## Current baselines
 
 CPU-time timer, post-edit (`fresh`), 501 rounds, minima in microseconds,
-recorded after the scope-capacity, scope-member-name, viewport-cache, and
-unpoisoned-token changes. Use these as the comparison points for the next
+recorded after the binding-map, unpoisoned-deinit, walker, and node-range
+changes at load 16. Use these as the comparison points for the next
 round of work.
 
 | workload | min |
 | --- | --- |
-| global completion, 200 identical instantiations | 1153.7 us |
-| global completion, doc-comment-heavy file (2,521 declarations) | 580.8 us |
-| global completion, plain file | 283.2 us |
-| semantic tokens, doc-comment-heavy file | 962.7 us |
-| semantic tokens, plain file | 458.4 us |
-| inlay hints, full 2,402-line range | 683.1 us |
-| folding ranges, full 2,402-line range | 181.0 us |
-| document symbols, doc-comment-heavy file | 412.6 us |
-| didChange, doc-comment-heavy file | 362.3 us |
-| didChange, plain file | 139.9 us |
-| didChange, 2,402-line file | 235.0 us |
-| hover, doc-comment-heavy file | 8.9 us |
+| global completion, 200 identical instantiations | 1101.0 us |
+| global completion, doc-comment-heavy file (2,521 declarations) | 578.1 us |
+| global completion, plain file | 286.0 us |
+| semantic tokens, doc-comment-heavy file | 971.0 us |
+| semantic tokens, plain file | 460.9 us |
+| inlay hints, full 2,402-line range | 671.7 us |
+| folding ranges, full 2,402-line range | 181.1 us |
+| document symbols, doc-comment-heavy file | 406.3 us |
+| didChange, doc-comment-heavy file | 310.3 us |
+| didChange, plain file | 117.6 us |
+| didChange, 2,402-line file | 193.2 us |
+| hover, doc-comment-heavy file | 8.2 us |
 
-Re-recorded after the doc-comment, full-mode filter, symbol-name, and
-emission changes; earlier tables in this section are superseded.
+Re-recorded after the binding-map, deinit, walker, and node-range
+changes; earlier tables in this section are superseded.
 
 Repeat requests without an edit are served from result caches: 0.2-1 us
 for completion (when the position has no items), semantic tokens, range
@@ -3466,3 +3466,25 @@ interleaved pairs: minima 698.5/699.8/696.6/699.3 us before and
 669.5/676.9/678.2/668.5 us after (about -3.5%, every after-run lower;
 medians were mixed under the noisy host). All three optimize modes
 pass 1382 of 1382 tests.
+
+## Cumulative comparison after the binding-map and deinit changes
+
+Wall clock, post-edit (`fresh`), 501 rounds, minima of two interleaved
+runs at load 16, current build versus the binary from the start of the
+optimization pass:
+
+| workload | session start | now | change |
+| --- | --- | --- | --- |
+| global completion, 200 identical instantiations | 2537.8 us | 1101.0 us | about -57% |
+| global completion, doc-comment file | 991.9 us | 578.1 us | about -42% |
+| semantic tokens, doc-comment file | 1915.3 us | 971.0 us | about -49% |
+| inlay hints, full 2,402-line range | 1334.8 us | 671.7 us | about -50% |
+| document symbols, doc-comment file | 519.4 us | 406.3 us | about -22% |
+| folding ranges, full range | 193.5 us | 181.1 us | about -6% |
+| hover, doc-comment file | 14.2 us | 8.2 us | about -42% |
+
+`didChange` cannot be compared directly because the session-start binary
+predates the benchmark mode. The later unpoisoned-deinit change alone
+moved it from about 197 us to 158 us on the 200-instantiation file and
+from about 363 us to 301 us on the doc-comment file; the current
+baselines table records the resulting minima.
