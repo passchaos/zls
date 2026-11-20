@@ -89,6 +89,9 @@ const Builder = struct {
     encoding: offsets.Encoding,
     limited: bool,
     overlappingTokenSupport: bool,
+    /// One byte per character in every supported encoding, so per-token
+    /// position math can skip the per-token ASCII checks.
+    source_is_ascii: bool,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -199,9 +202,10 @@ const Builder = struct {
         const token_text = source[loc.start..loc.end];
         var delta: offsets.Position = undefined;
         var length: usize = undefined;
-        if (self.encoding == .@"utf-16" and isAscii(delta_text) and isAscii(token_text)) {
-            // ASCII text maps one byte to one UTF-16 code unit, so the
-            // positions can be derived without decoding every byte.
+        if (self.source_is_ascii) {
+            // ASCII text maps one byte to one character in every supported
+            // encoding, so the positions can be derived without decoding
+            // every byte.
             var line: u32 = 0;
             var line_start: usize = 0;
             for (delta_text, 0..) |byte, index| {
@@ -231,8 +235,16 @@ const Builder = struct {
         self.source_index = loc.end;
     }
 
-    fn isAscii(text: []const u8) bool {
-        for (text) |byte| {
+    fn isAsciiSource(text: []const u8) bool {
+        var i: usize = 0;
+        if (std.simd.suggestVectorLength(u8)) |block_len| {
+            const Block = @Vector(block_len, u8);
+            while (i + block_len <= text.len) : (i += block_len) {
+                const block: Block = text[i..][0..block_len].*;
+                if (@reduce(.Or, block) >= 0x80) return false;
+            }
+        }
+        for (text[i..]) |byte| {
             if (byte >= 0x80) return false;
         }
         return true;
@@ -1265,6 +1277,7 @@ pub fn writeSemanticTokens(
         .encoding = encoding,
         .limited = limited,
         .overlappingTokenSupport = overlappingTokenSupport,
+        .source_is_ascii = Builder.isAsciiSource(handle.tree.source),
     };
     // Tokens are emitted per source token; reserving that upper bound once
     // avoids the buffer's doubling copies and replaced arrays. The buffer is

@@ -2085,3 +2085,19 @@ interleaved, 501 rounds per run: minima 1174.1/1176.3 us before and
 1356.8/1356.9 us before against 1357.8/1360.7 us after (neutral). Plain
 completion and the doc-comment-heavy file stayed within noise. Below the
 0.5% bar, so the variant was reverted.
+
+## Semantic tokens scan the source for ASCII once
+
+The per-token fast path in `Builder.addDirect` checked `isAscii` on both the
+gap since the previous token and the token text before deriving positions
+directly. Together those checks walked every source byte twice per request.
+The builder now scans the whole source once, with a vectorized high-bit
+check, and stores the result: ASCII sources take the direct position math
+for every token, non-ASCII sources keep the decoding path.
+
+Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
+interleaved, 501 rounds per run: minima 1431.0/1435.6 us before and
+1330.4/1363.7 us after (about 5.5%; medians 1720.0/1762.5 us and
+1626.3/1629.5 us). The 966-line file moved from 630.7/682.7 us to
+611.5/645.7 us under a noisy host. Completion is unaffected (it does not
+use this builder). The full suite is green.
