@@ -3321,3 +3321,11 @@ source order by construction. Removing the check gave 413.9 us before
 and 412.4 us after on four interleaved pairs (about 0.4%, every
 after-run lower but well under a microsecond per thousand mappings).
 The defensive check costs almost nothing and was kept.
+
+## Workspace symbols are not measurable in this harness
+
+A `workspaceSymbol` mode returns in 0.1 us because the benchmark server
+initializes without workspace folders, so the handler finds nothing to
+search and the lazy trigram store never builds. Measuring workspace
+symbols would need a real on-disk workspace, which the in-process
+harness does not provide; the mode was reverted.
