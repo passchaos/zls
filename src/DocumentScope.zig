@@ -1397,31 +1397,31 @@ noinline fn walkOtherNode(
 
 // Lookup
 
-pub fn getScopeHasComptimeParams(doc_scope: DocumentScope, scope: Scope.Index) bool {
+pub fn getScopeHasComptimeParams(doc_scope: *const DocumentScope, scope: Scope.Index) bool {
     return doc_scope.scopes.items(.data)[@intFromEnum(scope)].has_comptime_params;
 }
 
 pub fn getScopeTag(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     scope: Scope.Index,
 ) Scope.Tag {
     return doc_scope.scopes.items(.data)[@intFromEnum(scope)].tag;
 }
 
-pub fn getScopeLoc(doc_scope: DocumentScope, scope: Scope.Index) offsets.Loc {
+pub fn getScopeLoc(doc_scope: *const DocumentScope, scope: Scope.Index) offsets.Loc {
     const loc = doc_scope.scopes.items(.loc)[@intFromEnum(scope)];
     return .{ .start = loc.start, .end = loc.end };
 }
 
 pub fn getScopeParent(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     scope: Scope.Index,
 ) Scope.OptionalIndex {
     return doc_scope.scopes.items(.parent_scope)[@intFromEnum(scope)];
 }
 
 pub fn getScopeAstNode(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     scope: Scope.Index,
 ) ?Ast.Node.Index {
     const slice = doc_scope.scopes.slice();
@@ -1435,7 +1435,7 @@ pub fn getScopeAstNode(
 }
 
 pub fn getScopeDeclaration(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     lookup: DeclarationLookup,
 ) Declaration.OptionalIndex {
     return if (doc_scope.declaration_lookup_map.getIndexAdapted(lookup, DeclarationLookupContext{ .source = doc_scope.source })) |idx|
@@ -1447,7 +1447,7 @@ pub fn getScopeDeclaration(
 /// Like `getScopeDeclaration`, but reuses a `Wyhash.hash(0, name)` the caller
 /// computed once for several scope lookups of the same name.
 pub fn getScopeDeclarationHashed(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     lookup: DeclarationLookup,
     name_hash: u32,
 ) Declaration.OptionalIndex {
@@ -1461,7 +1461,7 @@ pub fn getScopeDeclarationHashed(
 }
 
 pub fn getDeclarationLookup(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     declaration: Declaration.Index,
 ) DeclarationLookup {
     const key = doc_scope.declaration_lookup_map.keys()[@intFromEnum(declaration)];
@@ -1472,12 +1472,12 @@ pub fn getDeclarationLookup(
     };
 }
 
-pub fn getEscapedDeclarationsConst(doc_scope: DocumentScope) []const Declaration.Index {
+pub fn getEscapedDeclarationsConst(doc_scope: *const DocumentScope) []const Declaration.Index {
     return doc_scope.escaped_declarations.items;
 }
 
 pub fn getScopeDeclarationsConst(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     scope: Scope.Index,
 ) []const Declaration.Index {
     const slice = doc_scope.scopes.slice();
@@ -1499,7 +1499,7 @@ pub fn getScopeDeclarationsConst(
 }
 
 pub fn getScopeChildScopesConst(
-    doc_scope: DocumentScope,
+    doc_scope: *const DocumentScope,
     scope: Scope.Index,
 ) []const Scope.Index {
     const slice = doc_scope.scopes.slice();
