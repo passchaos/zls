@@ -1491,3 +1491,17 @@ The doc-comment-heavy completion workload measured minima
 701.1/709.5/724.6/701.9/709.7/698.1 us after (averages 725.3 us and
 707.5 us, about 2.5% faster). The doc-free benchmark file is unaffected
 because items without documentation never reach this path.
+
+## Hover skips call specialization at declarations
+
+Hovering a declaration name resolved the declaration's type and then
+scanned every node overlapping the cursor to look for an enclosing call to
+specialize with. At a declaration there is no enclosing call, so on a
+2,022-line file the scan cost about 80 us of a 101 us hover.
+
+Hover now skips that scan when the hovered token is the declaration's own
+name token. Big-file hover on a function declaration measured minima
+101.5/102.4/101.8/101.8/101.3/100.5 us before and
+21.9/21.7/21.9/22.0/22.1/21.6 us after (about 4.6x faster). Hover on a
+small file and at call sites is unchanged (about 17 us), and the full
+suite stays green.

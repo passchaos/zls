@@ -334,8 +334,12 @@ fn hoverDefinitionGlobal(
             }
         }
         const decl = (try analyser.lookupSymbolGlobal(handle, name, pos_index)) orelse return null;
+        // At the declaration itself there is no enclosing call to specialize
+        // with, and scanning the whole tree for one is expensive on large
+        // files.
+        const is_declaration_name = decl.handle == handle and name_token == decl.nameToken();
         const resolved_type = if (try decl.resolveType(analyser)) |ty|
-            try analyser.specializeFunctionTypeAtCall(handle, pos_index, null, ty)
+            if (is_declaration_name) ty else try analyser.specializeFunctionTypeAtCall(handle, pos_index, null, ty)
         else
             null;
         break :blk (try hoverSymbol(analyser, arena, decl, markup_kind, resolved_type, true)) orelse return null;
