@@ -2857,3 +2857,27 @@ for completion (when the position has no items), semantic tokens, range
 semantic tokens, document symbols, folding ranges, hover, definition,
 document highlight, and references; 0.3-0.8 us for viewport inlay hints
 and range tokens.
+
+## Response serialization is now measured
+
+The request benchmarks stop at the typed result; the real server then
+serializes it. The tool gained `completionSerialized` and
+`semanticTokensSerialized`, which run the same response writers the
+server uses. On the doc-comment fixture serialization adds 154 us to a
+completion request and 370 us to a semantic token request (36%), so it
+is a first-class cost, not noise.
+
+## Semantic token numbers are written directly
+
+Every compact semantic token value went through `unsignedNumber`, which
+built the digits in a stack buffer and then appended them with two
+runtime-length `append` calls (two `memcpy` calls) for at most ten
+digits. A token-specific writer now stores digits straight into the
+output buffer with a single bounds check per value.
+
+`semanticTokensSerialized` after an edit, CPU-time timer, 501 rounds,
+interleaved pairs: the doc-comment fixture moved from 1419.0 us to
+1291.4 us of minimum (about -9%, serialization alone about -32%), and
+the plain fixture from 641.0 us to 594.7 us (about -7%). The serializer
+test now covers 0, 9, 10, 99, 100, and the u32 maximum against the
+generic JSON path. The full suite is green.
