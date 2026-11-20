@@ -182,6 +182,24 @@ pub fn rangeToSlice(text: []const u8, range: Range, encoding: Encoding) []const 
     return locToSlice(text, rangeToLoc(text, range, encoding));
 }
 
+/// Like `rangeToLoc`, but uses a precomputed line index for the start
+/// position, so a viewport request does not scan the whole file prefix.
+pub fn rangeToLocIndexed(line_starts: []const usize, text: []const u8, range: Range, encoding: Encoding) Loc {
+    std.debug.assert(orderPosition(range.start, range.end) != .gt);
+    const start = positionToIndexIndexed(line_starts, text, range.start, encoding);
+    const relative_end_position: Position = .{
+        .line = range.end.line - range.start.line,
+        .character = if (range.start.line == range.end.line)
+            range.end.character - range.start.character
+        else
+            range.end.character,
+    };
+    return .{
+        .start = start,
+        .end = start + positionToIndex(text[start..], relative_end_position, encoding),
+    };
+}
+
 pub const lineLocAtIndex = offsets.lineLocAtIndex;
 pub const lineSliceAtIndex = offsets.lineSliceAtIndex;
 pub const lineLocAtPosition = offsets.lineLocAtPosition;
@@ -423,6 +441,29 @@ test "indexToPosition and locToRange match lsp offsets" {
                     locToRange(text, loc, encoding),
                 );
             }
+        }
+    }
+}
+
+test "rangeToLocIndexed matches rangeToLoc" {
+    const text = "a¶↉🠁\r\nsecond line\nthird\nfourth line";
+    const starts = try lineStarts(std.testing.allocator, text);
+    defer std.testing.allocator.free(starts);
+
+    const ranges = [_]Range{
+        .{ .start = .{ .line = 0, .character = 0 }, .end = .{ .line = 0, .character = 0 } },
+        .{ .start = .{ .line = 0, .character = 1 }, .end = .{ .line = 0, .character = 3 } },
+        .{ .start = .{ .line = 1, .character = 2 }, .end = .{ .line = 1, .character = 8 } },
+        .{ .start = .{ .line = 1, .character = 3 }, .end = .{ .line = 2, .character = 2 } },
+        .{ .start = .{ .line = 2, .character = 1 }, .end = .{ .line = 3, .character = 5 } },
+        .{ .start = .{ .line = 3, .character = 0 }, .end = .{ .line = 99, .character = 99 } },
+    };
+    inline for (.{ Encoding.@"utf-8", Encoding.@"utf-16", Encoding.@"utf-32" }) |encoding| {
+        for (ranges) |range| {
+            try std.testing.expectEqual(
+                rangeToLoc(text, range, encoding),
+                rangeToLocIndexed(starts, text, range, encoding),
+            );
         }
     }
 }

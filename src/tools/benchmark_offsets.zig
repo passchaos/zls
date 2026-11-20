@@ -8,7 +8,7 @@ const baseline_offsets = zls.lsp.offsets;
 const PositionToIndexMode = enum { baseline, production };
 const IndexToPositionMode = enum { baseline, production };
 const LocToRangeMode = enum { baseline, production };
-const RangeToLocMode = enum { baseline, production };
+const RangeToLocMode = enum { baseline, production, indexed };
 const MultipleMode = enum { allocation_baseline, mapping_baseline, production };
 const CursorMode = enum { repeated, cursor };
 const BatchOrder = enum { ordered, reversed, interleaved, last_swapped };
@@ -445,7 +445,9 @@ fn benchmarkPositionToIndex(
             const expected = baseline_offsets.rangeToLoc(source, range.*, encoding);
             if (actual.start != expected.start or actual.end != expected.end) return error.RangeToLocMismatch;
         }
-        inline for ([_]RangeToLocMode{ .baseline, .production }) |mode| {
+        const range_line_starts = try offsets.lineStarts(allocator, source);
+        defer allocator.free(range_line_starts);
+        inline for ([_]RangeToLocMode{ .baseline, .production, .indexed }) |mode| {
             var samples: [7]u64 = undefined;
             var checksum: usize = 0;
             for (&samples) |*sample| {
@@ -454,6 +456,7 @@ fn benchmarkPositionToIndex(
                     const loc = switch (mode) {
                         .baseline => baseline_offsets.rangeToLoc(source, range, encoding),
                         .production => offsets.rangeToLoc(source, range, encoding),
+                        .indexed => offsets.rangeToLocIndexed(range_line_starts, source, range, encoding),
                     };
                     checksum +%= loc.start + loc.end;
                 }

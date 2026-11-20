@@ -3803,3 +3803,14 @@ Full-document semantic tokens stayed within noise (minima 737-742 us
 before and 741-744 us after across three interleaved pairs); the range
 bounds are checked behind one `bounded` flag so the full path keeps its
 previous emit loop.
+
+Both range handlers now convert the requested range with the cached
+line index (`rangeToLocIndexed`) instead of scanning the source prefix
+from the start of the file. On `src/analysis.zig` the offsets benchmark
+reports `range-to-loc` at 23.3/25.3 us per query for utf-8/utf-16
+before and 12/16 ns with the index, so a viewport request deep in a
+large file no longer pays a full-prefix scan. The end position is still
+relative to the start, so only the viewport height is scanned. A test
+compares the indexed conversion with `rangeToLoc` for every supported
+encoding. The end-to-end benchmark always requests a range that starts
+at line 0, so it cannot show this difference.

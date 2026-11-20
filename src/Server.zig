@@ -1465,7 +1465,7 @@ fn semanticTokensRangeHandler(server: *Server, arena: std.mem.Allocator, request
     // Workaround: The Ast on .zon files is unusable when an error occured on the root expr
     if (handle.tree.mode == .zon and handle.tree.errors.len > 0) return null;
 
-    const loc = offsets.rangeToLoc(handle.tree.source, request.range, server.offset_encoding);
+    const loc = offsets.rangeToLocIndexed(try handle.getLineStarts(), handle.tree.source, request.range, server.offset_encoding);
 
     // Range tokens are requested per viewport; cache them like inlay hints so
     // scrolling and repeated requests on one document version are cheap.
@@ -1703,7 +1703,7 @@ fn inlayHintHandler(server: *Server, arena: std.mem.Allocator, request: types.In
 
     // The Language Server Specification does not provide a client capabilities that allows the client to specify the MarkupKind of inlay hints.
     const hover_kind: types.MarkupKind = if (server.client_capabilities.hover_supports_md) .markdown else .plaintext;
-    const loc = offsets.rangeToLoc(handle.tree.source, request.range, server.offset_encoding);
+    const loc = offsets.rangeToLocIndexed(try handle.getLineStarts(), handle.tree.source, request.range, server.offset_encoding);
 
     // Hints are recomputed for every viewport range; caching them keyed by the
     // document version, range, encoding, and markup kind makes scrolling and
