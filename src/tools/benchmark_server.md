@@ -2772,3 +2772,26 @@ CPU-time timer, 501 rounds per run, interleaved pairs:
 
 Every after-run minimum was below its paired before-run minimum except one
 overlap in the first inlay pair. The full suite is green.
+
+## Inlay hints are cached per version and range
+
+Semantic tokens, completion, document symbols, and folding ranges all had
+cross-request result caches, so a repeated request on an unchanged
+document returned in about 0.2 us. Inlay hints recomputed everything:
+a repeat request over a 200-line viewport took 99.1 us and the full
+2,402-line range took 542.0 us.
+
+The store now keeps deep copies keyed by source hash, analysis
+generation, encoding, markup kind, and the requested range. Label and
+tooltip strings are packed into one backing block per entry so a failed
+allocation cannot leave arena pointers in the cache, and the free path is
+raw. Entries above 512 hints are not cached: copying a whole-document
+result cost about 7% of the fresh request, while viewport results copy in
+microseconds.
+
+Repeat `inlayHint` over a 200-line viewport without an edit: 99.1 us to
+0.33 us. The fresh path stayed within noise in both orders (six
+interleaved 501-round pairs, 246.1 vs 254.5 us forward and 249.2 vs
+251.6 us reversed), and the full-range fresh path was unchanged. The
+deep-copy unit test releases its arena before inspecting the copy to
+prove no cached pointer borrows request memory. The full suite is green.
