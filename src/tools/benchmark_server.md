@@ -2963,3 +2963,19 @@ Serialized requests, interleaved pairs: semantic tokens 1603.4 us to
 completion 901.1 us to 871.3 us (about -3%), document symbols about
 -2.6%, and folding ranges about -1.5%. Serializer tests still compare
 byte-identical output with the generic path. The full suite is green.
+
+## Response buffers skip the poison pass
+
+Every direct serializer allocated its output buffer through
+`Allocator.alloc`, which fills the whole capacity with the safe-mode
+poison pattern before the writer overwrites it, and released it through
+`Allocator.free`, which fills it again. For a 55 KiB semantic token
+payload that is about 190 KiB of pointless memset per request. JsonBuffer
+now allocates and frees raw; the tail past the written length is never
+read, and the returned slice remains a normal allocation the caller can
+free.
+
+Serialized requests, interleaved pairs: semantic tokens 1431.2 us to
+1222.8 us of minimum (about -15%, three pairs, every after-run lower),
+completion 822.3 us to 762.1 us (about -7%), document symbols about
+-4.8%. The byte-identical serializer tests still pass.
