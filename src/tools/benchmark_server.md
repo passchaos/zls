@@ -16,6 +16,14 @@ whole-document `didChange` before every measured request (alternating a
 trailing comment), so result caches miss and the measurement covers the
 post-edit path that clients hit after every keystroke.
 
+A trailing `cputime` argument switches the timer from wall clock to this
+thread's CPU time (`clock_gettime(THREAD_CPUTIME_ID)`), which removes
+scheduler-delay noise on a busy host. It can be combined with `fresh` and
+`didChange`, e.g. `... completion fresh cputime`. Under a load average above
+20 the wall-clock median varied 17.6% between runs while the CPU-time median
+varied 5.2%; the CPU-time minimum also ran ~4% below the wall-clock minimum
+because descheduling inflates every wall-clock sample.
+
 ## Initial measurements
 
 2026-11-19, Apple Silicon macOS, Zig 0.16.0, ReleaseSafe.

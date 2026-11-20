@@ -26,6 +26,21 @@ pub fn main(init: std.process.Init) !void {
     const fresh = args.len >= 7 and std.mem.eql(u8, args[6], "fresh");
     const timed_did_change = std.mem.eql(u8, method, "didChange");
     if (timed_did_change and !fresh) return error.Usage;
+    // An optional trailing `cputime` switches the timer to this thread's CPU
+    // time, which stays meaningful on a busy host.
+    const cputime = std.mem.eql(u8, args[args.len - 1], "cputime");
+
+    const nowNanos = struct {
+        fn now(io: std.Io, use_cputime: bool) u64 {
+            if (use_cputime) {
+                var ts: std.c.timespec = undefined;
+                if (std.c.clock_gettime(.THREAD_CPUTIME_ID, &ts) == 0) {
+                    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+                }
+            }
+            return @intCast(std.Io.Clock.awake.now(io).toNanoseconds());
+        }
+    }.now;
 
     const source = try std.Io.Dir.cwd().readFileAllocOptions(
         init.io,
@@ -99,20 +114,20 @@ pub fn main(init: std.process.Init) !void {
         if (fresh) {
             version += 1;
             const text = if (index % 2 == 0) fresh_source.items else source;
-            const change_start = std.Io.Clock.awake.now(init.io);
+            const change_start = nowNanos(init.io, cputime);
             _ = try server.sendNotificationSync(arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
                 .textDocument = .{ .uri = uri.raw, .version = version },
                 .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
             });
             if (timed_did_change) {
-                const change_elapsed: u64 = @intCast(change_start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds());
+                const change_elapsed = nowNanos(init.io, cputime) - change_start;
                 if (index >= warmup) try samples.append(allocator, change_elapsed);
                 continue;
             }
         }
-        const start = std.Io.Clock.awake.now(init.io);
+        const start = nowNanos(init.io, cputime);
         try sendBenchmarkRequest(server, arena.allocator(), method, uri.raw, line, character);
-        const elapsed: u64 = @intCast(start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds());
+        const elapsed = nowNanos(init.io, cputime) - start;
         if (index >= warmup) try samples.append(allocator, elapsed);
     }
 
