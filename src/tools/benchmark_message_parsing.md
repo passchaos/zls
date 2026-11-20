@@ -232,3 +232,23 @@ so it is now raw-allocated and rewound without touching the bytes.
 production policy, 16 rounds per run, three interleaved pairs:
 189.3/195.2/172.0 us before and 158.2/147.2/166.8 us after per message
 (about -15%), with identical checksums and identical allocation counts.
+
+## Streaming didChange parsing is already the production path, 2026-11-20
+
+The benchmark gained a `production_message` mode (preheat plus the
+standard `Message` parser) to compare against `production_policy`
+(preheat plus the streaming `document_sync.DidChangeParams` parser).
+With the doc-comment fixture (137 KiB), 16 rounds:
+
+| mode | per message |
+| --- | --- |
+| alloc_always, no preheat, standard parser | 351.9 us |
+| production_message (preheat + standard parser) | 215.0 us |
+| production_policy (preheat + streaming parser) | 151.4 us |
+| streaming, no preheat | 200.7 us |
+| alloc_if_needed, standard parser | 277.4 us |
+
+The server already parses notifications through `HandledNotificationParams`,
+whose `textDocument/didChange` arm is `document_sync.DidChangeParams`, so
+production is the 151.4 us row. The new mode stays as the reference for
+why that parser is used.

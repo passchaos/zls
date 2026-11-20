@@ -106,6 +106,9 @@ const CountingAllocator = struct {
 
 const ParseMode = enum {
     alloc_always,
+    /// Preheat plus the standard `Message` parser, exactly what the server
+    /// loop does today.
+    production_message,
     production_policy,
     streaming_unpreheated,
     alloc_if_needed,
@@ -209,6 +212,7 @@ pub fn main(init: std.process.Init) !void {
     try benchmarkContentChanges(io, allocator, "apply-bounded-late-edit", source, &bounded_noop_change, rounds * 64, .production);
 
     try benchmarkCase(io, allocator, "did-change", did_change_json, rounds, .alloc_always);
+    try benchmarkCase(io, allocator, "did-change", did_change_json, rounds, .production_message);
     try benchmarkCase(io, allocator, "did-change", did_change_json, rounds, .production_policy);
     try benchmarkCase(io, allocator, "did-change", did_change_json, rounds, .streaming_unpreheated);
     try benchmarkCase(io, allocator, "did-change", did_change_json, rounds, .alloc_if_needed);
@@ -229,6 +233,7 @@ pub fn main(init: std.process.Init) !void {
     const many_changes_json = try makeDidChangeJsonWithChanges(allocator, edits);
     defer allocator.free(many_changes_json);
     try benchmarkCase(io, allocator, "did-change-many", many_changes_json, rounds, .alloc_always);
+    try benchmarkCase(io, allocator, "did-change-many", many_changes_json, rounds, .production_message);
     try benchmarkCase(io, allocator, "did-change-many", many_changes_json, rounds, .production_policy);
     try benchmarkCase(io, allocator, "did-change-many", many_changes_json, rounds, .streaming_unpreheated);
     try benchmarkCase(io, allocator, "did-change-many", many_changes_json, rounds, .alloc_if_needed);
@@ -354,7 +359,7 @@ fn parseOnce(
 ) !usize {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
-    if (mode == .production_policy) zls.message_arena.preheatForMessage(&arena, input);
+    if (mode == .production_policy or mode == .production_message) zls.message_arena.preheatForMessage(&arena, input);
     if (mode == .production_policy or mode == .streaming_unpreheated) {
         const message = try StreamingMessage.parseFromSliceLeaky(arena.allocator(), input, .{
             .ignore_unknown_fields = true,
@@ -368,7 +373,7 @@ fn parseOnce(
         .ignore_unknown_fields = true,
         .max_value_len = null,
         .allocate = switch (mode) {
-            .alloc_always, .production_policy => .alloc_always,
+            .alloc_always, .production_message, .production_policy => .alloc_always,
             .streaming_unpreheated => unreachable,
             .alloc_if_needed => .alloc_if_needed,
         },
