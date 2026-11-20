@@ -206,6 +206,16 @@ fn sendToClientResponse(server: *Server, id: lsp.JsonRPCMessage.ID, result: anyt
         const message_stringified = try response_writer.highlightResponseStringify(server.allocator, id, result);
         return try sendSerializedToClient(server, message_stringified);
     }
+    if (@TypeOf(result) == ?types.DocumentSymbol.Result) {
+        if (try response_writer.documentSymbolsResponseStringify(server.allocator, id, result)) |message_stringified| {
+            return try sendSerializedToClient(server, message_stringified);
+        }
+    }
+    if (@TypeOf(result) == ?[]const types.InlayHint) {
+        if (try response_writer.inlayHintsResponseStringify(server.allocator, id, result)) |message_stringified| {
+            return try sendSerializedToClient(server, message_stringified);
+        }
+    }
 
     const response: lsp.TypedJsonRPCResponse(@TypeOf(result)) = .{
         .id = id,

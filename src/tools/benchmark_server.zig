@@ -190,6 +190,36 @@ fn sendBenchmarkRequest(
         });
         const message = try zls.response_writer.semanticTokensResponseStringify(arena, .{ .number = 1 }, result);
         _ = message;
+    } else if (std.mem.eql(u8, method, "inlayHintSerialized")) {
+        const hints = try server.sendRequestSync(arena, "textDocument/inlayHint", types.InlayHint.Params{
+            .textDocument = text_document,
+            .range = .{
+                .start = .{ .line = 0, .character = 0 },
+                .end = .{ .line = line, .character = character },
+            },
+        });
+        if (try zls.response_writer.inlayHintsResponseStringify(arena, .{ .number = 1 }, hints)) |message| {
+            _ = message;
+        } else {
+            const response: zls.lsp.TypedJsonRPCResponse(?[]const types.InlayHint) = .{
+                .id = .{ .number = 1 },
+                .result_or_error = .{ .result = hints },
+            };
+            _ = try zls.response_buffer.stringifyAlloc(arena, response, .{ .emit_null_optional_fields = false });
+        }
+    } else if (std.mem.eql(u8, method, "documentSymbolSerialized")) {
+        const symbols = try server.sendRequestSync(arena, "textDocument/documentSymbol", types.DocumentSymbol.Params{
+            .textDocument = text_document,
+        });
+        if (try zls.response_writer.documentSymbolsResponseStringify(arena, .{ .number = 1 }, symbols)) |message| {
+            _ = message;
+        } else {
+            const response: zls.lsp.TypedJsonRPCResponse(?types.DocumentSymbol.Result) = .{
+                .id = .{ .number = 1 },
+                .result_or_error = .{ .result = symbols },
+            };
+            _ = try zls.response_buffer.stringifyAlloc(arena, response, .{ .emit_null_optional_fields = false });
+        }
     } else if (std.mem.eql(u8, method, "semanticTokensRange")) {
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/range", types.semantic_tokens.Params.Range{
             .textDocument = text_document,

@@ -405,6 +405,151 @@ fn appendResponseStart(buffer: *JsonBuffer, id: lsp.JsonRPCMessage.ID) error{Out
     try buffer.append(",\"result\":");
 }
 
+/// Serialize a `textDocument/documentSymbol` response directly. Reflection
+/// serialization spends most of a nested outline on per-field writer calls.
+/// Returns null when the result uses a shape this path does not emit.
+pub fn documentSymbolsResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?types.DocumentSymbol.Result,
+) error{OutOfMemory}!?[]u8 {
+    var capacity: usize = 64;
+    if (result) |r| switch (r) {
+        .document_symbols => |symbols| capacity +|= documentSymbolsCapacity(symbols),
+        // Flat symbol lists are rare; leave them to the generic serializer.
+        .symbol_informations => return null,
+    };
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |r| {
+        if (!try appendDocumentSymbols(&buffer, r.document_symbols)) {
+            buffer.deinit();
+            return null;
+        }
+    } else {
+        try buffer.append("null");
+    }
+    return try finishResponse(&buffer, allocator);
+}
+
+fn documentSymbolsCapacity(symbols: []const types.DocumentSymbol) usize {
+    var capacity: usize = 2;
+    for (symbols) |symbol| {
+        capacity +|= 96 +| symbol.name.len;
+        if (symbol.detail) |detail| capacity +|= 16 +| detail.len;
+        if (symbol.children) |children| capacity +|= documentSymbolsCapacity(children);
+    }
+    return capacity;
+}
+
+fn appendDocumentSymbols(buffer: *JsonBuffer, symbols: []const types.DocumentSymbol) error{OutOfMemory}!bool {
+    try buffer.byte('[');
+    for (symbols, 0..) |symbol, index| {
+        if (index != 0) try buffer.byte(',');
+        if (!try appendDocumentSymbol(buffer, symbol)) return false;
+    }
+    try buffer.byte(']');
+    return true;
+}
+
+fn appendDocumentSymbol(buffer: *JsonBuffer, symbol: types.DocumentSymbol) error{OutOfMemory}!bool {
+    // Fields this path does not emit must stay empty so the generic
+    // serializer can take over instead of dropping data.
+    if (symbol.tags != null or symbol.deprecated != null) return false;
+    try buffer.append("{\"name\":");
+    try buffer.string(symbol.name);
+    if (symbol.detail) |detail| {
+        try buffer.append(",\"detail\":");
+        try buffer.string(detail);
+    }
+    try buffer.append(",\"kind\":");
+    try buffer.number(@intFromEnum(symbol.kind));
+    try buffer.append(",\"range\":");
+    try appendRange(buffer, symbol.range);
+    try buffer.append(",\"selectionRange\":");
+    try appendRange(buffer, symbol.selectionRange);
+    // The builder always stores a slice, empty for leaves, and the generic
+    // serializer emits it as `[]`.
+    try buffer.append(",\"children\":");
+    if (!try appendDocumentSymbols(buffer, symbol.children orelse &.{})) return false;
+    try buffer.byte('}');
+    return true;
+}
+
+/// Serialize a `textDocument/inlayHint` response directly. Returns null when
+/// a hint uses fields this path does not emit.
+pub fn inlayHintsResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?[]const types.InlayHint,
+) error{OutOfMemory}!?[]u8 {
+    var capacity: usize = 64;
+    if (result) |hints| for (hints) |hint| {
+        capacity +|= 128 +| hint.label.string.len;
+        if (hint.tooltip) |tooltip| capacity +|= 32 +| tooltip.markup_content.value.len;
+    };
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |hints| {
+        try buffer.byte('[');
+        for (hints, 0..) |hint, index| {
+            if (index != 0) try buffer.byte(',');
+            if (!try appendInlayHint(&buffer, hint)) {
+                buffer.deinit();
+                return null;
+            }
+        }
+        try buffer.byte(']');
+    } else {
+        try buffer.append("null");
+    }
+    return try finishResponse(&buffer, allocator);
+}
+
+fn appendInlayHint(buffer: *JsonBuffer, hint: types.InlayHint) error{OutOfMemory}!bool {
+    if (hint.textEdits != null or hint.data != null) return false;
+    if (hint.label != .string) return false;
+    if (hint.tooltip) |tooltip| switch (tooltip) {
+        .string => return false,
+        .markup_content => |markup| switch (markup.kind) {
+            .plaintext, .markdown => {},
+            .unknown_value => return false,
+        },
+    };
+    try buffer.append("{\"position\":");
+    try appendPosition(buffer, hint.position);
+    try buffer.append(",\"label\":");
+    try buffer.string(hint.label.string);
+    if (hint.kind) |kind| {
+        try buffer.append(",\"kind\":");
+        try buffer.number(@intFromEnum(kind));
+    }
+    if (hint.tooltip) |tooltip| {
+        const markup = tooltip.markup_content;
+        try buffer.append(",\"tooltip\":{\"kind\":");
+        switch (markup.kind) {
+            .plaintext => try buffer.append("\"plaintext\""),
+            .markdown => try buffer.append("\"markdown\""),
+            .unknown_value => unreachable,
+        }
+        try buffer.append(",\"value\":");
+        try buffer.string(markup.value);
+        try buffer.byte('}');
+    }
+    if (hint.paddingLeft) |padding| {
+        try buffer.append(",\"paddingLeft\":");
+        try buffer.boolean(padding);
+    }
+    if (hint.paddingRight) |padding| {
+        try buffer.append(",\"paddingRight\":");
+        try buffer.boolean(padding);
+    }
+    try buffer.byte('}');
+    return true;
+}
+
 fn finishResponse(buffer: *JsonBuffer, allocator: std.mem.Allocator) error{OutOfMemory}![]u8 {
     try buffer.byte('}');
     if (buffer.len == buffer.bytes.len) return buffer.bytes;
@@ -1000,6 +1145,76 @@ test "semantic tokens response json" {
     const null_fast = try semanticTokensResponseStringify(std.testing.allocator, .{ .number = 9 }, null);
     defer std.testing.allocator.free(null_fast);
     try std.testing.expectEqualStrings(null_generic, null_fast);
+}
+
+test "document symbols response json" {
+    const children = [_]types.DocumentSymbol{
+        .{
+            .name = "method",
+            .detail = "fn method(self: @This()) u32",
+            .kind = .Method,
+            .range = .{
+                .start = .{ .line = 2, .character = 4 },
+                .end = .{ .line = 4, .character = 5 },
+            },
+            .selectionRange = .{
+                .start = .{ .line = 2, .character = 11 },
+                .end = .{ .line = 2, .character = 17 },
+            },
+            .children = &.{},
+        },
+    };
+    const symbols = [_]types.DocumentSymbol{
+        .{
+            .name = "Container",
+            .kind = .Struct,
+            .range = .{
+                .start = .{ .line = 0, .character = 0 },
+                .end = .{ .line = 5, .character = 2 },
+            },
+            .selectionRange = .{
+                .start = .{ .line = 0, .character = 6 },
+                .end = .{ .line = 0, .character = 15 },
+            },
+            .children = &children,
+        },
+    };
+    const result: ?types.DocumentSymbol.Result = .{ .document_symbols = &symbols };
+    const Response = lsp.TypedJsonRPCResponse(?types.DocumentSymbol.Result);
+    const response: Response = .{ .id = .{ .number = 7 }, .result_or_error = .{ .result = result } };
+    const generic = try response_buffer.stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = (try documentSymbolsResponseStringify(std.testing.allocator, .{ .number = 7 }, result)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
+}
+
+test "inlay hints response json" {
+    const hints = [_]types.InlayHint{
+        .{
+            .position = .{ .line = 1, .character = 9 },
+            .label = .{ .string = ": usize" },
+            .kind = .Type,
+            .paddingLeft = false,
+            .paddingRight = false,
+        },
+        .{
+            .position = .{ .line = 3, .character = 12 },
+            .label = .{ .string = "value:" },
+            .kind = .Parameter,
+            .tooltip = .{ .markup_content = .{ .kind = .markdown, .value = "```zig\nusize\n```" } },
+            .paddingLeft = false,
+            .paddingRight = true,
+        },
+    };
+    const result: ?[]const types.InlayHint = &hints;
+    const Response = lsp.TypedJsonRPCResponse(?[]const types.InlayHint);
+    const response: Response = .{ .id = .{ .number = 8 }, .result_or_error = .{ .result = result } };
+    const generic = try response_buffer.stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = (try inlayHintsResponseStringify(std.testing.allocator, .{ .number = 8 }, result)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
 }
 
 test "text edits response json" {
