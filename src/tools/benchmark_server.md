@@ -3998,3 +3998,21 @@ on `src/analysis.zig` before, 12-16 ns with the index). A whole-document
 change supplies different bytes, so the index is only used when no
 whole-document change precedes the partial change; a test covers both
 cases.
+
+## References reuse collected locations
+
+`textDocument/references` walked the file (and workspace candidates for
+public symbols) on every request. The store now caches the locations
+keyed by the target declaration (file, name token, target count), the
+global analysis generation, the encoding, and the include-declaration
+flag; each cached URI is copied into store memory. Any document or
+build-config change bumps the generation, and the cache is capped at
+eight entries (and skips results with more than 4096 locations). A test
+requests references at two positions of one symbol, with and without
+the declaration, then after an edit.
+
+`src/analysis.zig` (about 1 MB), CPU-time timer, 21 rounds, requests at
+line 352 (`Analyser`): repeated requests without edits went from
+3897.9 us to 5.6 us. The first request after an edit (cache miss)
+stayed within noise (minima 3691.0/3370.9 us before and
+3501.5/3716.9 us after across interleaved pairs).

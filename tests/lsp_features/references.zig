@@ -951,3 +951,48 @@ test "document highlight cache follows edits" {
     const after = try Check.highlightsAt(&ctx, uri, .{ .line = 1, .character = 17 });
     try Check.expectTexts(edited, after, &.{ "value", "value" });
 }
+
+test "references cache follows edits" {
+    const source =
+        \\const value = 1;
+        \\const doubled = value + value;
+    ;
+    const edited =
+        \\const value = 1;
+        \\const doubled = value + valu;
+    ;
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    const uri = try ctx.addDocument(.{ .source = source });
+
+    const Check = struct {
+        fn referencesAt(context: *Context, document: zls.Uri, position: types.Position, include_decl: bool) ![]const types.Location {
+            const params: types.reference.Params = .{
+                .textDocument = .{ .uri = document.raw },
+                .position = position,
+                .context = .{ .includeDeclaration = include_decl },
+            };
+            return (try context.server.sendRequestSync(context.arena.allocator(), "textDocument/references", params)) orelse &.{};
+        }
+    };
+
+    const first = try Check.referencesAt(&ctx, uri, .{ .line = 1, .character = 17 }, true);
+    try std.testing.expectEqual(@as(usize, 3), first.len);
+
+    // A cursor move within the same symbol reuses the cached locations.
+    const second = try Check.referencesAt(&ctx, uri, .{ .line = 1, .character = 25 }, true);
+    try std.testing.expectEqual(@as(usize, 3), second.len);
+
+    // The declaration flag is part of the key.
+    const without_decl = try Check.referencesAt(&ctx, uri, .{ .line = 1, .character = 17 }, false);
+    try std.testing.expectEqual(@as(usize, 2), without_decl.len);
+
+    // Editing the document must invalidate the cached locations.
+    _ = try ctx.server.sendNotificationSync(ctx.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+        .textDocument = .{ .uri = uri.raw, .version = 421 },
+        .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = edited } }},
+    });
+    const after = try Check.referencesAt(&ctx, uri, .{ .line = 1, .character = 17 }, true);
+    try std.testing.expectEqual(@as(usize, 2), after.len);
+}

@@ -882,6 +882,40 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
 
         const target_decls = try resolveSymbolTargets(&analyser, arena, handle, source_index, pos_context) orelse return null;
 
+        // Repeated reference requests for the same symbol reuse the collected
+        // locations for the document version.
+        if (request == .references) switch (target_decls[0].decl) {
+            .label => {},
+            else => {
+                const target = target_decls[0];
+                const cache_key: DocumentStore.ReferencesCacheKey = .{
+                    .target_uri_hash = target.handle.uri.hash(),
+                    .name_token = @intCast(target.nameToken()),
+                    .target_count = @intCast(target_decls.len),
+                    .generation = server.document_store.getAnalysisGeneration(),
+                    .encoding = @intFromEnum(server.offset_encoding),
+                    .include_decl = include_decl,
+                };
+                if (server.document_store.getCachedReferences(cache_key)) |cached| {
+                    const locations = try arena.alloc(types.Location, cached.len);
+                    for (cached, locations) |cached_location, *location| {
+                        location.* = .{ .uri = cached_location.uri, .range = cached_location.range };
+                    }
+                    return .{ .references = locations };
+                }
+                const references = try symbolReferences(
+                    &analyser,
+                    request,
+                    target_decls,
+                    server.offset_encoding,
+                    include_decl,
+                    handle,
+                );
+                server.document_store.putCachedReferences(cache_key, references.items) catch {};
+                return .{ .references = references.items };
+            },
+        };
+
         // Cursor moves within the same symbol reuse the collected ranges for
         // the document version instead of walking the file again.
         if (request == .highlight) switch (target_decls[0].decl) {

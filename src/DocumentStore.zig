@@ -73,6 +73,8 @@ semantic_tokens_range_cache: std.HashMapUnmanaged(RangedCacheKey, []const u32, R
 /// Document highlights for the symbol under the cursor. Cursor moves within
 /// the same symbol reuse the ranges collected for the document version.
 highlight_cache: std.HashMapUnmanaged(HighlightCacheKey, []const lsp.types.DocumentHighlight, HighlightCacheKey.Context, 80) = .empty,
+/// Reference locations for one symbol and document version.
+references_cache: std.HashMapUnmanaged(ReferencesCacheKey, []const CachedReferenceLocation, ReferencesCacheKey.Context, 80) = .empty,
 /// Runtime-safety verdicts for union declarations. The value is optional
 /// because resolution can fail to determine the build mode.
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
@@ -213,6 +215,48 @@ pub const HighlightCacheKey = struct {
     };
 };
 
+/// Identifies the symbol and document version for cached references.
+pub const ReferencesCacheKey = struct {
+    /// Hash of the URI of the file that declares the target symbol.
+    target_uri_hash: u64,
+    /// Name token of the target declaration in that file.
+    name_token: u32,
+    /// Number of declarations the cursor resolved to.
+    target_count: u32,
+    /// Global analysis generation; any document change invalidates the entry.
+    generation: u32,
+    encoding: u8,
+    include_decl: bool,
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: ReferencesCacheKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, key.target_uri_hash);
+            std.hash.autoHash(&hasher, key.name_token);
+            std.hash.autoHash(&hasher, key.target_count);
+            std.hash.autoHash(&hasher, key.generation);
+            std.hash.autoHash(&hasher, key.encoding);
+            std.hash.autoHash(&hasher, key.include_decl);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: ReferencesCacheKey, b: ReferencesCacheKey) bool {
+            return a.target_uri_hash == b.target_uri_hash and
+                a.name_token == b.name_token and
+                a.target_count == b.target_count and
+                a.generation == b.generation and
+                a.encoding == b.encoding and
+                a.include_decl == b.include_decl;
+        }
+    };
+};
+
+/// One cached reference location; the URI string is store-owned.
+pub const CachedReferenceLocation = struct {
+    uri: []u8,
+    range: lsp.types.Range,
+};
+
 /// Cached inlay hints with their label and tooltip strings packed into one
 /// store-owned block.
 pub const CachedInlayHints = struct {
@@ -308,6 +352,8 @@ const folding_ranges_cache_limit = 16;
 /// Hints are requested per viewport range; a few recent ranges are enough.
 const inlay_hints_cache_limit = 8;
 const highlight_cache_limit = 16;
+const references_cache_limit = 8;
+const references_cache_max_locations = 4096;
 /// Viewport requests repeat far more often than whole-document requests, and
 /// copying a large result costs more than the recompute saves for them, so
 /// only results up to this size are cached.
@@ -1898,6 +1944,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.semantic_tokens_range_cache.deinit(self.allocator);
     self.clearHighlightCacheLocked();
     self.highlight_cache.deinit(self.allocator);
+    self.clearReferencesCacheLocked();
+    self.references_cache.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -2264,6 +2312,54 @@ fn clearHighlightCacheLocked(self: *DocumentStore) void {
     var it = self.highlight_cache.valueIterator();
     while (it.next()) |value| self.allocator.free(value.*);
     self.highlight_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedReferences(self: *DocumentStore, key: ReferencesCacheKey) ?[]const CachedReferenceLocation {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.references_cache.get(key);
+}
+
+/// Cache reference locations for one symbol and document version. The store
+/// owns a copy of every URI string.
+pub fn putCachedReferences(
+    self: *DocumentStore,
+    key: ReferencesCacheKey,
+    locations: []const lsp.types.Location,
+) std.mem.Allocator.Error!void {
+    if (locations.len > references_cache_max_locations) return;
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.references_cache.count() >= references_cache_limit) {
+        self.clearReferencesCacheLocked();
+    }
+    const copy = try self.allocator.alloc(CachedReferenceLocation, locations.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (copy[0..initialized]) |location| self.allocator.free(location.uri);
+        self.allocator.free(copy);
+    }
+    for (locations, copy) |location, *cached| {
+        cached.* = .{
+            .uri = try self.allocator.dupe(u8, location.uri),
+            .range = location.range,
+        };
+        initialized += 1;
+    }
+    const gop = try self.references_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) freeCachedReferenceLocations(self.allocator, gop.value_ptr.*);
+    gop.value_ptr.* = copy;
+}
+
+fn freeCachedReferenceLocations(allocator: std.mem.Allocator, locations: []const CachedReferenceLocation) void {
+    for (locations) |location| allocator.free(location.uri);
+    allocator.free(locations);
+}
+
+fn clearReferencesCacheLocked(self: *DocumentStore) void {
+    var it = self.references_cache.valueIterator();
+    while (it.next()) |value| freeCachedReferenceLocations(self.allocator, value.*);
+    self.references_cache.clearRetainingCapacity();
 }
 
 pub fn getCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey) ?[]const u32 {
