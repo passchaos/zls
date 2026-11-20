@@ -3330,3 +3330,11 @@ initializes without workspace folders, so the handler finds nothing to
 search and the lazy trigram store never builds. Measuring workspace
 symbols would need a real on-disk workspace, which the in-process
 harness does not provide; the mode was reverted.
+
+## Exact-size line starts stay neutral at low load
+
+The earlier two-pass `lineStarts` measurement was taken near load 20 and
+was inconclusive. Re-tested at load 13.7 with four interleaved pairs:
+978.5 us before and 980.8 us after on the minima (two pairs favoring
+each side), confirming that the extra counting pass cancels the saved
+list growth. Reverted again.
