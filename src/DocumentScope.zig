@@ -203,7 +203,6 @@ pub const Declaration = union(enum) {
     pub fn nameToken(decl: Declaration, tree: *const Ast) Ast.TokenIndex {
         return switch (decl) {
             .ast_node => |node| {
-                var buffer: [1]Ast.Node.Index = undefined;
                 const token_index = switch (tree.nodeTag(node)) {
                     .local_var_decl,
                     .global_var_decl,
@@ -215,7 +214,9 @@ pub const Declaration = union(enum) {
                     .fn_proto_one,
                     .fn_proto_simple,
                     .fn_decl,
-                    => tree.fullFnProto(&buffer, node).?.name_token.?,
+                    // The name token of a function declaration is the
+                    // identifier right after the `fn` keyword.
+                    => tree.nodeMainToken(node) + 1,
 
                     .container_field,
                     .container_field_init,

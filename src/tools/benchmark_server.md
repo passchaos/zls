@@ -2618,3 +2618,17 @@ Marking `resolveBindingOfNode` as `inline` (removing the call frame and
 its tracy zone) was neutral or slightly worse on both the
 200-instantiation and doc-comment completion files, so the variant was
 reverted.
+
+## Function name tokens are read from the main token
+
+`Declaration.nameToken` parsed the full function prototype to find the
+name token, which is always the identifier right after the `fn` keyword.
+The earlier attempt measured semantic tokens and the instantiation file
+(noise); on wide completion lists with many functions it pays off:
+
+Post-edit completion on the doc-comment-heavy file, ABBA interleaved, 501
+rounds per run: minima 507.9/505.6 us before and 494.2/491.8 us after
+(about 2.7%); document symbols on the same file moved from 482.4/472.0 us
+to 476.8/456.0 us. Semantic tokens improved slightly (1242.7/1243.0 us to
+1231.0/1232.5 us) and the plain file stayed within noise. The full suite
+is green.
