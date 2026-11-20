@@ -144,6 +144,10 @@ generated_field_indexes: std.AutoHashMapUnmanaged(InternPool.Index, ?*const Fiel
 generated_union_tags: std.AutoHashMapUnmanaged(InternPool.Index, Type) = .empty,
 /// Standard-library reflection types are independent of caller specialization.
 std_builtin_types: std.StringHashMapUnmanaged(Type) = .empty,
+/// Resolved types of root-level calls keyed by their source text. Generated
+/// code repeats the same instantiation across declarations, and a call whose
+/// text is identical resolves to the same type within one request.
+text_type_cache: std.HashMapUnmanaged(TextTypeKey, Type, TextTypeKey.Context, 80) = .empty,
 /// Active generic/display maps are immutable throughout ordinary recursive
 /// resolution, so their order-independent digests can be reused between keys.
 specialization_binding_hashes: specialization_cache.BindingHashCache = .{},
@@ -17747,6 +17751,68 @@ fn parameterTypeNamesContainer(
 fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error!?Type {
     const node_handle = options.node_handle;
     const node = node_handle.node;
+    const tree = &node_handle.handle.tree;
+    const cacheable = switch (tree.nodeTag(node)) {
+        .call, .call_comma, .call_one, .call_one_comma => true,
+        else => false,
+    };
+    if (!cacheable or
+        analyser.generic_bindings != null or
+        analyser.display_bindings != null or
+        analyser.comptime_interpreter != null or
+        analyser.typeof_comptime_values != null)
+    {
+        return analyser.resolveTypeOfNodeUncachedInner(options);
+    }
+    if (options.container_type) |container_type| {
+        if (container_type.data != .container) return analyser.resolveTypeOfNodeUncachedInner(options);
+        const container = container_type.data.container;
+        if (container.scope_handle.scope != .root or
+            container.bound_params.count() != 0 or
+            container.display_params.count() != 0)
+        {
+            return analyser.resolveTypeOfNodeUncachedInner(options);
+        }
+    }
+    // Only calls directly in the root scope are independent of local
+    // declarations, so only those can share a resolution by source text.
+    const document_scope = try node_handle.handle.getDocumentScope();
+    if (analyser.innermostScopeMemoized(document_scope, @intCast(tree.tokenStart(tree.firstToken(node)))) != .root) {
+        return analyser.resolveTypeOfNodeUncachedInner(options);
+    }
+    const loc = offsets.nodeToLoc(tree, node);
+    var flags: u8 = 0;
+    if (analyser.evaluate_comptime_values) flags |= 1;
+    if (analyser.evaluate_comptime_control_flow) flags |= 2;
+    if (analyser.resolve_number_literal_values) flags |= 4;
+    if (options.allow_anonymous_struct_value) flags |= 8;
+    if (options.container_type != null) flags |= 16;
+    if (analyser.collect_doc_comments) flags |= 32;
+    if (analyser.collect_callsite_references) flags |= 64;
+    const key: TextTypeKey = .{
+        .handle = node_handle.handle,
+        .text = tree.source[loc.start..loc.end],
+        .flags = flags,
+    };
+    if (analyser.text_type_cache.get(key)) |ty| return ty;
+    const result = try analyser.resolveTypeOfNodeUncachedInner(options);
+    if (result) |ty| switch (ty.data) {
+        // Interned types are position-independent. Containers declared in
+        // another file (the common std instantiation) are too; containers
+        // declared in this file can point at a declaration or an inline
+        // struct inside the call text, so they are not shared.
+        .ip_index => analyser.text_type_cache.put(analyser.arena, key, ty) catch {},
+        .container => |info| if (info.scope_handle.handle != node_handle.handle) {
+            analyser.text_type_cache.put(analyser.arena, key, ty) catch {};
+        },
+        else => {},
+    };
+    return result;
+}
+
+fn resolveTypeOfNodeUncachedInner(analyser: *Analyser, options: ResolveOptions) Error!?Type {
+    const node_handle = options.node_handle;
+    const node = node_handle.node;
     const handle = node_handle.handle;
     const tree = &handle.tree;
 
@@ -23156,6 +23222,29 @@ const GenericCallValue = struct {
 /// Exact key for a generic call's substituted function type. The function
 /// node and container identify the callee, `func_ty` keeps specialized
 /// callable values apart, and the bindings snapshot keeps the arguments.
+const TextTypeKey = struct {
+    handle: *DocumentStore.Handle,
+    text: []const u8,
+    /// Comptime evaluation flags that can change a call's resolved type.
+    flags: u8,
+
+    const Context = struct {
+        pub fn hash(_: Context, key: TextTypeKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            hasher.update(key.text);
+            std.hash.autoHash(&hasher, key.flags);
+            std.hash.autoHash(&hasher, @intFromPtr(key.handle));
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: TextTypeKey, b: TextTypeKey) bool {
+            return a.handle == b.handle and
+                a.flags == b.flags and
+                std.mem.eql(u8, a.text, b.text);
+        }
+    };
+};
+
 const GenericCallKey = struct {
     node: NodeWithUri,
     container_type: ?Type,

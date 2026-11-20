@@ -2840,7 +2840,7 @@ round of work.
 
 | workload | min |
 | --- | --- |
-| global completion, 200 identical instantiations | 1079.5 us |
+| global completion, 200 identical instantiations | 754.5 us |
 | global completion, doc-comment-heavy file (2,521 declarations) | 541.8 us |
 | global completion, plain file | 273.3 us |
 | semantic tokens, doc-comment-heavy file | 933.8 us |
@@ -3476,7 +3476,7 @@ optimization pass:
 
 | workload | session start | now | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2537.8 us | 1079.5 us | about -57% |
+| global completion, 200 identical instantiations | 2537.8 us | 754.5 us | about -70% |
 | global completion, doc-comment file | 991.9 us | 541.8 us | about -45% |
 | semantic tokens, doc-comment file | 1915.3 us | 933.8 us | about -51% |
 | inlay hints, full 2,402-line range | 1334.8 us | 640.5 us | about -52% |
@@ -3540,3 +3540,24 @@ after (about -1.2%, every after-run lower). The 200-instantiation
 completion moved about -1.2%, semantic tokens about -1.7%, and inlay
 hints about -1.1%. The full suite passes 1382 of 1382 in all three
 optimize modes.
+
+## Identical top-level calls share their resolved type by source text
+
+Generated code repeats the same generic instantiation across
+declarations. Each call was resolved independently even though the
+callee, argument types, and container were identical. A per-request map
+now keys the resolved type of a call by the call's source text, the
+document, whether a container type was supplied, and the comptime
+evaluation flags. It only applies to calls directly in the root scope
+with no generic bindings or comptime interpreter, and it only stores
+interned types and containers declared in another file, so inline
+anonymous structs and same-file containers keep their own declaration
+sites.
+
+200-instantiation completion, CPU-time timer, 501 rounds, interleaved
+pairs: minima 1084.1/1083.4/1085.7/1083.1 us before and
+756.3/758.0/755.8/754.5 us after (about -30%, every after-run lower;
+medians 1130-1155 us to 779-795 us). Doc-comment completion, plain
+completion, and semantic tokens stayed within noise. A new completion
+test resolves two identical imported type calls in one request. All
+three optimize modes pass 1383 of 1383 tests.

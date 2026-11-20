@@ -182,6 +182,36 @@ test "struct init completion through imported dependent generic alias" {
     try std.testing.expectEqual(types.completion.Item.Kind.Field, completion.kind.?);
 }
 
+test "identical top-level type calls share the resolved container" {
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+
+    _ = try ctx.addDocument(.{ .source =
+        \\pub fn Box(comptime T: type) type {
+        \\    return struct { value: T };
+        \\}
+    });
+    const source =
+        \\const impl = @import("Untitled-0.zig");
+        \\const A = impl.Box(u8);
+        \\const B = impl.Box(u8);
+        \\const field = <cursor>
+    ;
+    const cursor_idx = std.mem.find(u8, source, "<cursor>").?;
+    const text = try std.mem.concat(allocator, u8, &.{ source[0..cursor_idx], source[cursor_idx + "<cursor>".len ..] });
+    defer allocator.free(text);
+    const uri = try ctx.addDocument(.{ .source = text });
+
+    const response = (try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/completion", types.completion.Params{
+        .textDocument = .{ .uri = uri.raw },
+        .position = offsets.indexToPosition(source, cursor_idx, ctx.server.offset_encoding),
+    })) orelse return error.InvalidResponse;
+    const item_a = try searchCompletionItemWithLabel(response.completion_list, "A");
+    const item_b = try searchCompletionItemWithLabel(response.completion_list, "B");
+    try std.testing.expect(item_a.detail != null);
+    try std.testing.expectEqualStrings(item_a.detail.?, item_b.detail.?);
+}
+
 test "struct init completion through generic function return" {
     try testCompletion(
         \\const Contract = struct {
