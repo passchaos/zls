@@ -182,7 +182,7 @@ const Builder = struct {
             };
         };
 
-        try self.hints.append(self.arena, .{
+        try self.appendHint(.{
             .index = if (node_tag == .multiline_string_literal)
                 offsets.tokenToLoc(&self.handle.tree, token_index - 1).end
             else
@@ -191,6 +191,17 @@ const Builder = struct {
             .kind = .Parameter,
             .tooltip = tooltip,
         });
+    }
+
+    /// Grows the list by doubling instead of `ArrayList`'s 1.5x growth: each
+    /// growth fills the new array, so doubling fills fewer unused slots in
+    /// total for files that produce many hints.
+    fn appendHint(self: *Builder, hint: InlayHint) error{OutOfMemory}!void {
+        if (self.hints.items.len == self.hints.capacity) {
+            const new_capacity = if (self.hints.capacity == 0) 16 else self.hints.capacity * 2;
+            try self.hints.ensureTotalCapacityPrecise(self.arena, new_capacity);
+        }
+        self.hints.appendAssumeCapacity(hint);
     }
 
     fn getInlayHints(self: *Builder, offset_encoding: offsets.Encoding) error{OutOfMemory}![]types.InlayHint {
@@ -669,12 +680,16 @@ pub fn writeRangeInlayHint(
     analyser.resolve_number_literal_values = true;
     defer analyser.resolve_number_literal_values = old_resolve_number_literal_values;
 
+    // Most files produce fewer hints than fit here, so the common case never
+    // allocates for the hint list; larger files spill into the arena.
+    var inline_hints: [64]InlayHint = undefined;
     var builder: Builder = .{
         .arena = arena,
         .analyser = analyser,
         .config = config,
         .handle = handle,
         .hover_kind = hover_kind,
+        .hints = .initBuffer(&inline_hints),
     };
 
     const nodes = try ast.nodesAtLoc(arena, &handle.tree, loc);

@@ -2197,3 +2197,21 @@ and 1389.5/1385.9 us to 1204.0/1219.6 us and 1324.2/1359.6 us (about
 589.5/672.0 us to 567.5/573.7 us and 661.5/665.6 us. The
 200-instantiation file after an edit moved from 1299.0/1328.8 us to
 1285.6/1289.6 us in the clean round. The full suite is green.
+
+## Inlay hints keep their list inline and double precisely
+
+The inlay hint builder appended to a fresh arena `ArrayList`, so large
+ranges paid `ArrayList`'s 1.5x growth several times: each growth fills the
+new array before copying, and the full 2,402-line range produces 1,601
+hints from 7,214 nodes. The builder now starts with a 64-entry inline
+buffer (most files never allocate) and doubles with
+`ensureTotalCapacityPrecise`, which fills fewer unused slots.
+
+`inlayHint` over the full 2,402-line range after an edit, ABBA
+interleaved, 501 rounds per run: minima 1227.5/1239.1 us before and
+1156.9/1167.5 us after (about 5.7%); the plain 966-line file moved from
+384.9/369.1 us to 362.1/346.2 us (about 6%). Without an edit the range
+moved from 1019.2/1031.5 us to 952.8/1014.8 us. Against the binary from
+the start of this optimization pass the post-edit range moved from
+1343.7/1354.8 us to 1185.8/1201.6 us (about 12%). The full suite is
+green.
