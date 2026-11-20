@@ -2478,3 +2478,10 @@ The semantic token buffer is pre-reserved from the AST token count, but
 appending through `appendSlice` also covers trivia comments past that
 reservation. Adding an `appendSliceAssumeCapacity` fast path for the
 reserved case stayed within noise on the plain file, so it was reverted.
+
+## Reading cached types in place did not measure
+
+Reading `.type` directly from the node cache slot on a hit (instead of
+copying the binding out of the cache) adds a condition check to every
+type resolution. On the 200-instantiation completion file the minima were
+2% higher with the variant (medians lower), so it was reverted.
