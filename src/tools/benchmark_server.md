@@ -2662,3 +2662,17 @@ Post-edit completion, ABBA interleaved, 501 rounds per run: the
 doc-comment-heavy file moved from 550.6/553.9 us to 542.2/523.3 us and the
 200-instantiation file from 1479.8/1461.3 us to 1423.7/1444.2 us (about
 2-4% under a noisy host; every pair was lower). The full suite is green.
+
+## Simple variable types resolve without parsing the declaration
+
+`resolveTypeOfNodeUncached` parsed every variable declaration with
+`fullVarDecl` to read its `const`/`var` keyword, type node, and
+initializer. For `simple_var_decl` those are the main token and the two
+optional nodes in the node data, so the common case now reads them
+directly; global, local, and aligned declarations keep the full parse.
+
+Post-edit completion, ABBA interleaved, 501 rounds per run: the
+doc-comment-heavy file moved from 487.4/497.4 us to 471.7/481.9 us (about
+3%) and the 200-instantiation file from 1359.6/1249.8 us to
+1197.8/1191.8 us (about 4-5% against the lower baseline run). The full
+suite is green.

@@ -17708,8 +17708,21 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
         .simple_var_decl,
         .aligned_var_decl,
         => {
-            const var_decl = tree.fullVarDecl(node).?;
-            const mut_token_tag = tree.tokenTag(var_decl.ast.mut_token);
+            // `simple_var_decl` stores its type and initializer nodes directly
+            // and its main token is the `const`/`var` keyword, so the full
+            // declaration does not need parsing.
+            const is_simple = tree.nodeTag(node) == .simple_var_decl;
+            const var_decl: Ast.full.VarDecl = if (is_simple) undefined else tree.fullVarDecl(node).?;
+            const simple_type_node, const simple_init_node = if (is_simple)
+                tree.nodeData(node).opt_node_and_opt_node
+            else
+                .{ Ast.Node.OptionalIndex.none, Ast.Node.OptionalIndex.none };
+            const mut_token_tag = if (is_simple)
+                tree.tokenTag(tree.nodeMainToken(node))
+            else
+                tree.tokenTag(var_decl.ast.mut_token);
+            const var_type_node = if (is_simple) simple_type_node else var_decl.ast.type_node;
+            const var_init_node = if (is_simple) simple_init_node else var_decl.ast.init_node;
             const old_evaluate_comptime_values = analyser.evaluate_comptime_values;
             if (mut_token_tag == .keyword_const and analyser.resolve_number_literal_values) {
                 analyser.evaluate_comptime_values = true;
@@ -17717,7 +17730,7 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
             defer analyser.evaluate_comptime_values = old_evaluate_comptime_values;
             var fallback_type: ?Type = null;
 
-            if (var_decl.ast.type_node.unwrap()) |type_node| blk: {
+            if (var_type_node.unwrap()) |type_node| blk: {
                 const decl_type = try analyser.resolveDeclaredTypeExpression(
                     handle,
                     type_node,
@@ -17729,7 +17742,7 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
                     break :blk;
                 }
                 if (mut_token_tag == .keyword_const) num: {
-                    const init_node = var_decl.ast.init_node.unwrap() orelse break :num;
+                    const init_node = var_init_node.unwrap() orelse break :num;
                     if (analyser.evaluate_comptime_values and analyser.comptime_interpreter == null and
                         analyser.generatedUnionNeedsValueEvaluation(decl_type))
                     {
@@ -17764,7 +17777,7 @@ fn resolveTypeOfNodeUncached(analyser: *Analyser, options: ResolveOptions) Error
                 return try decl_type.instanceTypeVal(analyser);
             }
 
-            if (var_decl.ast.init_node.unwrap()) |init_node| blk: {
+            if (var_init_node.unwrap()) |init_node| blk: {
                 var init_options: ResolveOptions = .of(init_node, handle);
                 init_options.allow_anonymous_struct_value = true;
                 const ty = try analyser.resolveTypeOfNodeInternal(init_options) orelse break :blk;
