@@ -113,13 +113,19 @@ pub fn main(init: std.process.Init) !void {
     var samples: std.ArrayList(u64) = .empty;
     defer samples.deinit(allocator);
     const warmup = 5;
+    // The real server builds one arena per message; `ZLS_FRESH_ARENA` makes the
+    // benchmark do the same so that per-message arena cost is measurable.
+    const fresh_arena = std.c.getenv("ZLS_FRESH_ARENA") != null;
     for (0..warmup + rounds) |index| {
-        _ = arena.reset(.retain_capacity);
+        var round_arena: std.heap.ArenaAllocator = .init(allocator);
+        defer if (fresh_arena) round_arena.deinit();
+        const request_arena = if (fresh_arena) round_arena.allocator() else arena.allocator();
+        if (!fresh_arena) _ = arena.reset(.retain_capacity);
         if (fresh) {
             version += 1;
             const text = if (index % 2 == 0) fresh_source.items else source;
             const change_start = nowNanos(init.io, cputime);
-            _ = try server.sendNotificationSync(arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+            _ = try server.sendNotificationSync(request_arena, "textDocument/didChange", types.TextDocument.DidChangeParams{
                 .textDocument = .{ .uri = uri.raw, .version = version },
                 .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
             });
@@ -130,7 +136,7 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         const start = nowNanos(init.io, cputime);
-        try sendBenchmarkRequest(server, arena.allocator(), method, uri.raw, line, character);
+        try sendBenchmarkRequest(server, request_arena, method, uri.raw, line, character);
         const elapsed = nowNanos(init.io, cputime) - start;
         if (index >= warmup) try samples.append(allocator, elapsed);
     }

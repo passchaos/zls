@@ -3051,3 +3051,12 @@ pass:
 `didChange` cannot be compared directly because the session-start binary
 predates the `didChange` benchmark mode; recorded minima went from about
 503 us to 360 us over the campaign.
+
+## Per-message arenas are free
+
+The real server builds a fresh arena per message, while the benchmark
+resets one arena per round. A `ZLS_FRESH_ARENA` mode now mirrors the
+server so the difference is measurable: post-edit `semanticTokens/full`
+on the doc-comment file stayed identical (1016.4 us retained versus
+1018.4 us fresh on the minima of three interleaved runs). Pooling
+message arenas would not pay, so the loop keeps creating them.
