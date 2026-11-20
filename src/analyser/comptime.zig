@@ -1882,7 +1882,7 @@ pub const Interpreter = struct {
         value: Type,
     ) Error!?Value.Pointee {
         if (!target.declaration.isConst()) return null;
-        const is_static = try target.declaration.isStatic();
+        const is_static = try target.declaration.isStatic(self.analyser);
         if (!is_static) {
             const key: Analyser.TokenWithHandle = .{
                 .handle = target.declaration.handle,
@@ -5660,7 +5660,7 @@ pub const Interpreter = struct {
                     .ast_node => |decl_node| decl_node,
                     else => break :static_pointer,
                 };
-                const is_static = try declaration.isStatic();
+                const is_static = try declaration.isStatic(self.analyser);
                 const pointee = if (is_static and declaration.isConst())
                     try self.staticCaptureValue(handle, operand) orelse
                         return if (allow_invalid) destination.instanceTypeVal(analyser) else null
@@ -6146,7 +6146,7 @@ pub const Interpreter = struct {
 
     fn staticSequenceValue(self: *Interpreter, handle: *Handle, node: Ast.Node.Index) Error!?Type {
         const target = try self.staticPointeeTarget(handle, node, 0) orelse return null;
-        if (!target.declaration.isConst() or !try target.declaration.isStatic()) return null;
+        if (!target.declaration.isConst() or !try target.declaration.isStatic(self.analyser)) return null;
         const value = try self.staticCaptureValue(handle, node) orelse return null;
         if (try Value.sequenceAlloc(self.analyser, value)) |sequence|
             if (sequence.origin != null) return value;
@@ -6187,7 +6187,7 @@ pub const Interpreter = struct {
             return operand.value;
         }
         const target = try self.staticPointeeTarget(handle, condition, 0) orelse return null;
-        if (!target.declaration.isConst() or !try target.declaration.isStatic()) return null;
+        if (!target.declaration.isConst() or !try target.declaration.isStatic(self.analyser)) return null;
         const declaration_node = switch (target.declaration.decl) {
             .ast_node => |node| node,
             else => return null,
@@ -6619,7 +6619,7 @@ pub const Interpreter = struct {
         if (tree.nodeTag(unwrapped) != .identifier) return null;
         const name = offsets.identifierTokenToNameSlice(tree, tree.nodeMainToken(unwrapped));
         const declaration = try self.analyser.lookupSymbolGlobal(handle, name, tree.tokenStart(tree.nodeMainToken(unwrapped))) orelse return null;
-        if (!declaration.isConst() or try declaration.isStatic()) return null;
+        if (!declaration.isConst() or try declaration.isStatic(self.analyser)) return null;
         const declaration_node = switch (declaration.decl) {
             .ast_node => |decl_node| decl_node,
             else => return null,

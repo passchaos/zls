@@ -2143,3 +2143,18 @@ minima 616.9/616.6 us before and 595.8/601.8 us after on the 966-line file
 on the doc-comment-heavy file (about 2.5%). The 200-instantiation
 completion file moved from 1165.8/1217.7 us to 1145.1/1153.6 us; plain
 completion stayed within noise. The full suite is green.
+
+## Static modifier checks reuse the scope memo
+
+`DeclWithHandle.isStatic` walked down from the root scope for every var
+declaration to ask whether the innermost scope is a container. It now
+takes the analyser and uses the same memoized innermost-scope lookup as
+symbol resolution, so repeated references to one declaration reuse the
+answer.
+
+Post-edit `semanticTokens/full`, ABBA interleaved, 501 rounds per run: on
+the doc-comment-heavy file minima moved from 1379.0/1351.6 us to
+1345.3/1305.3 us (about 2.5-3%), and on the plain file from 651.6/633.7 us
+to 621.8/631.6 us (smaller, noisy host). The 200-instantiation completion
+file moved from 1166.5/1206.8 us to 1151.7/1155.4 us. The full suite is
+green.

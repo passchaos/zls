@@ -1482,7 +1482,7 @@ fn resolveStaticConstValue(
 ) Error!?Type {
     var declaration = try analyser.resolveDeclarationOfNode(options) orelse return null;
     declaration = try analyser.resolveVarDeclAlias(declaration) orelse declaration;
-    if (!declaration.isConst() or !try declaration.isStatic()) return null;
+    if (!declaration.isConst() or !try declaration.isStatic(analyser)) return null;
     const declaration_node = switch (declaration.decl) {
         .ast_node => |node| node,
         else => return null,
@@ -24205,7 +24205,7 @@ pub const DeclWithHandle = struct {
         };
     }
 
-    pub fn isStatic(self: DeclWithHandle) error{OutOfMemory}!bool {
+    pub fn isStatic(self: DeclWithHandle, analyser: *Analyser) error{OutOfMemory}!bool {
         const tree = &self.handle.tree;
         return switch (self.decl) {
             .ast_node => |node| switch (tree.nodeTag(node)) {
@@ -24217,7 +24217,7 @@ pub const DeclWithHandle = struct {
                     const document_scope = try self.handle.getDocumentScope();
                     const token_index = tree.nodeMainToken(node);
                     const source_index = tree.tokenStart(token_index);
-                    const scope_index = Analyser.innermostScopeAtIndex(document_scope, source_index);
+                    const scope_index = analyser.innermostScopeMemoized(document_scope, source_index);
                     break :blk document_scope.getScopeTag(scope_index).isContainer();
                 },
                 .container_field,
@@ -24724,7 +24724,7 @@ pub fn lookupSymbolGlobal(
     return analyser.lookupSymbolGlobalFromScope(
         handle,
         document_scope,
-        analyser.innermostScopeForLookup(document_scope, source_index),
+        analyser.innermostScopeMemoized(document_scope, source_index),
         symbol,
         source_index,
     );
@@ -24733,7 +24733,7 @@ pub fn lookupSymbolGlobal(
 /// `lookupSymbolGlobal` usually runs for identifiers in source order. Reuse
 /// the last innermost scope while the cursor stays inside it and no child
 /// scope contains it, which avoids walking down from the root again.
-fn innermostScopeForLookup(
+fn innermostScopeMemoized(
     analyser: *Analyser,
     document_scope: *const DocumentScope,
     source_index: usize,

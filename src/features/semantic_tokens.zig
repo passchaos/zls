@@ -1108,7 +1108,7 @@ fn writeVarDecl(builder: *Builder, var_decl_node: Ast.Node.Index, resolved_type:
             false,
             .{
                 .declaration = true,
-                .static = !(decl_type.is_type_val or decl_type.isFunc()) and try decl.isStatic(),
+                .static = !(decl_type.is_type_val or decl_type.isFunc()) and try decl.isStatic(builder.analyser),
                 .mutable = mutable,
             },
         );
@@ -1119,7 +1119,7 @@ fn writeVarDecl(builder: *Builder, var_decl_node: Ast.Node.Index, resolved_type:
             .variable,
             .{
                 .declaration = true,
-                .static = try decl.isStatic(),
+                .static = try decl.isStatic(builder.analyser),
                 .mutable = mutable,
             },
         );
@@ -1177,7 +1177,7 @@ fn writeIdentifier(builder: *Builder, name_token: Ast.TokenIndex) Analyser.Error
                 name_token,
                 is_param,
                 .{
-                    .static = !(decl_type.is_type_val or decl_type.isFunc()) and try child.isStatic(),
+                    .static = !(decl_type.is_type_val or decl_type.isFunc()) and try child.isStatic(builder.analyser),
                     .mutable = mutable,
                 },
             );
@@ -1187,7 +1187,7 @@ fn writeIdentifier(builder: *Builder, name_token: Ast.TokenIndex) Analyser.Error
                 name_token,
                 if (is_param) .parameter else .variable,
                 .{
-                    .static = try child.isStatic(),
+                    .static = try child.isStatic(builder.analyser),
                     .mutable = mutable,
                 },
             );
@@ -1243,7 +1243,7 @@ fn writeFieldAccess(builder: *Builder, node: Ast.Node.Index) Analyser.Error!void
             field_name_token,
             .{
                 .mutable = !decl_type.isConst(),
-                .static = !(resolved_type.is_type_val or resolved_type.isFunc()) and try decl_type.isStatic(),
+                .static = !(resolved_type.is_type_val or resolved_type.isFunc()) and try decl_type.isStatic(builder.analyser),
             },
         );
         return;
