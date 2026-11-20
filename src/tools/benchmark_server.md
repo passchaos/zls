@@ -1396,3 +1396,16 @@ ABBA interleaved, 21 rounds per run: minima 973.0/954.3/948.3/956.1/947.5/
 Completion (310-312 us), the cached repeat request (0.08 us), and the
 2048-field constructor (18.2-18.5 us) stayed within noise. The full suite
 stays at 1371/1372 with the remaining signature-help comptime case.
+
+## Comment scan jumps to special bytes
+
+`handleComments` scanned every byte of the gap between tokens looking for
+comment or literal starts. The scan now uses `std.mem.findAny` to jump to
+the next backslash, quote, or slash, so ordinary code is skipped by the
+vectorized search (the boundary checks are also explicit now). Post-edit
+`semanticTokens/full` on the 966-line/360-declaration file, ABBA
+interleaved, 21 rounds per run: minima 869.1/832.0/823.6/899.8/897.7/
+891.8 us before and 849.5/824.6/827.1/881.3/839.2/827.4 us after
+(averages 869.0 us and 841.5 us, about 3% faster; medians 922.6 us and
+887.5 us). The full suite stays at 1371/1372 with the remaining
+signature-help comptime case.

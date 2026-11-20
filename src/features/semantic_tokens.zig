@@ -109,9 +109,12 @@ const Builder = struct {
         const source = self.handle.tree.source;
 
         var i: usize = from;
-        while (i < to) : (i += 1) {
+        while (true) {
+            // Jump to the next byte that can start a comment or literal; most
+            // of the gap is ordinary code.
+            i += std.mem.findAny(u8, source[i..to], "\\\"'/") orelse return;
             // Skip multi-line string literals
-            if (source[i] == '\\' and source[i + 1] == '\\') {
+            if (source[i] == '\\' and i + 1 < to and source[i + 1] == '\\') {
                 while (i < to and source[i] != '\n') : (i += 1) {}
                 continue;
             }
@@ -134,8 +137,10 @@ const Builder = struct {
                 continue;
             }
 
-            if (source[i] != '/' or source[i + 1] != '/')
+            if (source[i] != '/' or i + 1 >= to or source[i + 1] != '/') {
+                i += 1;
                 continue;
+            }
 
             const comment_start = i;
             var mods = TokenModifiers{};
