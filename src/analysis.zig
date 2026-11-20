@@ -1217,10 +1217,14 @@ pub fn resolveVarDeclAlias(analyser: *Analyser, decl: DeclWithHandle) Error!?Dec
             .aligned_var_decl,
             .simple_var_decl,
             => {
-                const var_decl = tree.fullVarDecl(node).?;
-
-                const base_exp = var_decl.ast.init_node.unwrap() orelse return result;
-                if (tree.tokenTag(var_decl.ast.mut_token) != .keyword_const) return result;
+                // The main token of a var declaration is its `const`/`var`
+                // keyword, so non-const declarations can bail out before
+                // parsing the declaration.
+                if (tree.tokenTag(tree.nodeMainToken(node)) != .keyword_const) return result;
+                const base_exp = switch (tree.nodeTag(node)) {
+                    .simple_var_decl => tree.nodeData(node).opt_node_and_opt_node[1].unwrap() orelse return result,
+                    else => tree.fullVarDecl(node).?.ast.init_node.unwrap() orelse return result,
+                };
                 switch (tree.nodeTag(base_exp)) {
                     .identifier, .field_access => {},
                     else => return result,

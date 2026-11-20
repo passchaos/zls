@@ -2650,3 +2650,15 @@ index (semantic tokens, document symbols, inlay hints).
 Lowering the vectorized `advancePosition` threshold from 64 to 32 bytes
 (the gap size typical of folding-range mappings) was neutral or slower on
 both folding-range files, so the threshold was left at 64.
+
+## Alias checks read simple declarations without parsing them
+
+`resolveVarDeclAlias` parsed every var declaration with `fullVarDecl` to
+find its initializer, even though the `const`/`var` keyword is the node's
+main token and `simple_var_decl` stores its initializer directly in the
+node data. The check now reads those two fields without the parse.
+
+Post-edit completion, ABBA interleaved, 501 rounds per run: the
+doc-comment-heavy file moved from 550.6/553.9 us to 542.2/523.3 us and the
+200-instantiation file from 1479.8/1461.3 us to 1423.7/1444.2 us (about
+2-4% under a noisy host; every pair was lower). The full suite is green.
