@@ -3029,3 +3029,25 @@ harness keeps its arena-disabled default, so these numbers require the
 temporary `document_arena_backing_allocator` harness. A test refreshes
 four times under every allocation-failure index and checks the
 alternation and tree contents.
+
+## Cumulative comparison against the session-start binary
+
+Wall clock, post-edit (`fresh`), 501 rounds, minima of two interleaved
+runs, current build versus the binary from the start of the optimization
+pass:
+
+| workload | session start | now | change |
+| --- | --- | --- | --- |
+| global completion, 200 identical instantiations | 2524.8 us | 1151.1 us | about -54% |
+| global completion, plain file | 427.4 us | 283.6 us | about -34% |
+| semantic tokens, doc-comment file | 1900.1 us | 1019.8 us | about -46% |
+| inlay hints, full 2,402-line range | 1271.5 us | 723.5 us | about -43% |
+| document symbols, doc-comment file | 520.8 us | 417.3 us | about -20% |
+| folding ranges, full range | 194.6 us | 180.6 us | about -7% |
+| hover, doc-comment file | 14.9 us | 8.7 us | about -42% |
+| completion repeat, no edit (no result cache) | 705.6 us | 428.3 us | about -39% |
+| inlay repeat, full range (above the cache cap) | 1009.6 us | 540.2 us | about -47% |
+
+`didChange` cannot be compared directly because the session-start binary
+predates the `didChange` benchmark mode; recorded minima went from about
+503 us to 360 us over the campaign.
