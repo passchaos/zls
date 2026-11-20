@@ -3119,3 +3119,15 @@ post-edit `semanticTokens/full` moved from 1050.6 us to 1031.6 us of
 minimum (about -3%, every after-run lower) and completion from 633.6 us
 to 624.1 us (about -1.5%). Small documents keep compacting. The full
 suite is green, including under ReleaseSafe.
+
+## End-to-end verification of the campaign
+
+After the raw-allocation, unchecked-writer, direct-serializer, and
+spare-arena changes, the shipping configuration was verified end to end:
+`zig build -Doptimize=ReleaseSafe` produces `zig-out/bin/zls`, and a
+clean LSP session against the agent-learn workspace (initialize,
+didOpen, completion, `semanticTokens/full`, shutdown, exit) returns a
+91-item completion list, 1190 semantic token words, and exits with code
+0. The full test suite passes in Debug and ReleaseSafe. Note that zls
+sends a `window/logMessage` notification before the initialize response,
+so probes must skip notifications when waiting for replies.
