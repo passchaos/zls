@@ -2811,3 +2811,22 @@ pairs; medians +0.6%), because each miss copies the encoded viewport
 payload into the store. The benchmark tool gained a
 `semanticTokensRange` method that uses the `line`/`character` arguments
 as the range end. The full suite is green.
+
+## Edits tokenize into an unpoisoned buffer
+
+`Ast.parse` pre-sizes the token array to one eighth of the source size
+and `Allocator.alloc` fills that whole buffer with the safe-mode poison
+pattern before the tokenizer writes every slot. `parseTree` now runs the
+tokenizer into a raw allocation grown by
+`multi_array_list.ensureTotalCapacityUnpoisoned`, shrinks it in place,
+and passes the exact-size slice to `Ast.parseTokens`.
+
+`didChange` timing, CPU-time timer, 501 rounds per run, interleaved
+pairs: the doc-comment file moved from 462.9 us to 435.2 us of minimum
+(about -6%, three pairs, every after-run lower), the 2,402-line file
+from 297.0 to 265.5 us (about -11%), and the plain file from 174.3 to
+154.2 us (about -12%). Request timings were unchanged, as expected:
+they exclude the edit notification. An allocation-failure test runs the
+tokenizer and `Ast.parseTokens` through every failure index; it caught a
+double free where a later `errdefer` freed the token slice a second time
+after the tree already owned it. The full suite is green.
