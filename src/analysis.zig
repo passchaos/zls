@@ -16455,8 +16455,12 @@ fn resolveFunctionTypeFromCallPrefix(
     var cached_value: ?GenericCallValue = null;
     var resolved = if (generic_key) |key| cached: {
         const gop = try analyser.generic_call_types.getOrPut(analyser.gpa, key);
-        cached_value = gop.value_ptr.*;
-        if (gop.found_existing) break :cached gop.value_ptr.substituted;
+        if (gop.found_existing) {
+            // Only an existing entry has an initialized value; a fresh slot
+            // holds uninitialized memory until it is written below.
+            cached_value = gop.value_ptr.*;
+            break :cached gop.value_ptr.substituted;
+        }
         const computed = try analyser.resolveGenericType(func_ty, meta_params);
         gop.value_ptr.* = .{ .substituted = computed };
         break :cached computed;
