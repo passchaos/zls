@@ -2750,3 +2750,25 @@ runs: minima averaged 640.7 us before and 653.7 us after across five
 pairs, with individual runs ranging 603.6-657.2 and 614.5-680.6. The
 difference is inside the host noise and leans negative, so the variant was
 reverted.
+
+## Scope member names come from the main token
+
+The scope builder called `fullFnProto` for every function member and
+`fullContainerField` for every field member only to learn the declaration
+name. Every function tag stores the `fn` keyword as its main token and a
+named function's name follows it, while a named container field is an
+identifier followed by a colon; tuple-like fields in non-struct containers
+still fall back to checking whether the type expression is a bare
+identifier (the old `convertToNonTupleLike` behavior).
+
+CPU-time timer, 501 rounds per run, interleaved pairs:
+
+| workload | before | after | change |
+| --- | --- | --- | --- |
+| inlay hints, full 2,402-line range, five pairs | 714.5 us mean min | 687.0 us mean min | about -3.8% |
+| semantic tokens, doc-comment file, two pairs | 1070.0 us | 1035.0 us | about -3.3% |
+| document symbols, doc-comment file, two pairs | 437.2 us | 423.9 us | about -3.0% |
+| plain completion, two pairs | 294.0 us | 284.3 us | about -3.3% |
+
+Every after-run minimum was below its paired before-run minimum except one
+overlap in the first inlay pair. The full suite is green.
