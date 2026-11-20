@@ -1941,14 +1941,15 @@ pass, 501 rounds per run, minima of two runs per side (host load about
 
 | workload | before | after | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2535.9/2728.5 us | 1245.5/1454.2 us | about -51% |
-| global completion, doc-comment-heavy file | 822.1/893.5 us | 595.8/609.8 us | about -30% |
-| global completion, plain file | 344.0/344.0 us | 256.4/270.9 us | about -25% |
-| semantic tokens after edit, doc-comment-heavy file | 2022.2/2046.5 us | 1271.6/1275.5 us | about -37% |
-| semantic tokens after edit, plain file | 953.0/966.2 us | 684.1/689.1 us | about -28% |
-| inlay hints after edit, full 2,402-line range | 1419.4/1435.0 us | 923.9/953.3 us | about -34% |
-| document symbols after edit, plain file | 242.6/249.1 us | 227.8/228.6 us | about -8% |
-| hover | 17.6/17.9 us | 17.1/17.2 us | small absolute gain |
+| global completion, 200 identical instantiations | 2302.7/2305.7 us | 1109.0/1111.7 us | about -52% |
+| global completion, doc-comment-heavy file | 700.4/701.8 us | 475.3/478.0 us | about -32% |
+| global completion, plain file | 311.0/311.2 us | 233.1/237.7 us | about -25% |
+| semantic tokens after edit, doc-comment-heavy file | 1912.6/1979.5 us | 1229.0/1233.1 us | about -37% |
+| semantic tokens after edit, plain file | 803.9/822.9 us | 557.7/561.3 us | about -31% |
+| inlay hints after edit, full 2,402-line range | 1347.1/1362.5 us | 815.3/825.3 us | about -39% |
+| folding ranges after edit, full 2,402-line range | 191.7/193.8 us | 186.3/189.1 us | about -3% |
+| document symbols after edit, plain file | 227.8/228.6 us | 207.6/208.4 us | about -9% |
+| hover | 16.8/16.8 us | 16.1/16.2 us | small absolute gain |
 | references | mixed | mixed | within noise |
 
 The shared-instantiation row was retired: at its benchmark position the
