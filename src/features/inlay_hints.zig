@@ -138,11 +138,22 @@ const excluded_builtins_set: std.StaticStringMap(void) = blk: {
     });
 };
 
+/// How a hint's source index is derived from `token_index`. Replaying a
+/// cached hint recomputes the index from the token, which stays valid across
+/// trivia-only edits.
+pub const HintIndexKind = enum(u8) {
+    token_start,
+    token_end,
+    previous_token_end,
+};
+
 pub const InlayHint = struct {
     index: usize,
     label: []const u8,
     kind: types.InlayHint.Kind,
     tooltip: ?types.MarkupContent,
+    token_index: Ast.TokenIndex = 0,
+    index_kind: HintIndexKind = .token_start,
 
     fn lessThan(_: void, lhs: InlayHint, rhs: InlayHint) bool {
         return lhs.index < rhs.index;
@@ -182,14 +193,17 @@ const Builder = struct {
             };
         };
 
+        const index_kind: HintIndexKind = if (node_tag == .multiline_string_literal) .previous_token_end else .token_start;
         try self.appendHint(.{
-            .index = if (node_tag == .multiline_string_literal)
-                offsets.tokenToLoc(&self.handle.tree, token_index - 1).end
-            else
-                self.handle.tree.tokenStart(token_index),
+            .index = switch (index_kind) {
+                .previous_token_end => offsets.tokenToLoc(&self.handle.tree, token_index - 1).end,
+                else => self.handle.tree.tokenStart(token_index),
+            },
             .label = try std.mem.concat(self.arena, u8, &.{ label, ":" }),
             .kind = .Parameter,
             .tooltip = tooltip,
+            .token_index = token_index,
+            .index_kind = index_kind,
         });
     }
 
@@ -506,6 +520,8 @@ fn appendTypeHintString(builder: *Builder, type_token_index: Ast.TokenIndex, hin
         .label = try std.mem.concat(builder.arena, u8, &.{ ": ", hint }),
         .tooltip = null,
         .kind = .Type,
+        .token_index = type_token_index,
+        .index_kind = .token_end,
     });
 }
 
@@ -716,6 +732,52 @@ pub fn writeRangeInlayHint(
 
     const nodes = try ast.nodesAtLoc(arena, &handle.tree, loc);
 
+    // Hints depend only on the walked node run, the tree, and the config, so
+    // a trivia-only edit can replay them by recomputing positions from the
+    // tokens.
+    const store = handle.impl.store;
+    const config_hash = inlayConfigHash(config);
+    const node_first: u32 = if (nodes.len == 0) 0 else @intFromEnum(nodes[0]);
+    const node_last: u32 = if (nodes.len == 0) 0 else @intFromEnum(nodes[nodes.len - 1]);
+    const node_count: u32 = @intCast(nodes.len);
+    if (handle.creation_id != 0) {
+        if (store.getInlayHintTokens(handle.creation_id)) |cached| {
+            if (cached.structural_generation == handle.structural_generation and
+                std.meta.eql(cached.hover_kind, hover_kind) and
+                cached.encoding == offset_encoding and
+                cached.config_hash == config_hash and
+                cached.node_first == node_first and
+                cached.node_last == node_last and
+                cached.node_count == node_count)
+            {
+                const hints = try arena.alloc(InlayHint, cached.hints.len);
+                for (cached.hints, hints) |cached_hint, *hint| {
+                    const token: Ast.TokenIndex = @intCast(cached_hint.token);
+                    const index_kind: HintIndexKind = @enumFromInt(cached_hint.index_kind);
+                    const index = switch (index_kind) {
+                        .token_start => handle.tree.tokenStart(token),
+                        .token_end => offsets.tokenToLoc(&handle.tree, token).end,
+                        .previous_token_end => offsets.tokenToLoc(&handle.tree, token - 1).end,
+                    };
+                    hint.* = .{
+                        .index = index,
+                        .label = cached_hint.label,
+                        .kind = cached_hint.kind,
+                        .tooltip = if (cached_hint.tooltip_value) |value| .{
+                            .kind = cached_hint.tooltip_kind,
+                            .value = value,
+                        } else null,
+                        .token_index = token,
+                        .index_kind = index_kind,
+                    };
+                }
+                const source = handle.tree.source;
+                const line_starts = if (offsets.isAscii(source)) try handle.getLineStarts() else &.{};
+                return try convertInlayHints(arena, source, hints, offset_encoding, line_starts);
+            }
+        }
+    }
+
     for (nodes) |child| {
         try writeNodeInlayHint(&builder, &handle.tree, child);
 
@@ -726,5 +788,79 @@ pub fn writeRangeInlayHint(
         }
     }
 
-    return try builder.getInlayHints(offset_encoding);
+    const result = try builder.getInlayHints(offset_encoding);
+    if (handle.creation_id != 0) {
+        recordInlayHintTokens(store, handle, config_hash, hover_kind, offset_encoding, node_first, node_last, node_count, builder.hints.items) catch {};
+    }
+    return result;
+}
+
+fn inlayConfigHash(config: *const Config) u64 {
+    var hasher: std.hash.Wyhash = .init(0);
+    std.hash.autoHash(&hasher, config.inlay_hints_show_parameter_name);
+    std.hash.autoHash(&hasher, config.inlay_hints_show_variable_type_hints);
+    std.hash.autoHash(&hasher, config.inlay_hints_show_builtin);
+    std.hash.autoHash(&hasher, config.inlay_hints_show_struct_literal_field_type);
+    std.hash.autoHash(&hasher, config.inlay_hints_exclude_single_argument);
+    std.hash.autoHash(&hasher, config.inlay_hints_hide_redundant_param_names);
+    std.hash.autoHash(&hasher, config.inlay_hints_hide_redundant_param_names_last_token);
+    return hasher.final();
+}
+
+fn recordInlayHintTokens(
+    store: *DocumentStore,
+    handle: *DocumentStore.Handle,
+    config_hash: u64,
+    hover_kind: types.MarkupKind,
+    encoding: offsets.Encoding,
+    node_first: u32,
+    node_last: u32,
+    node_count: u32,
+    hints: []const InlayHint,
+) error{OutOfMemory}!void {
+    const allocator = store.allocator;
+    var string_bytes: usize = 0;
+    for (hints) |hint| {
+        string_bytes += hint.label.len;
+        if (hint.tooltip) |tooltip| string_bytes += tooltip.value.len;
+    }
+    const strings = try allocator.alloc(u8, string_bytes);
+    errdefer allocator.free(strings);
+    const cached_hints = try allocator.alloc(DocumentStore.CachedInlayHintToken, hints.len);
+    errdefer allocator.free(cached_hints);
+    var offset: usize = 0;
+    for (hints, cached_hints) |hint, *cached| {
+        const label = strings[offset..][0..hint.label.len];
+        @memcpy(label, hint.label);
+        offset += hint.label.len;
+        var tooltip_kind: types.MarkupKind = .plaintext;
+        var tooltip_value: ?[]const u8 = null;
+        if (hint.tooltip) |tooltip| {
+            tooltip_kind = tooltip.kind;
+            const value = strings[offset..][0..tooltip.value.len];
+            @memcpy(value, tooltip.value);
+            offset += tooltip.value.len;
+            tooltip_value = value;
+        }
+        cached.* = .{
+            .token = @intCast(hint.token_index),
+            .index_kind = @intFromEnum(hint.index_kind),
+            .kind = hint.kind,
+            .label = label,
+            .tooltip_kind = tooltip_kind,
+            .tooltip_value = tooltip_value,
+        };
+    }
+    store.putInlayHintTokens(.{
+        .creation_id = handle.creation_id,
+        .structural_generation = handle.structural_generation,
+        .hover_kind = hover_kind,
+        .encoding = encoding,
+        .config_hash = config_hash,
+        .node_first = node_first,
+        .node_last = node_last,
+        .node_count = node_count,
+        .hints = cached_hints,
+        .strings = strings,
+    });
 }

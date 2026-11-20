@@ -989,3 +989,114 @@ fn testInlayHints(source: []const u8, options: Options) !void {
 
     if (error_builder.hasMessages()) return error.InvalidResponse;
 }
+
+test "inlay hints replay across trivia edits" {
+    const source =
+        \\const value = 1;
+        \\const doubled = value + value;
+        \\fn add(a: usize, b: usize) usize {
+        \\    return a + b;
+        \\}
+        \\const total = add(1, 2);
+        \\// comment
+    ;
+    const edited =
+        \\const value = 1;
+        \\const doubled = value + value;
+        \\fn add(a: usize, b: usize) usize {
+        \\    return a + b;
+        \\}
+        \\const total = add(1, 2);
+        \\// edited comment
+    ;
+    const renamed =
+        \\const value = 1;
+        \\const doubled = value + value;
+        \\fn add(a: usize, b: usize) usize {
+        \\    return a + b;
+        \\}
+        \\const total = add(1, 3);
+        \\// edited comment
+    ;
+
+    const Check = struct {
+        fn request(context: *Context, document: zls.Uri) ![]const types.InlayHint {
+            const params: types.InlayHint.Params = .{
+                .textDocument = .{ .uri = document.raw },
+                .range = .{
+                    .start = .{ .line = 0, .character = 0 },
+                    .end = .{ .line = 100, .character = 0 },
+                },
+            };
+            return (try context.server.sendRequestSync(context.arena.allocator(), "textDocument/inlayHint", params)) orelse &.{};
+        }
+
+        fn change(context: *Context, document: zls.Uri, version: i32, text: []const u8) !void {
+            _ = try context.server.sendNotificationSync(context.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+                .textDocument = .{ .uri = document.raw, .version = version },
+                .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
+            });
+        }
+
+        fn labelText(label: types.InlayHint.Label) []const u8 {
+            return switch (label) {
+                .string => |string| string,
+                .inlay_hint_label_parts => unreachable,
+            };
+        }
+
+        fn expectTooltipEqual(expected: ?types.Documentation, actual: ?types.Documentation) !void {
+            if (expected == null or actual == null) {
+                try std.testing.expectEqual(expected == null, actual == null);
+                return;
+            }
+            switch (expected.?) {
+                .string => |string| switch (actual.?) {
+                    .string => |actual_string| try std.testing.expectEqualStrings(string, actual_string),
+                    .markup_content => return error.UnexpectedTooltip,
+                },
+                .markup_content => |content| switch (actual.?) {
+                    .string => return error.UnexpectedTooltip,
+                    .markup_content => |actual_content| {
+                        try std.testing.expectEqualStrings(@tagName(content.kind), @tagName(actual_content.kind));
+                        try std.testing.expectEqualStrings(content.value, actual_content.value);
+                    },
+                },
+            }
+        }
+
+        fn expectMatchesFresh(source_text: []const u8, actual: []const types.InlayHint) !void {
+            var fresh: Context = try .init();
+            defer fresh.deinit();
+            fresh.server.config_manager.config.inlay_hints_show_variable_type_hints = true;
+            fresh.server.config_manager.config.inlay_hints_show_parameter_name = true;
+            const fresh_uri = try fresh.addDocument(.{ .source = source_text });
+            const expected = try request(&fresh, fresh_uri);
+            try std.testing.expectEqual(expected.len, actual.len);
+            for (expected, actual) |expected_hint, actual_hint| {
+                try std.testing.expectEqual(expected_hint.position, actual_hint.position);
+                try std.testing.expectEqual(expected_hint.kind, actual_hint.kind);
+                try std.testing.expectEqualStrings(labelText(expected_hint.label), labelText(actual_hint.label));
+                try expectTooltipEqual(expected_hint.tooltip, actual_hint.tooltip);
+            }
+        }
+    };
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    ctx.server.config_manager.config.inlay_hints_show_variable_type_hints = true;
+    ctx.server.config_manager.config.inlay_hints_show_parameter_name = true;
+    const uri = try ctx.addDocument(.{ .source = source });
+
+    const first = try Check.request(&ctx, uri);
+    try std.testing.expect(first.len != 0);
+    try Check.expectMatchesFresh(source, first);
+
+    // A comment edit keeps the structural generation and replays the hints.
+    try Check.change(&ctx, uri, 421, edited);
+    try Check.expectMatchesFresh(edited, try Check.request(&ctx, uri));
+
+    // Changing an argument changes the analysis; hints are recomputed.
+    try Check.change(&ctx, uri, 422, renamed);
+    try Check.expectMatchesFresh(renamed, try Check.request(&ctx, uri));
+}

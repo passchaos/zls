@@ -98,6 +98,8 @@ analysis_generation: std.atomic.Value(u32) = .init(0),
 next_handle_id: std.atomic.Value(u64) = .init(0),
 /// Per-token semantic token classes for one structural version of a document.
 token_classifications: std.ArrayListUnmanaged(CachedTokenClassification) = .empty,
+/// Inlay hints of one node run for one structural version of a document.
+inlay_hint_tokens: std.ArrayListUnmanaged(CachedInlayHintTokens) = .empty,
 transport: ?*lsp.Transport = null,
 lsp_capabilities: struct {
     supports_work_done_progress: bool = false,
@@ -261,6 +263,35 @@ pub const CachedReferenceLocation = struct {
     range: lsp.types.Range,
 };
 
+/// One cached inlay hint, stored as the token that determines its position
+/// plus its rendered strings.
+pub const CachedInlayHintToken = struct {
+    token: u32,
+    index_kind: u8,
+    kind: lsp.types.InlayHint.Kind,
+    /// Slice into `CachedInlayHintTokens.strings`.
+    label: []const u8,
+    tooltip_kind: lsp.types.MarkupKind,
+    /// Slice into `CachedInlayHintTokens.strings`, or null.
+    tooltip_value: ?[]const u8,
+};
+
+/// Inlay hints for one node run of one structural document version. Hints
+/// depend only on the walked nodes and the configuration, so trivia-only
+/// edits can replay them by recomputing positions from the tokens.
+pub const CachedInlayHintTokens = struct {
+    creation_id: u64,
+    structural_generation: u32,
+    hover_kind: lsp.types.MarkupKind,
+    encoding: offsets.Encoding,
+    config_hash: u64,
+    node_first: u32,
+    node_last: u32,
+    node_count: u32,
+    hints: []CachedInlayHintToken,
+    strings: []u8,
+};
+
 /// Semantic token classes for every token of one structural document version.
 /// Token indices and tags survive trivia-only edits, so the classes can be
 /// replayed without walking the tree or resolving symbols again.
@@ -376,6 +407,7 @@ const inlay_hints_cache_limit = 8;
 const highlight_cache_limit = 16;
 const references_cache_limit = 8;
 const token_classification_cache_limit = 2;
+const inlay_hint_token_cache_limit = 2;
 const references_cache_max_locations = 4096;
 /// Viewport requests repeat far more often than whole-document requests, and
 /// copying a large result costs more than the recompute saves for them, so
@@ -1999,6 +2031,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.references_cache.deinit(self.allocator);
     self.clearTokenClassificationsLocked();
     self.token_classifications.deinit(self.allocator);
+    self.clearInlayHintTokensLocked();
+    self.inlay_hint_tokens.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -2467,6 +2501,57 @@ fn clearTokenClassificationsLocked(self: *DocumentStore) void {
     self.token_classifications.clearRetainingCapacity();
 }
 
+pub fn getInlayHintTokens(self: *DocumentStore, creation_id: u64) ?CachedInlayHintTokens {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.inlay_hint_tokens.items) |entry| {
+        if (entry.creation_id == creation_id) return entry;
+    }
+    return null;
+}
+
+/// Cache inlay hints as tokens. The store takes ownership of `hints` and
+/// `strings`.
+pub fn putInlayHintTokens(self: *DocumentStore, entry: CachedInlayHintTokens) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.inlay_hint_tokens.items) |*existing| {
+        if (existing.creation_id == entry.creation_id) {
+            freeInlayHintTokens(self.allocator, existing.*);
+            existing.* = entry;
+            return;
+        }
+    }
+    if (self.inlay_hint_tokens.items.len >= inlay_hint_token_cache_limit) {
+        const oldest = self.inlay_hint_tokens.orderedRemove(0);
+        freeInlayHintTokens(self.allocator, oldest);
+    }
+    self.inlay_hint_tokens.append(self.allocator, entry) catch {
+        freeInlayHintTokens(self.allocator, entry);
+    };
+}
+
+pub fn removeInlayHintTokens(self: *DocumentStore, creation_id: u64) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.inlay_hint_tokens.items, 0..) |entry, index| {
+        if (entry.creation_id != creation_id) continue;
+        const removed = self.inlay_hint_tokens.orderedRemove(index);
+        freeInlayHintTokens(self.allocator, removed);
+        return;
+    }
+}
+
+fn freeInlayHintTokens(allocator: std.mem.Allocator, entry: CachedInlayHintTokens) void {
+    allocator.free(entry.hints);
+    allocator.free(entry.strings);
+}
+
+fn clearInlayHintTokensLocked(self: *DocumentStore) void {
+    for (self.inlay_hint_tokens.items) |entry| freeInlayHintTokens(self.allocator, entry);
+    self.inlay_hint_tokens.clearRetainingCapacity();
+}
+
 pub fn getCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey) ?[]const u32 {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
@@ -2845,6 +2930,7 @@ pub fn closeLspSyncedDocument(self: *DocumentStore, uri: Uri) void {
             log.warn("Document already closed: {s}", .{uri.raw});
         }
         self.removeTokenClassification(handle.creation_id);
+        self.removeInlayHintTokens(handle.creation_id);
         handle.deinit(self.allocator);
     } else |_| {}
 }
@@ -2891,6 +2977,7 @@ pub fn refreshDocumentFromFileSystem(self: *DocumentStore, uri: Uri, should_dele
         if (handle.lsp_synced) return false;
         self.handles.swapRemoveAt(index);
         self.removeTokenClassification(handle.creation_id);
+        self.removeInlayHintTokens(handle.creation_id);
         handle.uri.deinit(self.allocator);
         handle.deinit(self.allocator);
         self.allocator.destroy(handle_future);

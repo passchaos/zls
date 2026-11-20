@@ -4099,3 +4099,27 @@ post-edit, CPU-time timer, 21 rounds, three interleaved pairs: minima
 3421.6/3497.5/3270.3 us before and 181.4/128.5/130.9 us after (about
 -96%). On the doc-comment fixture (201 rounds) minima went from
 44.1/44.2 us to 14.3/14.5 us.
+
+## Inlay hints replay across trivia-only edits
+
+Inlay hints depend only on the walked node run, the tree, and the
+configuration, so a trivia-only edit keeps every hint. Each internal
+hint now records the token that determines its position (token start,
+token end, or the end of the previous token for multiline strings).
+The store caches the hint list of one node run as token indices plus
+packed label and tooltip strings, keyed by creation id and checked
+against the structural generation, hover kind, encoding, a hash of the
+seven hint configuration flags, and the node run signature (first,
+last, and count). A matching request rebuilds the hints from the
+tokens, recomputes positions with the line index, and converts them;
+otherwise the walk records the cache entry after building the hints.
+A test compares the replayed hints with a fresh computation after a
+comment edit and after changing an argument (which bumps the
+structural generation).
+
+`src/analysis.zig` (about 1 MB), post-edit, CPU-time timer, 21 rounds,
+three interleaved pairs, full-document range: minima
+83195.2/82516.5/82499.3 us before and 500.0/509.3/499.9 us after
+(about -99%). A 100-line viewport (51 rounds) went from minima
+358.9/354.5 us to 67.3/67.8 us. On the doc-comment fixture (201
+rounds) minima went from 33.4/34.0 us to 11.3/11.2 us.
