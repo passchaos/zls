@@ -3190,3 +3190,13 @@ length and capacity from memory per access while `slice()` recomputes
 them from comptime-known offsets. Four interleaved pairs on post-edit
 `semanticTokens/full`: 1144.5 us before and 1213.6 us after on the
 minima (medians +1.9%), so the cache was reverted.
+
+## Conditional binding save/restore did not measure
+
+`resolveBindingOfNodeInternal` saved and restored the analyser's generic
+and display binding pointers on every call, including cache hits, while
+only the container-overlay branch mutates them. Making the save/restore
+conditional was measured on post-edit `semanticTokens/full`: four
+interleaved pairs gave 1008.6 us before and 1006.1 us after on the
+minima with two pairs favoring each side (medians +0.3%). The compiler
+already handles the unconditional version, so the variant was reverted.
