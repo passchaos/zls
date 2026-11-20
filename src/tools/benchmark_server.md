@@ -2440,3 +2440,11 @@ doc-comment-heavy file from 1105.7/1111.3 us to 1084.2/1079.0 us (about
 2.5%). Inlay hints and the 200-instantiation file stayed within noise (the
 instantiation file falls back because its enclosing functions have
 comptime parameters). The full suite is green.
+
+## Compact number literal cache values did not measure
+
+Storing `(type, value)` intern-pool indexes instead of a full `Type` in
+the number literal cache shrinks each map entry about five times and
+should cut the growth fills. Two ABBA rounds on the plain semantic token
+request showed mixed minima (medians favored the variant) without a
+clear gain, so the variant was reverted.
