@@ -2501,3 +2501,11 @@ interleaved, 501 rounds per run: minima 1092.4/1092.6 us before and
 1071.1/1076.6 us after (about 1.7%). The plain file stayed within noise
 because its line index build offsets the shorter scan. The full suite is
 green.
+
+## Reusing the identifier token location did not measure
+
+`writeIdentifier` scanned each identifier once for its name slice and
+again when the token was emitted. A one-entry token-location memo in the
+builder was meant to run the scan once; on the plain semantic token
+request it was not faster (minima slightly higher in two noisy rounds),
+so it was reverted.
