@@ -1505,3 +1505,14 @@ name token. Big-file hover on a function declaration measured minima
 21.9/21.7/21.9/22.0/22.1/21.6 us after (about 4.6x faster). Hover on a
 small file and at call sites is unchanged (about 17 us), and the full
 suite stays green.
+
+## Inlay hints specialize calls directly
+
+Inlay hints specialized each call's parameter types by asking the analyser
+to find the enclosing call from a source position, which scanned every
+node overlapping that position. The hint writer already has the call node,
+so it now specializes with the node directly. A 2,402-line file with 800
+call sites measured minima 2,433.9/2,437.6/2,446.7/2,523.2/2,450.4/
+2,493.3 us before and 183.3/176.8/174.1/174.5/173.2/175.5 us after (about
+14x faster). The doc-free benchmark file stayed within noise (about
+93 us), and the full suite stays green.

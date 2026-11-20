@@ -16613,7 +16613,7 @@ fn specializeFunctionTypeAtCallEnd(
     return ty;
 }
 
-fn specializeFunctionTypeForCall(
+pub fn specializeFunctionTypeForCall(
     analyser: *Analyser,
     handle: *DocumentStore.Handle,
     call: Ast.full.Call,

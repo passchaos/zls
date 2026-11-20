@@ -290,12 +290,7 @@ fn writeCallHint(
             const member_type = try member.resolveType(builder.analyser) orelse break :structural null;
             const fn_ty = try builder.analyser.resolveFuncProtoOfCallable(member_type) orelse break :structural null;
             const has_self_param = try builder.analyser.isInstanceMemberAccess(receiver_type, member, fn_ty);
-            const specialized = try builder.analyser.specializeFunctionTypeAtCall(
-                handle,
-                callee_index,
-                callee_loc,
-                member_type,
-            );
+            const specialized = try builder.analyser.specializeFunctionTypeForCall(handle, call, member_type);
             const specialized_fn_ty = try builder.analyser.resolveFuncProtoOfCallable(specialized) orelse fn_ty;
             break :structural .{
                 .parameters = specialized_fn_ty.data.function.parameters[@intFromBool(has_self_param)..],
@@ -305,12 +300,7 @@ fn writeCallHint(
         var used_callsite_receiver = false;
         if (try builder.analyser.resolveCallsiteFieldAccessType(handle, callee_index, callee_loc)) |callsite_member| {
             if (callsite_member.data != .either) callsite: {
-                const specialized = try builder.analyser.specializeFunctionTypeAtCall(
-                    handle,
-                    callee_index,
-                    callee_loc,
-                    callsite_member,
-                );
+                const specialized = try builder.analyser.specializeFunctionTypeForCall(handle, call, callsite_member);
                 const fn_ty = try builder.analyser.resolveFuncProtoOfCallable(specialized) orelse break :callsite;
                 const has_self_param = try builder.analyser.hasSelfParam(fn_ty);
                 try candidates.append(builder.arena, .{
@@ -337,12 +327,7 @@ fn writeCallHint(
                 const member_type = try member.resolveType(builder.analyser) orelse continue;
                 const fn_ty = try builder.analyser.resolveFuncProtoOfCallable(member_type) orelse continue;
                 const has_self_param = try builder.analyser.isInstanceMemberAccess(receiver_type, member, fn_ty);
-                const specialized = try builder.analyser.specializeFunctionTypeAtCall(
-                    handle,
-                    callee_index,
-                    callee_loc,
-                    member_type,
-                );
+                const specialized = try builder.analyser.specializeFunctionTypeForCall(handle, call, member_type);
                 const specialized_fn_ty = try builder.analyser.resolveFuncProtoOfCallable(specialized) orelse fn_ty;
                 try candidates.append(builder.arena, .{
                     .parameters = specialized_fn_ty.data.function.parameters[@intFromBool(has_self_param)..],
@@ -353,12 +338,7 @@ fn writeCallHint(
         const ty = try builder.analyser.resolveTypeOfNode(.of(call.ast.fn_expr, handle)) orelse return;
         for (try ty.getAllTypesWithHandles(builder.analyser)) |resolved_type| {
             const fn_ty = try builder.analyser.resolveFuncProtoOfCallable(resolved_type) orelse continue;
-            const specialized = try builder.analyser.specializeFunctionTypeAtCall(
-                handle,
-                callee_index,
-                callee_loc,
-                resolved_type,
-            );
+            const specialized = try builder.analyser.specializeFunctionTypeForCall(handle, call, resolved_type);
             const specialized_fn_ty = try builder.analyser.resolveFuncProtoOfCallable(specialized) orelse fn_ty;
             try candidates.append(builder.arena, .{ .parameters = specialized_fn_ty.data.function.parameters });
         }
