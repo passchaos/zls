@@ -36,7 +36,7 @@ const JsonBuffer = struct {
         buffer.bytes = try buffer.allocator.realloc(buffer.bytes, new_capacity);
     }
 
-    fn byte(buffer: *JsonBuffer, value: u8) error{OutOfMemory}!void {
+    inline fn byte(buffer: *JsonBuffer, value: u8) error{OutOfMemory}!void {
         if (buffer.len == buffer.bytes.len) try buffer.reserve(1);
         buffer.bytes[buffer.len] = value;
         buffer.len += 1;
@@ -70,7 +70,7 @@ const JsonBuffer = struct {
     /// Writes `value` without the two runtime-length `append` calls that
     /// dominate the compact semantic-token payload, whose every element is a
     /// small number.
-    fn tokenNumber(buffer: *JsonBuffer, value: u32) error{OutOfMemory}!void {
+    inline fn tokenNumber(buffer: *JsonBuffer, value: u32) error{OutOfMemory}!void {
         if (buffer.len + 11 > buffer.bytes.len) try buffer.reserve(11);
         var text_buffer: [10]u8 = undefined;
         var count: usize = 0;
