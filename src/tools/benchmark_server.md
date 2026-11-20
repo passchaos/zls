@@ -2074,3 +2074,14 @@ about 1.7%). The doc-comment-heavy file after an edit moved from
 completion, and fresh semantic tokens stayed within noise. The full suite
 is green.
 
+
+## Enclosing-scope child fast path did not clear the bar
+
+`EnclosingScopeIterator.next` already searches child scopes inline, but
+still entered the loop for scopes with zero or one child. A direct 0/1
+check was implemented and measured. The 200-instantiation file, ABBA
+interleaved, 501 rounds per run: minima 1174.1/1176.3 us before and
+1170.6/1171.8 us after (about 0.3%), and after an edit
+1356.8/1356.9 us before against 1357.8/1360.7 us after (neutral). Plain
+completion and the doc-comment-heavy file stayed within noise. Below the
+0.5% bar, so the variant was reverted.
