@@ -3338,3 +3338,12 @@ was inconclusive. Re-tested at load 13.7 with four interleaved pairs:
 978.5 us before and 980.8 us after on the minima (two pairs favoring
 each side), confirming that the extra counting pass cancels the saved
 list growth. Reverted again.
+
+## Writing the token words directly was slower
+
+`addDirect` staged the five payload words in a temporary array and
+appended them with `appendSlice`. Writing the words into the reserved
+buffer one by one looked cheaper but was consistently slower in both
+orders (forward +3.5%, reverse +2.4% across eight interleaved pairs);
+the staged copy compiles to a single vector store while the individual
+stores do not. Reverted.
