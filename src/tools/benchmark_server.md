@@ -1637,3 +1637,26 @@ rounds per run: minima 1548.3/1544.3/1578.7/1548.3 us before and
 about 3% faster). Plain and doc-comment-heavy completion, hover,
 references, inlay hints, and fresh-edit semantic tokens stayed within
 noise, and the full suite is green.
+
+## Shared type-function evaluation results
+
+`resolveFunctionTypeFromCallPrefix` re-evaluates a type function's return
+expression after binding the call's arguments. Identical instantiations
+(the same `std` container with the same arguments) repeated that
+evaluation for every declaration even though the substituted function type
+was already shared.
+
+The shared cache entry now also stores the evaluated type when the call
+bound nothing beyond the key bindings (no string values, no anytype token
+mismatch, no display names) and records the analyser's evaluation mode.
+Later identical calls reuse the evaluated type directly; calls with extra
+bindings still evaluate on their own. Evaluating the callee resolves
+other calls that can grow the cache, so the entry is re-looked-up before
+storing instead of keeping a pointer across the evaluation.
+
+Global completion on the 200-instantiation file, ABBA interleaved, 51
+rounds per run: minima 1504.4/1498.9/1507.0/1501.4 us before and
+1435.8/1438.4/1441.2/1442.3 us after (averages 1502.9 us and 1439.4 us,
+about 4% faster). Plain, doc-comment-heavy, and shared-instantiation
+completion, hover, references, inlay hints, and fresh-edit semantic
+tokens stayed within noise, and the full suite is green.

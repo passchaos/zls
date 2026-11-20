@@ -57,7 +57,7 @@ resolved_control_flow_values: NodeBindingCache = .{},
 resolved_specialized_nodes: specialization_cache.Map(?Binding) = .{},
 /// Substituted function types of generic calls, shared between identical
 /// instantiations within one request.
-generic_call_types: std.HashMapUnmanaged(GenericCallKey, Type, GenericCallKey.Context, 80) = .empty,
+generic_call_types: std.HashMapUnmanaged(GenericCallKey, GenericCallValue, GenericCallKey.Context, 80) = .empty,
 
 generated_container_types: specialization_cache.Map(Type) = .{},
 /// Nominal identity depends on constructor position and concrete operands.
@@ -16103,6 +16103,10 @@ fn resolveFunctionTypeFromCallPrefix(
     var source_parameter_iterator: ast.FnParamIterator = .init(&source_function, func_tree);
     if (has_self_param) _ = source_parameter_iterator.next();
     var has_callsite_bindings = false;
+    // Re-evaluating the callee is shareable only while `value_params` mirrors
+    // the key bindings and no display names were added.
+    var value_bindings_differ = false;
+    var display_bindings_added = false;
     const query_receiver = if (has_self_param) if (analyser.typeof_call_receivers) |receivers|
         receivers.get(.of(call.ast.fn_expr, handle))
     else
@@ -16222,6 +16226,8 @@ fn resolveFunctionTypeFromCallPrefix(
                     => if (try analyser.resolveAggregateComptimeArgument(param_type, node_handle.handle, node_handle.node)) |value| {
                         try display_params.put(analyser.arena, parameter_token_handle, node_handle);
                         try value_params.put(analyser.arena, parameter_token_handle, value);
+                        display_bindings_added = true;
+                        value_bindings_differ = true;
                         has_callsite_bindings = true;
                         continue;
                     },
@@ -16306,6 +16312,7 @@ fn resolveFunctionTypeFromCallPrefix(
         if (param.modifier == .comptime_param and param_type.data != .anytype_parameter) {
             if (try analyser.displayComptimeArgument(handle, arg)) |display_arg| {
                 try display_params.put(analyser.arena, parameter_token_handle, display_arg);
+                display_bindings_added = true;
                 has_callsite_bindings = true;
                 continue;
             }
@@ -16331,6 +16338,9 @@ fn resolveFunctionTypeFromCallPrefix(
             .anytype_parameter => |info| {
                 const argument_meta_type = try argument_type.typeOf(analyser);
                 try meta_params.put(analyser.arena, info.token_handle, argument_meta_type);
+                // The value binding uses the parameter name token while the
+                // meta binding uses the anytype token, so the maps diverge.
+                value_bindings_differ = true;
                 has_callsite_bindings = true;
                 if (param.modifier == .comptime_param) {
                     if (argument_value) |value| {
@@ -16370,6 +16380,9 @@ fn resolveFunctionTypeFromCallPrefix(
                     try argument_type.typeOf(analyser)
                 else
                     param_type;
+                // String values are bound for the callee only, not into the
+                // key bindings.
+                value_bindings_differ = true;
                 try value_params.put(
                     analyser.arena,
                     .{ .token = param_name_token, .handle = func_info.handle },
@@ -16413,19 +16426,43 @@ fn resolveFunctionTypeFromCallPrefix(
         }
     else
         null;
+    var cached_value: ?GenericCallValue = null;
     var resolved = if (generic_key) |key| cached: {
         const gop = try analyser.generic_call_types.getOrPut(analyser.gpa, key);
-        if (gop.found_existing) break :cached gop.value_ptr.*;
+        cached_value = gop.value_ptr.*;
+        if (gop.found_existing) break :cached gop.value_ptr.substituted;
         const computed = try analyser.resolveGenericType(func_ty, meta_params);
-        gop.value_ptr.* = computed;
+        gop.value_ptr.* = .{ .substituted = computed };
         break :cached computed;
     } else try analyser.resolveGenericType(func_ty, meta_params);
     // Type functions are initially analyzed without concrete arguments. Once
     // the call binds those arguments, re-evaluate the return expression so
-    // comptime values can select branches and shape generated types.
-    if ((has_callsite_bindings or can_evaluate_type_function) and
-        func_tree.nodeTag(func_info.fn_node) == .fn_decl)
-    {
+    // comptime values can select branches and shape generated types. The
+    // result is shareable between calls whose key bindings match the value
+    // bindings exactly and that added no display names, because re-evaluation
+    // then reads only the key and the analyser's evaluation mode.
+    const needs_evaluation = (has_callsite_bindings or can_evaluate_type_function) and
+        func_tree.nodeTag(func_info.fn_node) == .fn_decl;
+    var evaluation_flags: u3 = 0;
+    var evaluation_is_shareable = false;
+    if (needs_evaluation and generic_key != null) {
+        evaluation_flags = @intFromBool(analyser.evaluate_comptime_values) |
+            (@as(u3, @intFromBool(analyser.evaluate_comptime_control_flow)) << 1) |
+            (@as(u3, @intFromBool(analyser.comptime_interpreter != null)) << 2);
+        evaluation_is_shareable = !value_bindings_differ and !display_bindings_added;
+    }
+    var reused_evaluation = false;
+    if (evaluation_is_shareable) {
+        if (cached_value) |entry| {
+            if (entry.evaluated) |evaluated| {
+                if (entry.evaluation_flags == evaluation_flags) {
+                    resolved = evaluated;
+                    reused_evaluation = true;
+                }
+            }
+        }
+    }
+    if (needs_evaluation and !reused_evaluation) {
         const old_bindings = analyser.generic_bindings;
         const old_display_bindings = analyser.display_bindings;
         analyser.generic_bindings = &value_params;
@@ -16461,6 +16498,16 @@ fn resolveFunctionTypeFromCallPrefix(
 
         if (try analyser.resolveReturnValueOfFuncNode(func_info.handle, func_info.fn_node)) |return_value| {
             resolved.data.function.return_value = try analyser.allocType(return_value);
+        }
+        if (evaluation_is_shareable) {
+            if (generic_key) |key| {
+                // Re-lookup: evaluating the callee resolves other calls that
+                // may have grown the cache and moved its entries.
+                if (analyser.generic_call_types.getPtr(key)) |entry| {
+                    entry.evaluated = resolved;
+                    entry.evaluation_flags = evaluation_flags;
+                }
+            }
         }
     }
 
@@ -22896,6 +22943,16 @@ fn instanceStdBuiltinTypeUncached(analyser: *Analyser, type_name: []const u8) Er
     }
     return try result_ty.instanceTypeVal(analyser);
 }
+
+/// Cached specialization of one generic call. `substituted` applies the key's
+/// bindings to the callable; `evaluated` additionally carries the type-function
+/// result, which is only shareable when the call bound nothing beyond the key
+/// (see `evaluation_flags` for the analyser state it was produced under).
+const GenericCallValue = struct {
+    substituted: Type,
+    evaluated: ?Type = null,
+    evaluation_flags: u3 = 0,
+};
 
 /// Exact key for a generic call's substituted function type. The function
 /// node and container identify the callee, `func_ty` keeps specialized
