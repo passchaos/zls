@@ -2840,20 +2840,21 @@ round of work.
 
 | workload | min |
 | --- | --- |
-| global completion, 200 identical instantiations | 1170.5 us |
-| global completion, doc-comment-heavy file (2,521 declarations) | 612.4 us |
-| global completion, plain file | 284.5 us |
-| semantic tokens, doc-comment-heavy file | 1018.6 us |
-| semantic tokens, plain file | 478.9 us |
-| inlay hints, full 2,402-line range | 676.5 us |
-| folding ranges, full 2,402-line range | 186.2 us |
-| document symbols, doc-comment-heavy file | 417.2 us |
-| didChange, doc-comment-heavy file | 362.6 us |
-| didChange, plain file | 140.6 us |
-| didChange, 2,402-line file | 235.4 us |
+| global completion, 200 identical instantiations | 1153.7 us |
+| global completion, doc-comment-heavy file (2,521 declarations) | 580.8 us |
+| global completion, plain file | 283.2 us |
+| semantic tokens, doc-comment-heavy file | 962.7 us |
+| semantic tokens, plain file | 458.4 us |
+| inlay hints, full 2,402-line range | 683.1 us |
+| folding ranges, full 2,402-line range | 181.0 us |
+| document symbols, doc-comment-heavy file | 412.6 us |
+| didChange, doc-comment-heavy file | 362.3 us |
+| didChange, plain file | 139.9 us |
+| didChange, 2,402-line file | 235.0 us |
+| hover, doc-comment-heavy file | 8.9 us |
 
-These were re-recorded after the serialization, raw-allocation, and spare
-arena changes; the earlier table in this section is superseded.
+Re-recorded after the doc-comment, full-mode filter, symbol-name, and
+emission changes; earlier tables in this section are superseded.
 
 Repeat requests without an edit are served from result caches: 0.2-1 us
 for completion (when the position has no items), semantic tokens, range
