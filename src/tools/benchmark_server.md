@@ -2368,3 +2368,18 @@ doc-comment-heavy file from 1185.7/1183.6 us to 1149.3/1148.0 us (about
 3%). Post-edit completion on the 200-instantiation file moved from
 1285.3/1283.1 us to 1263.7/1271.9 us, and inlay hints on the 2,402-line
 file from 836.7/834.1 us to 819.3/813.1 us. The full suite is green.
+
+## Declaration lookup entries are pre-sized raw as well
+
+The declaration lookup map still grew through the general allocator when
+the scope was built, and its entries were poison-filled and rehashed once
+the sampled estimate proved low. The map's entry list is now pre-sized
+with the same unpoisoned helper at twice the declaration estimate, so the
+header is sized once and the entries are never rehashed.
+
+Post-edit `semanticTokens/full`, ABBA interleaved, 501 rounds per run, two
+rounds on the doc-comment file: minima 1147.8/1161.5 us and 1154.8/1156.4
+us before against 1148.9/1138.9 us and 1144.2/1143.0 us after (about 1%);
+the plain file moved from 537.8/533.0 us to 524.8/521.5 us (about 2%).
+Post-edit completion on the 200-instantiation file moved from
+1268.5/1269.7 us to 1238.9/1244.3 us (about 2%). The full suite is green.

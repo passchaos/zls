@@ -561,9 +561,11 @@ pub fn initWithDeclarationCapacity(
     // their container's scope), so half of the declaration estimate keeps
     // most files from growing the list while filling fewer unused slots.
     document_scope.scopes = try initUnpoisonedList(Scope, allocator, declaration_capacity / 2);
+    const LookupMap = @TypeOf(document_scope.declaration_lookup_map);
+    document_scope.declaration_lookup_map.entries = try initUnpoisonedList(LookupMap.Data, allocator, declaration_capacity * 2);
     try document_scope.declaration_lookup_map.ensureTotalCapacityContext(
         allocator,
-        declaration_capacity,
+        declaration_capacity * 2,
         .{ .source = tree.source },
     );
 
