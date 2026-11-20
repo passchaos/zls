@@ -1868,3 +1868,18 @@ cheap; the added ownership checks offset any saving. Reverted. The
 remaining `TokenToTypeMap` growth in profiles comes from container
 construction and specialization keys, not from these clones.
 
+## Declaration lookups hash the name once per walk
+
+`lookupSymbolGlobalFromScope` walks the enclosing scopes and looks the
+same name up twice per container scope (field and other). Each map probe
+hashed the name with `Wyhash.hash(scope_seed, name)`. The lookup context
+now accepts a precomputed `Wyhash.hash(0, name)` and mixes it with the
+scope and kind seed, and the walk computes it once for the whole lookup.
+
+200-instantiation file, ABBA interleaved, 101 rounds per run (host load
+15): minima 1275.4/1236.7/1256.8/1228.6 us before and
+1271.1/1239.4/1246.7/1207.3 us after (averages 1249.4 us and 1241.1 us,
+about 0.7%; three of four pairs lower). Plain and doc-comment-heavy
+completion, shared-instantiation completion, hover, references, and inlay
+hints stayed within noise. The full suite is green.
+

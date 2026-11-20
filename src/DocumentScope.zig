@@ -48,6 +48,9 @@ comptime {
 
 pub const DeclarationLookupContext = struct {
     source: []const u8,
+    /// `Wyhash.hash(0, name)` when the caller already computed it for the
+    /// query, so repeated scope lookups of one name hash it once.
+    name_hash: ?u32 = null,
 
     fn name(context: @This(), lookup: anytype) []const u8 {
         return switch (@TypeOf(lookup)) {
@@ -60,7 +63,12 @@ pub const DeclarationLookupContext = struct {
     pub fn hash(context: @This(), lookup: anytype) u32 {
         const seed = @as(u64, @intFromEnum(lookup.scope)) |
             (@as(u64, @intFromEnum(lookup.kind)) << 32);
-        return @truncate(std.hash.Wyhash.hash(seed, context.name(lookup)));
+        const name_hash = context.name_hash orelse
+            @as(u32, @truncate(std.hash.Wyhash.hash(0, context.name(lookup))));
+        var mixed = seed ^ @as(u64, name_hash);
+        mixed *%= 0x9E3779B97F4A7C15;
+        mixed ^= mixed >> 29;
+        return @truncate(mixed);
     }
 
     pub fn eql(context: @This(), a: anytype, b: DeclarationLookupKey, b_index: usize) bool {
@@ -1363,6 +1371,22 @@ pub fn getScopeDeclaration(
     lookup: DeclarationLookup,
 ) Declaration.OptionalIndex {
     return if (doc_scope.declaration_lookup_map.getIndexAdapted(lookup, DeclarationLookupContext{ .source = doc_scope.source })) |idx|
+        @enumFromInt(idx)
+    else
+        .none;
+}
+
+/// Like `getScopeDeclaration`, but reuses a `Wyhash.hash(0, name)` the caller
+/// computed once for several scope lookups of the same name.
+pub fn getScopeDeclarationHashed(
+    doc_scope: DocumentScope,
+    lookup: DeclarationLookup,
+    name_hash: u32,
+) Declaration.OptionalIndex {
+    return if (doc_scope.declaration_lookup_map.getIndexAdapted(lookup, DeclarationLookupContext{
+        .source = doc_scope.source,
+        .name_hash = name_hash,
+    })) |idx|
         @enumFromInt(idx)
     else
         .none;

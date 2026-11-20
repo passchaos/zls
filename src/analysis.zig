@@ -24710,15 +24710,18 @@ pub fn lookupSymbolGlobalFromScope(
     source_index: usize,
 ) error{OutOfMemory}!?DeclWithHandle {
     const tree = &handle.tree;
+    // Every scope step looks the same name up twice (field and other), so
+    // hash the name once for the whole walk.
+    const name_hash: u32 = @truncate(std.hash.Wyhash.hash(0, symbol));
     var current_scope = initial_scope;
 
     while (true) {
         if (document_scope.getScopeTag(current_scope).isContainer()) {
-            const field_decl = document_scope.getScopeDeclaration(.{
+            const field_decl = document_scope.getScopeDeclarationHashed(.{
                 .scope = current_scope,
                 .name = symbol,
                 .kind = .field,
-            }).unwrap() orelse try analyser.lookupEscapedScopeDeclaration(document_scope, tree, current_scope, symbol, .field);
+            }, name_hash).unwrap() orelse try analyser.lookupEscapedScopeDeclaration(document_scope, tree, current_scope, symbol, .field);
             if (field_decl) |decl_index| {
                 const decl = document_scope.declarations.get(@intFromEnum(decl_index));
                 std.debug.assert(decl == .ast_node);
@@ -24733,11 +24736,11 @@ pub fn lookupSymbolGlobalFromScope(
             }
         }
 
-        const other_decl = document_scope.getScopeDeclaration(.{
+        const other_decl = document_scope.getScopeDeclarationHashed(.{
             .scope = current_scope,
             .name = symbol,
             .kind = .other,
-        }).unwrap() orelse try analyser.lookupEscapedScopeDeclaration(document_scope, tree, current_scope, symbol, .other);
+        }, name_hash).unwrap() orelse try analyser.lookupEscapedScopeDeclaration(document_scope, tree, current_scope, symbol, .other);
         if (other_decl) |decl_index| {
             const decl = document_scope.declarations.get(@intFromEnum(decl_index));
             return .{ .decl = decl, .handle = handle };
