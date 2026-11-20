@@ -1350,13 +1350,26 @@ pub fn putCachedFoldingRanges(self: *DocumentStore, key: StringListCacheKey, ran
     if (self.folding_ranges_cache.count() >= folding_ranges_cache_limit)
         self.clearFoldingRangesCacheLocked();
     const gop = try self.folding_ranges_cache.getOrPut(self.allocator, key);
-    if (gop.found_existing) self.allocator.free(gop.value_ptr.*);
-    gop.value_ptr.* = try self.allocator.dupe(lsp.types.FoldingRange, ranges);
+    if (gop.found_existing) freeCachedRanges(self.allocator, gop.value_ptr.*);
+    // The copy is fully overwritten by the memcpy, so skip the safe-mode
+    // poison fill; the matching free is raw as well.
+    const copy = try analysis.allocUninitialized(lsp.types.FoldingRange, self.allocator, ranges.len);
+    @memcpy(copy, ranges);
+    gop.value_ptr.* = copy;
+}
+
+fn freeCachedRanges(allocator: std.mem.Allocator, ranges: []const lsp.types.FoldingRange) void {
+    if (ranges.len == 0) return;
+    allocator.rawFree(
+        std.mem.sliceAsBytes(@constCast(ranges)),
+        .fromByteUnits(@alignOf(lsp.types.FoldingRange)),
+        @returnAddress(),
+    );
 }
 
 fn clearFoldingRangesCacheLocked(self: *DocumentStore) void {
     var it = self.folding_ranges_cache.valueIterator();
-    while (it.next()) |value| self.allocator.free(value.*);
+    while (it.next()) |value| freeCachedRanges(self.allocator, value.*);
     self.folding_ranges_cache.clearRetainingCapacity();
 }
 

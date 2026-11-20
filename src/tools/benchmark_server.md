@@ -2383,3 +2383,15 @@ us before against 1148.9/1138.9 us and 1144.2/1143.0 us after (about 1%);
 the plain file moved from 537.8/533.0 us to 524.8/521.5 us (about 2%).
 Post-edit completion on the 200-instantiation file moved from
 1268.5/1269.7 us to 1238.9/1244.3 us (about 2%). The full suite is green.
+
+## Folding range cache copies skip the poison fill
+
+`putCachedFoldingRanges` duplicated the range list with the general
+allocator, and clearing the cache poisoned every freed buffer. Cache
+copies now use `allocUninitialized` and `rawFree`, matching the document
+symbol and semantic token caches.
+
+Post-edit `foldingRange`, ABBA interleaved, 501 rounds per run: the
+2,402-line file moved from 198.8/198.0 us to 185.8/186.5 us (about 6%)
+and the doc-comment-heavy file from 252.7/253.8 us to 247.6/250.6 us.
+The full suite is green.
