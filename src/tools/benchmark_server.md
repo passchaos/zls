@@ -2994,3 +2994,18 @@ releases the source with `rawFree`.
 (about -7.5%, three pairs, every after-run lower), the plain file from
 161.8 us to 155.1 us (about -4%), and the 2,402-line file about -2.4%.
 The full suite is green.
+
+## The harness measures without the document analysis arena
+
+Production builds give documents of 64 KiB or more one arena for the AST
+and derived indexes (`document_arena_backing_allocator` in `main.zig`),
+while the benchmark server leaves it unset. Enabling it in the harness
+(page allocator backing) on the 134 KiB fixture: `didChange` drops from
+386.4 us to 328.3 us (about -15%) because the retired tree is released
+in bulk, but `semanticTokens/full` rises from 1085.6 us to 1125.1 us
+and completion from 630.5 us to 665.5 us (about +4-5%) because the
+per-version scope build then allocates fresh page-backed chunks instead
+of reusing the store allocator's slabs. End to end the two
+configurations are close; the harness keeps the arena disabled so
+historical comparisons stay valid, and the arena trade-off is recorded
+here.
