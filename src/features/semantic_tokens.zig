@@ -1234,6 +1234,9 @@ pub fn writeSemanticTokens(
         .limited = limited,
         .overlappingTokenSupport = overlappingTokenSupport,
     };
+    // Tokens are emitted per source token; reserving that upper bound once
+    // avoids the buffer's doubling copies and replaced arrays.
+    try builder.token_buffer.ensureTotalCapacity(arena, @as(usize, handle.tree.tokens.len) * 5);
 
     var nodes = if (loc) |l| try ast.nodesAtLoc(arena, &handle.tree, l) else handle.tree.rootDecls();
     if (nodes.len == 1 and nodes[0] == .root) {

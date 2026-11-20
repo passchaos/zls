@@ -6,11 +6,15 @@ decoding. It opens the given source under an `untitled:///` URI and repeats a
 completion request at a fixed position.
 
 ```sh
-zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds
+zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method] [fresh]
 ```
 
 `line` and `character` are zero-based. The tool performs five warmups, then
 reports min, median, and p90 in microseconds for the measured requests.
+`method` defaults to `completion`. A trailing `fresh` argument sends a
+whole-document `didChange` before every measured request (alternating a
+trailing comment), so result caches miss and the measurement covers the
+post-edit path that clients hit after every keystroke.
 
 ## Initial measurements
 
@@ -1376,3 +1380,19 @@ Global completion on the 966-line/360-declaration file, ABBA interleaved,
 (16.6-17.3 us), a full-file inlay hint request (94.7-95.0 us), and the
 2048-field constructor (18.4-19.1 us) stayed within noise. The full suite
 stays at 1370/1372 with the two known failures and no leaks.
+
+## Semantic token buffer reservation
+
+The harness now supports the post-edit path described above. A post-edit
+`semanticTokens/full` request on the 966-line/360-declaration file spent
+about a fifth of its time growing the token buffer: each doubling copied the
+previous contents and the request arena keeps every replaced array. The
+builder now reserves one entry per source token (five `u32`s) before walking
+the tree; exceeding the estimate still falls back to normal growth.
+
+ABBA interleaved, 21 rounds per run: minima 973.0/954.3/948.3/956.1/947.5/
+954.6 us before and 848.3/870.9/861.5/871.9/841.5/845.7 us after (averages
+955.6 us and 856.6 us, about 10% faster; medians 978.7 us and 881.3 us).
+Completion (310-312 us), the cached repeat request (0.08 us), and the
+2048-field constructor (18.2-18.5 us) stayed within noise. The full suite
+stays at 1371/1372 with the remaining signature-help comptime case.

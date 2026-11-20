@@ -1,7 +1,9 @@
 //! Measure in-process LSP requests without a JSON-RPC client.
-//! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method]`.
+//! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method] [fresh]`.
 //! `method` defaults to `completion`; `hover`, `definition`, `documentSymbol`,
-//! `semanticTokens`, and `references` are also accepted.
+//! `semanticTokens`, and `references` are also accepted. `fresh` sends a
+//! whole-document edit before every request, so result caches miss and the
+//! measurement covers the post-edit path.
 const std = @import("std");
 const zls = @import("zls");
 const test_options = @import("test_options");
@@ -19,6 +21,7 @@ pub fn main(init: std.process.Init) !void {
     const rounds = try std.fmt.parseInt(usize, args[4], 10);
     if (rounds == 0) return error.InvalidRounds;
     const method = if (args.len >= 6) args[5] else "completion";
+    const fresh = args.len >= 7 and std.mem.eql(u8, args[6], "fresh");
 
     const source = try std.Io.Dir.cwd().readFileAllocOptions(
         init.io,
@@ -76,11 +79,27 @@ pub fn main(init: std.process.Init) !void {
         },
     });
 
+    var fresh_source: std.ArrayList(u8) = .empty;
+    defer fresh_source.deinit(allocator);
+    if (fresh) {
+        try fresh_source.appendSlice(allocator, source);
+        try fresh_source.appendSlice(allocator, "\n// fresh edit\n");
+    }
+    var version: i32 = 1;
+
     var samples: std.ArrayList(u64) = .empty;
     defer samples.deinit(allocator);
     const warmup = 5;
     for (0..warmup + rounds) |index| {
         _ = arena.reset(.retain_capacity);
+        if (fresh) {
+            version += 1;
+            const text = if (index % 2 == 0) fresh_source.items else source;
+            _ = try server.sendNotificationSync(arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+                .textDocument = .{ .uri = uri.raw, .version = version },
+                .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
+            });
+        }
         const start = std.Io.Clock.awake.now(init.io);
         try sendBenchmarkRequest(server, arena.allocator(), method, uri.raw, line, character);
         const elapsed: u64 = @intCast(start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds());
