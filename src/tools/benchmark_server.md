@@ -4016,3 +4016,13 @@ line 352 (`Analyser`): repeated requests without edits went from
 3897.9 us to 5.6 us. The first request after an edit (cache miss)
 stayed within noise (minima 3691.0/3370.9 us before and
 3501.5/3716.9 us after across interleaved pairs).
+
+## Negative result: walker leaf fast path
+
+Letting `ast.Walker` return a leaf's open and close without pushing a
+stack entry (via pending-open/pending-close fields, with `skip` and
+`parentNode` adjusted) measured neutral to slightly worse on document
+symbols: minima 3247.8/3234.5/3498.8 us before and
+3474.3/3365.9/3301.3 us after across three interleaved pairs. Most
+nodes have children, so the extra per-call branches offset the saved
+pushes, and the change was reverted.
