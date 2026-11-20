@@ -16357,7 +16357,15 @@ fn resolveFunctionTypeFromCallPrefix(
         }
 
         if (param.modifier == .comptime_param) {
-            if (try analyser.resolveStringLiteral(.of(arg, handle))) |bytes| {
+            // `argument_value` already resolved this argument with comptime
+            // evaluation enabled. Only fall back to the alias-aware lookup
+            // when no value was found; type arguments (the common case for
+            // comptime parameters) can never be string values.
+            const string_bytes: ?[]const u8 = if (argument_value) |value|
+                if (value.data == .string_value) value.data.string_value.bytes else null
+            else
+                try analyser.resolveStringLiteral(.of(arg, handle));
+            if (string_bytes) |bytes| {
                 const string_type = if (param_type.data == .anytype_parameter)
                     try argument_type.typeOf(analyser)
                 else

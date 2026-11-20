@@ -1600,3 +1600,24 @@ Scanning for `\n` only instead of any of `\r\n` moved the same workload to
 608.2/605.3/601.8/609.7 us (average 606.2 us, about 15% faster overall).
 Plain and 200-instantiation completion, hover, and fresh-edit semantic
 tokens stayed within noise, and the full suite is green.
+
+## Comptime arguments reuse the resolved value for string bindings
+
+For every comptime parameter, call specialization checked
+`resolveStringLiteral` to bind string arguments. That lookup resolves the
+argument's binding with comptime evaluation enabled and then follows
+aliases, but the loop had already resolved the same argument into
+`argument_value` a few lines earlier. Type arguments such as `[]const u8`
+or `*const Item`, which are the common case for comptime parameters, were
+resolved twice per parameter.
+
+The string check now reads the bytes from `argument_value` when it is a
+string value and only falls back to `resolveStringLiteral` when no value
+was found, keeping the alias-aware lookup for unresolved arguments.
+
+Global completion on the 200-instantiation file, ABBA interleaved, 21
+rounds per run: minima 1654.0/1711.3/1707.5/1685.5 us before and
+1555.4/1570.3/1566.5/1554.9 us after (averages 1689.6 us and 1561.8 us,
+about 8% faster). Plain and doc-comment-heavy completion, hover, inlay
+hints, and fresh-edit semantic tokens stayed within noise, and the full
+suite is green.
