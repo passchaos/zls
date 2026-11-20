@@ -13,8 +13,11 @@ pub fn preheatForMessage(arena: *std.heap.ArenaAllocator, json_message: []const 
     const capacity = preheatCapacityForMessage(json_message);
     if (capacity == 0) return;
 
-    const allocation = arena.allocator().alloc(u8, capacity) catch return;
-    arena.allocator().free(allocation);
+    // The bytes are only reserved so the parser's first allocations reuse this
+    // node; nothing reads them, so the safe-mode poison pass is skipped.
+    const allocator = arena.allocator();
+    const bytes = allocator.rawAlloc(capacity, .of(u8), @returnAddress()) orelse return;
+    allocator.rawFree(bytes[0..capacity], .of(u8), @returnAddress());
 }
 
 fn preheatCapacityForMessage(json_message: []const u8) usize {
