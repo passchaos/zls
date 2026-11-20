@@ -3200,3 +3200,15 @@ conditional was measured on post-edit `semanticTokens/full`: four
 interleaved pairs gave 1008.6 us before and 1006.1 us after on the
 minima with two pairs favoring each side (medians +0.3%). The compiler
 already handles the unconditional version, so the variant was reverted.
+
+## Full mode skips the partial-token filter
+
+`addDirect` ran a twenty-case switch whose only effect is dropping
+keyword, comment, and string classes in partial mode. The check now
+lives inside the partial branch, so full mode (the common client
+configuration) skips the switch for every emitted token.
+
+Post-edit `semanticTokens/full` on the doc-comment fixture: 1143.0 us to
+1095.9 us of minimum across four interleaved pairs (about -4%, every
+after-run lower); the plain fixture and range requests were within
+noise. The full suite is green.
