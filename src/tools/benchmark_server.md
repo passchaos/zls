@@ -4026,3 +4026,8 @@ symbols: minima 3247.8/3234.5/3498.8 us before and
 3474.3/3365.9/3301.3 us after across three interleaved pairs. Most
 nodes have children, so the extra per-call branches offset the saved
 pushes, and the change was reverted.
+
+A separate `empty` iterator variant for leaf nodes (avoiding the 20-byte
+array payload write in `Iterator.init`) measured within noise on
+document symbols across six interleaved pairs (min-of-mins 3089.6 us
+before and 3067.3 us after, medians mixed), so it was reverted as well.
