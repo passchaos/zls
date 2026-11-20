@@ -1012,6 +1012,21 @@ pub const Interpreter = struct {
         return true;
     }
 
+    /// True when a condition is a method call (possibly negated), which needs
+    /// the interpreter's receiver values rather than type-only resolution.
+    fn conditionCallsMethod(tree: *const Ast, node: Ast.Node.Index) bool {
+        const unwrapped = unwrapGroupedSource(tree, node);
+        switch (tree.nodeTag(unwrapped)) {
+            .call, .call_comma, .call_one, .call_one_comma => {
+                var buffer: [1]Ast.Node.Index = undefined;
+                const call_node = tree.fullCall(&buffer, unwrapped).?;
+                return tree.nodeTag(unwrapGroupedSource(tree, call_node.ast.fn_expr)) == .field_access;
+            },
+            .bool_not => return conditionCallsMethod(tree, tree.nodeData(unwrapped).node),
+            else => return false,
+        }
+    }
+
     fn nodeNeedsEvaluation(tree: *const Ast, node: Ast.Node.Index, body: Ast.Node.Index, depth: u8) bool {
         if (depth == 128) return true;
         if (node != .root and ast.isContainer(tree, node)) {
@@ -1068,10 +1083,10 @@ pub const Interpreter = struct {
                 const branch = ast.fullIf(tree, node).?;
                 if (branch.error_token != null or
                     if (branch.payload_token) |token| tree.tokenTag(token) == .asterisk else false) return true;
-                // Known gap: a condition that calls a method on a const whose
-                // initializer needs evaluation (for example an adapter built
-                // by a function call) is not detected here, so the type
-                // function takes the static path and may yield both branches.
+                // A condition that calls a method needs the interpreter to
+                // supply the receiver's values; plain type resolution would
+                // only know the method's type.
+                if (conditionCallsMethod(tree, branch.ast.cond_expr)) return true;
             },
             .@"while" => {
                 const loop = ast.fullWhile(tree, node).?;
@@ -4719,7 +4734,20 @@ pub const Interpreter = struct {
         if (destination.eql(source)) return false;
         return switch (destination.data) {
             .container => switch (source.data) {
-                .container => true,
+                // Interpreted values can carry extra captured local bindings
+                // that do not affect the container's identity. Require the
+                // destination's parameters to match and ignore extras.
+                .container => conflict: {
+                    const destination_info = destination.data.container;
+                    const source_info = source.data.container;
+                    if (!destination_info.scope_handle.eql(source_info.scope_handle)) break :conflict true;
+                    if (source_info.bound_params.count() < destination_info.bound_params.count()) break :conflict true;
+                    for (destination_info.bound_params.keys(), destination_info.bound_params.values()) |key, value| {
+                        const source_value = source_info.bound_params.get(key) orelse break :conflict true;
+                        if (!value.eql(source_value)) break :conflict true;
+                    }
+                    break :conflict false;
+                },
                 // Literal syntax acquires its result type before this path.
                 // A stored anonymous value has its own type, as named values do.
                 .ip_index => |payload| switch (self.analyser.ip.zigTypeTag(payload.index orelse return false) orelse return false) {
