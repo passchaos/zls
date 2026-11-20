@@ -2280,3 +2280,17 @@ Post-edit `documentSymbol`, ABBA interleaved, 501 rounds per run: the
 plain 966-line file moved from 252.2/241.3 us to 229.4/228.9 us (about
 5%); the 2,402-line file moved from 246.7/253.4 us to 243.3/243.4 us.
 The full suite is green.
+
+## Semantic token cache copies skip the poison fill
+
+`putCachedSemanticTokens` duplicated the token buffer into the store
+cache with the general allocator, which fills the destination before the
+memcpy overwrites it; clearing the cache also poisoned every freed
+buffer. Cache copies now use `allocUninitialized` and the matching free
+uses `rawFree`.
+
+Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
+interleaved, 501 rounds per run, two rounds: minima 1287.0/1321.3 us and
+1248.8/1231.3 us before against 1255.8/1304.5 us and 1174.2/1200.0 us
+after (about 2-4%). The plain file moved from 567.5/607.7 us to
+553.4/640.0 us in a noisy round. The full suite is green.

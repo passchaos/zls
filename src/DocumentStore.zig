@@ -1317,8 +1317,12 @@ pub fn putCachedSemanticTokens(self: *DocumentStore, key: StringListCacheKey, da
     if (self.semantic_tokens_cache.count() >= semantic_tokens_cache_limit)
         self.clearSemanticTokensCacheLocked();
     const gop = try self.semantic_tokens_cache.getOrPut(self.allocator, key);
-    if (gop.found_existing) self.allocator.free(gop.value_ptr.*);
-    gop.value_ptr.* = try self.allocator.dupe(u32, data);
+    if (gop.found_existing) freeCachedTokens(self.allocator, gop.value_ptr.*);
+    // The buffer is fully overwritten by the memcpy, so skip the safe-mode
+    // poison fill; the matching free is raw as well.
+    const copy = try analysis.allocUninitialized(u32, self.allocator, data.len);
+    @memcpy(copy, data);
+    gop.value_ptr.* = copy;
 }
 
 pub fn getCachedFoldingRanges(self: *DocumentStore, key: StringListCacheKey) ?[]const lsp.types.FoldingRange {
@@ -1406,9 +1410,18 @@ fn clearDocumentSymbolsCacheLocked(self: *DocumentStore) void {
     self.document_symbols_cache.clearRetainingCapacity();
 }
 
+fn freeCachedTokens(allocator: std.mem.Allocator, data: []const u32) void {
+    if (data.len == 0) return;
+    allocator.rawFree(
+        std.mem.sliceAsBytes(@constCast(data)),
+        .fromByteUnits(@alignOf(u32)),
+        @returnAddress(),
+    );
+}
+
 fn clearSemanticTokensCacheLocked(self: *DocumentStore) void {
     var it = self.semantic_tokens_cache.valueIterator();
-    while (it.next()) |value| self.allocator.free(value.*);
+    while (it.next()) |value| freeCachedTokens(self.allocator, value.*);
     self.semantic_tokens_cache.clearRetainingCapacity();
 }
 
