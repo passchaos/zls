@@ -3986,3 +3986,15 @@ conversion inline. Large-file folding ranges on `src/analysis.zig`
 pairs): minima 5031.3/5078.4/4994.1 us before and 4877.1/4826.9/4864.3
 us after (about -3%); medians 5099-5459 us to 4938-5149 us. On the
 doc-comment fixture (501 rounds) minima went from 240.0 us to 234.3 us.
+
+## Incremental edits convert their range with the line index
+
+A single-range `didChange` converted the edit range by scanning the old
+document prefix (`offsets.rangeToLoc`). The change handler now passes
+the handle's line index through a new indexed entry point, so an edit
+deep in a large file no longer pays that scan; the conversion cost
+itself was measured in the offsets benchmark above (23-25 us per query
+on `src/analysis.zig` before, 12-16 ns with the index). A whole-document
+change supplies different bytes, so the index is only used when no
+whole-document change precedes the partial change; a test covers both
+cases.

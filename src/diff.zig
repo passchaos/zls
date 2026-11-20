@@ -86,6 +86,18 @@ pub fn applyContentChangesIfChanged(
     content_changes: []const types.TextDocument.ContentChangeEvent,
     encoding: offsets.Encoding,
 ) error{OutOfMemory}!?[:0]const u8 {
+    return applyContentChangesIfChangedIndexed(allocator, text, null, content_changes, encoding);
+}
+
+/// Like `applyContentChangesIfChanged`, but converts the first change's range
+/// with a precomputed line index for `text`.
+pub fn applyContentChangesIfChangedIndexed(
+    allocator: std.mem.Allocator,
+    text: []const u8,
+    line_starts: ?[]const usize,
+    content_changes: []const types.TextDocument.ContentChangeEvent,
+    encoding: offsets.Encoding,
+) error{OutOfMemory}!?[:0]const u8 {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
 
@@ -113,7 +125,12 @@ pub fn applyContentChangesIfChanged(
     if (changes.len == 0) return null;
     if (changes.len == 1) {
         const change = changes[0].text_document_content_change_partial;
-        const loc = offsets.rangeToLoc(last_full_text, change.range, encoding);
+        // The line index only describes `text`; a whole-document change
+        // supplies different bytes.
+        const loc = if (last_full_text_index == null) indexed: {
+            const starts = line_starts orelse break :indexed offsets.rangeToLoc(last_full_text, change.range, encoding);
+            break :indexed offsets.rangeToLocIndexed(starts, last_full_text, change.range, encoding);
+        } else offsets.rangeToLoc(last_full_text, change.range, encoding);
         if (last_full_text_index == null and
             change.text.len <= max_noop_change_text_len and
             std.mem.eql(u8, last_full_text[loc.start..loc.end], change.text)) return null;
@@ -587,4 +604,42 @@ pub fn applyTextEdits(
     }
 
     return try final_text.toOwnedSlice(allocator);
+}
+
+test "indexed content change matches the plain conversion" {
+    const text = "first line\nsecond line\nthird line\n";
+    const starts = try offsets.lineStarts(std.testing.allocator, text);
+    defer std.testing.allocator.free(starts);
+
+    const changes = [_]types.TextDocument.ContentChangeEvent{
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 1, .character = 7 },
+                .end = .{ .line = 1, .character = 11 },
+            },
+            .text = "LINE",
+        } },
+    };
+    const plain = (try applyContentChangesIfChanged(std.testing.allocator, text, &changes, .@"utf-16")).?;
+    defer std.testing.allocator.free(plain);
+    const indexed = (try applyContentChangesIfChangedIndexed(std.testing.allocator, text, starts, &changes, .@"utf-16")).?;
+    defer std.testing.allocator.free(indexed);
+    try std.testing.expectEqualStrings("first line\nsecond LINE\nthird line\n", indexed);
+    try std.testing.expectEqualStrings(plain, indexed);
+
+    // A whole-document change supplies different bytes, so the line index of
+    // the original text must be ignored for the following partial change.
+    const mixed = [_]types.TextDocument.ContentChangeEvent{
+        .{ .text_document_content_change_whole_document = .{ .text = "x\nsecond line\n" } },
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 1, .character = 0 },
+                .end = .{ .line = 1, .character = 6 },
+            },
+            .text = "SECOND",
+        } },
+    };
+    const result = (try applyContentChangesIfChangedIndexed(std.testing.allocator, text, starts, &mixed, .@"utf-16")).?;
+    defer std.testing.allocator.free(result);
+    try std.testing.expectEqualStrings("x\nSECOND line\n", result);
 }
