@@ -3094,3 +3094,12 @@ only intern-pool bindings does not remove the ambiguity because
 call-site inference can change what a node resolves to. The cache would
 only be sound between requests with identical flags, which the heavy
 requests never are, so it is not implemented.
+
+## Exact-size line starts did not measure
+
+`lineStarts` grew a list and copied it through `toOwnedSlice`. Counting
+newlines first with a vectorized popcount pass and then allocating the
+exact array was measured on post-edit `semanticTokens/full`: four
+interleaved pairs gave 1060.5 us before and 1051.5 us after on the
+minima, with two pairs favoring each side. Below the noise floor,
+reverted.
