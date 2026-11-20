@@ -1409,3 +1409,21 @@ interleaved, 21 rounds per run: minima 869.1/832.0/823.6/899.8/897.7/
 (averages 869.0 us and 841.5 us, about 3% faster; medians 922.6 us and
 887.5 us). The full suite stays at 1371/1372 with the remaining
 signature-help comptime case.
+
+## Document scope capacity sampling threshold
+
+The document scope pre-sizes its declaration containers from the AST node
+count, and only sampled declaration density for trees above 4096 nodes.
+Generated sources just below that threshold (the 966-line benchmark file
+has 3973 nodes) kept the baseline estimate and grew the lookup map and
+declaration list several times. The density sample now starts at 1024
+nodes, which estimates 512 declarations instead of 197 for the benchmark
+file.
+
+Post-edit `semanticTokens/full`, ABBA interleaved, 21 rounds per run:
+minima 832.8/863.3/833.3/856.0/867.7/859.3 us before and
+804.1/808.1/808.6/840.9/833.5/838.4 us after (averages 852.1 us and
+822.3 us, about 3.5% faster; medians 911.4 us and 868.2 us). Completion
+(310-342 us) and post-edit document symbols (about 242 us) stayed within
+run-to-run variation. The full suite stays at 1371/1372 with the remaining
+signature-help comptime case.

@@ -1002,7 +1002,7 @@ pub const Handle = struct {
 
         fn declarationCapacityFromTags(tags: []const Ast.Node.Tag) usize {
             const baseline = if (tags.len < 256) 0 else tags.len / 24 + 32;
-            if (tags.len < 4096) return baseline;
+            if (tags.len < 1024) return baseline;
 
             // A bounded sample catches generated sources and platform constant
             // tables whose declaration density is far above the usual ratio.
