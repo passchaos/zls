@@ -2033,3 +2033,23 @@ Three further candidates were reviewed and rejected without measuring:
   between pools in tests. Making the pool's item arrays stable enough for
   lock-free reads would be the real fix, but that is a storage redesign.
 
+## Thread-local caches for intern pool queries
+
+`InternPool.typeOf` and `InternPool.zigTypeTag` take the pool's shared
+`RwLock` on every call; a plain-file completion request performs about
+3,000 such acquisitions, 2,047 of them in `typeOf`. Interned item entries
+are immutable once created, so both queries now consult a per-thread
+64-entry direct-mapped cache before locking. Each entry stores the pool's
+new `serial`, so a pool created later at the same address cannot hit stale
+results.
+
+Plain completion, ABBA interleaved, 501 rounds per run: minima
+246.5/247.3/247.5/247.0 us before and 234.6/243.0/236.0/243.8 us after
+(averages 247.1 us and 239.4 us, about 3%; every run and every median was
+lower). Doc-comment-heavy completion moved from 503.6/490.3 us to
+478.3/483.7 us (about 2.8%), and simple semantic tokens after an edit from
+645.5/641.3 us to 620.4/622.2 us (about 3.5%). The 200-instantiation
+file, doc-comment-heavy semantic tokens, shared-instantiation completion,
+inlay hints, and hover stayed within noise or improved slightly. The full
+suite is green.
+

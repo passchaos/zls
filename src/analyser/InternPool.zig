@@ -9,6 +9,9 @@ items: std.MultiArrayList(Item),
 extra: std.ArrayList(u32),
 string_pool: StringPool,
 lock: std.Io.RwLock,
+/// Unique identity for this pool instance; thread-local query caches use it
+/// to ignore entries left over from a pool that lived at the same address.
+serial: u64 = 0,
 
 limbs: std.ArrayList(usize),
 
@@ -40,6 +43,29 @@ generated_field_names: std.AutoHashMapUnmanaged(Index, StableNameBlock) = .empty
 /// Name indexes for generated containers, built once from the stable name
 /// blocks above and reused by later requests.
 generated_field_indexes: std.AutoHashMapUnmanaged(Index, GeneratedFieldIndexEntry) = .empty,
+
+var next_pool_serial: std.atomic.Value(u64) = .init(1);
+
+fn nextPoolSerial() u64 {
+    return next_pool_serial.fetchAdd(1, .monotonic);
+}
+
+const TypeOfCacheEntry = struct {
+    serial: u64 = 0,
+    index: Index = .none,
+    result: Index = .none,
+};
+
+const TypeTagCacheEntry = struct {
+    serial: u64 = 0,
+    index: Index = .none,
+    result: ?std.builtin.TypeId = null,
+};
+
+/// Per-thread direct-mapped caches for the two hottest pool queries. Item
+/// entries are immutable once interned, so a hit needs no lock.
+threadlocal var type_of_cache: [64]TypeOfCacheEntry = @splat(.{});
+threadlocal var type_tag_cache: [64]TypeTagCacheEntry = @splat(.{});
 
 const InternPool = @This();
 const std = @import("std");
@@ -1082,6 +1108,7 @@ pub fn init(io: std.Io, gpa: Allocator) Allocator.Error!InternPool {
         .extra = .empty,
         .string_pool = .empty,
         .lock = .init,
+        .serial = nextPoolSerial(),
         .limbs = .empty,
         .decls = .{},
         .structs = .{},
@@ -3215,9 +3242,11 @@ fn panicOrElse(comptime T: type, message: []const u8, value: T) T {
 // ---------------------------------------------
 
 pub fn zigTypeTag(ip: *InternPool, index: Index) ?std.builtin.TypeId {
+    const slot = &type_tag_cache[@intFromEnum(index) & (type_tag_cache.len - 1)];
+    if (slot.serial == ip.serial and slot.index == index) return slot.result;
     ip.lock.lockSharedUncancelable(ip.io);
     defer ip.lock.unlockShared(ip.io);
-    return switch (ip.items.items(.tag)[@intFromEnum(index)]) {
+    const result: ?std.builtin.TypeId = switch (ip.items.items(.tag)[@intFromEnum(index)]) {
         .simple_type => switch (@as(SimpleType, @enumFromInt(ip.items.items(.data)[@intFromEnum(index)]))) {
             .f16,
             .f32,
@@ -3305,13 +3334,17 @@ pub fn zigTypeTag(ip: *InternPool, index: Index) ?std.builtin.TypeId {
         .unknown_value,
         => null,
     };
+    slot.* = .{ .serial = ip.serial, .index = index, .result = result };
+    return result;
 }
 
 pub fn typeOf(ip: *InternPool, index: Index) Index {
+    const slot = &type_of_cache[@intFromEnum(index) & (type_of_cache.len - 1)];
+    if (slot.serial == ip.serial and slot.index == index) return slot.result;
     ip.lock.lockSharedUncancelable(ip.io);
     defer ip.lock.unlockShared(ip.io);
     const data = ip.items.items(.data)[@intFromEnum(index)];
-    return switch (ip.items.items(.tag)[@intFromEnum(index)]) {
+    const result: Index = switch (ip.items.items(.tag)[@intFromEnum(index)]) {
         .simple_value => switch (@as(SimpleValue, @enumFromInt(data))) {
             .undefined_value => .undefined_type,
             .void_value => .void_type,
@@ -3364,6 +3397,8 @@ pub fn typeOf(ip: *InternPool, index: Index) Index {
         .unknown_value,
         => @enumFromInt(ip.items.items(.data)[@intFromEnum(index)]),
     };
+    slot.* = .{ .serial = ip.serial, .index = index, .result = result };
+    return result;
 }
 
 pub fn isType(ip: *InternPool, ty: Index) bool {
