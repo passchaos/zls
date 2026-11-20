@@ -912,12 +912,18 @@ pub const Handle = struct {
         defer tracy_zone.end();
 
         const analysis_allocator = self.analysisAllocator(allocator);
-        self.document_scope.deinit(analysis_allocator);
+        // With an active arena every derived structure lives in it, and the
+        // arena's bulk deinit reclaims that memory. Freeing each list first
+        // would only add the safe-mode poison pass over the same bytes.
+        const arena_owns_analysis = self.impl.analysis_arena.isActive();
+        if (!arena_owns_analysis) {
+            self.document_scope.deinit(analysis_allocator);
+            self.trigram_store.deinit(analysis_allocator);
+        }
         self.line_index.deinit(allocator);
-        self.trigram_store.deinit(analysis_allocator);
         if (self.impl.has_tree_and_source) {
             allocator.free(self.tree.source);
-            self.tree.deinit(analysis_allocator);
+            if (!arena_owns_analysis) self.tree.deinit(analysis_allocator);
         }
         self.impl.analysis_arena.deinit(allocator);
         for (self.file_imports) |uri| uri.deinit(allocator);

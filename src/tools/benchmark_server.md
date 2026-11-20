@@ -2310,3 +2310,20 @@ interleaved, 501 rounds per run: minima 285.6/287.2 us before and
 within noise. Post-edit `documentSymbol` on the doc-comment file moved
 from 497.0/513.6 us to 464.1/462.6 us (about 8%), and semantic tokens
 from 1201.1/1190.4 us to 1168.4/1197.3 us. The full suite is green.
+
+## Arena-owned structures are not freed one list at a time
+
+When a document is large enough for the analysis arena (64 KiB or more),
+the tree, document scope, and trigram store all live in that arena. The
+handle deinit still freed each of their lists first, and `Allocator.free`
+runs the safe-mode poison pass before the arena's no-op free, so every
+edit poisoned the same bytes twice before the arena's bulk deinit. The
+per-list frees are now skipped when the arena owns the memory.
+
+The benchmark server does not enable the analysis arena (production
+builds use the page allocator as its backing), so this was measured with
+a temporary harness that sets `document_arena_backing_allocator`, ABBA
+interleaved, 501 rounds per run: `didChange` on the doc-comment-heavy
+134 KiB file moved from 503.0/503.9 us to 417.5/415.1 us (about 17%).
+Files below the arena threshold are unchanged. The new `didChange`
+benchmark mode times the edit notification itself.
