@@ -2911,3 +2911,12 @@ Byte-identical output is covered by a test.
 
 `foldingRangeSerialized`: 256.9 us to 231.2 us of minimum (about -10%,
 three interleaved pairs, every after-run lower).
+
+## Vectorized JSON string scanning did not pay off
+
+`JsonBuffer.string` scans every byte for characters that need escaping.
+Skipping plain runs sixteen bytes at a time with `@Vector(16, u8)` was
+measured on the serialized completion response, whose labels and details
+are short enough that the vector setup rarely amortizes. Three
+interleaved pairs: 816.5 us before and 819.7 us after on the minima,
+mixed order. Reverted.
