@@ -456,8 +456,24 @@ fn wideContainer(ty: Analyser.Type, analyser: *Analyser) bool {
     return false;
 }
 
+/// Raw source text of a declaration name token. Plain identifiers are
+/// delimited by symbol characters, so they can be sliced directly instead of
+/// re-running the tokenizer; escaped identifiers and builtins keep the
+/// tokenizer path.
+fn declarationNameSlice(tree: *const std.zig.Ast, token: std.zig.Ast.TokenIndex) []const u8 {
+    if (tree.tokenTag(token) != .identifier) return tree.tokenSlice(token);
+    const source = tree.source;
+    const start = tree.tokenStart(token);
+    if (start < source.len and source[start] != '@') {
+        var end = start;
+        while (end < source.len and offsets.isSymbolChar(source[end])) end += 1;
+        return source[start..end];
+    }
+    return tree.tokenSlice(token);
+}
+
 fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Analyser.Error!void {
-    const name = decl_handle.handle.tree.tokenSlice(decl_handle.nameToken());
+    const name = declarationNameSlice(&decl_handle.handle.tree, decl_handle.nameToken());
 
     const is_cimport = std.mem.eql(u8, std.Io.Dir.path.basename(decl_handle.handle.uri.raw), "cimport.zig");
     if (is_cimport) {
@@ -801,7 +817,7 @@ fn labelDeclToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle
     std.debug.assert(decl_handle.decl == .label);
 
     try builder.completions.append(builder.arena, .{
-        .label = decl_handle.handle.tree.tokenSlice(decl_handle.nameToken()),
+        .label = declarationNameSlice(&decl_handle.handle.tree, decl_handle.nameToken()),
         .kind = .Text,
     });
 }
@@ -830,7 +846,7 @@ fn completeLabel(builder: *Builder) error{OutOfMemory}!void {
     for (scope_labels.items) |label_token| {
         const token = label_token orelse continue;
         try builder.completions.append(builder.arena, .{
-            .label = tree.tokenSlice(token),
+            .label = declarationNameSlice(tree, token),
             .kind = .Text,
         });
     }

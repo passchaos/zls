@@ -1914,3 +1914,18 @@ load 18): minima 621.5/567.9/567.1/600.5 us before and
 1496.4/1440.2 us under the same load; plain completion stayed within
 noise. The full suite is green.
 
+## Declaration name slices avoid the tokenizer
+
+`declToCompletion` sliced each declaration's name token with
+`Ast.tokenSlice`, which re-runs the tokenizer for identifiers. Plain
+identifiers are delimited by symbol characters, so the name is now sliced
+directly (escaped identifiers, builtins, and other token kinds keep the
+tokenizer path). Label completions use the same helper.
+
+Doc-comment-heavy completion, ABBA interleaved, 501 rounds per run (host
+load 15): minima 557.2/576.2/570.0/564.0 us before and
+559.6/559.5/552.3/548.9 us after (averages 566.8 us and 555.1 us, about
+2%; the two best runs are lower than every run before). The
+200-instantiation and plain completion runs were within noise under the
+same load. The full suite is green.
+
