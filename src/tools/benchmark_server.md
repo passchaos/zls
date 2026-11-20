@@ -1941,12 +1941,12 @@ pass, 501 rounds per run, minima of two runs per side (host load about
 
 | workload | before | after | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2483.5/2327.2 us | 1193.6/1170.2 us | about -51% |
-| global completion, doc-comment-heavy file | 725.2/708.3 us | 479.7/479.5 us | about -33% |
-| global completion, plain file | 343.9/343.5 us | 261.9/272.8 us | about -23% |
-| semantic tokens after edit, doc-comment-heavy file | 1899.5/2023.3 us | 1320.3/1363.6 us | about -31% |
-| semantic tokens after edit, plain file | 800.7/806.7 us | 588.1/590.5 us | about -27% |
-| hover | 16.8/17.9 us | 16.4/17.2 us | small absolute gain |
+| global completion, 200 identical instantiations | 2297.4/3052.0 us | 1122.8/1191.4 us | about -51% |
+| global completion, doc-comment-heavy file | 893.9/929.9 us | 607.0/614.9 us | about -33% |
+| global completion, plain file | 348.0/367.2 us | 269.2/269.3 us | about -25% |
+| semantic tokens after edit, doc-comment-heavy file | 1940.6/2031.9 us | 1222.7/1226.2 us | about -38% |
+| semantic tokens after edit, plain file | 804.0/861.9 us | 592.3/633.0 us | about -27% |
+| hover | 16.9/17.4 us | 16.5/17.2 us | small absolute gain |
 | references | mixed | mixed | within noise |
 
 The shared-instantiation row was retired: at its benchmark position the
