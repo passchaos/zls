@@ -4052,3 +4052,35 @@ arena: 1 MB minima 3031/3035/3111 us before and 3088/3128/3171 us
 after; docs minima 402.2/402.9 us to 414.1/415.4 us. The arena
 allocation is cheap enough that the per-open capacity check costs more.
 Reverted.
+
+## Semantic token classes survive trivia-only edits
+
+Trivia-only edits reuse the token and node arrays, and the document
+scope is shifted with the tokens, so every semantic token class is
+unchanged. `Handle` now carries a `creation_id` (unique across handle
+lifetimes) and a `structural_generation` that only changes when the
+tree is replaced or token tags/text change (const/var swaps, identifier
+or literal edits); `refreshTriviaOnly` reports which reuse happened.
+The store caches one `types` byte and one `mods` u16 per token for the
+last two documents, keyed by creation id and checked against the
+structural generation, the token count, and the overlapping-token
+flag. A full request records the classes while walking (only when the
+walk emits tokens in source order; otherwise the recording is
+discarded); the next request on the same structural version replays
+`Builder.add` for each classified token, which re-encodes positions
+and re-scans comments without walking the tree or resolving symbols.
+The recording arrays are allocated with the store allocator and handed
+to the cache without a copy. Partial mode and range requests neither
+record nor replay, and closing a handle drops its entry. A test
+compares the replayed payload with a fresh computation after a
+comment edit, after inserting a blank line, and after renaming a
+reference (which bumps the structural generation).
+
+Doc-comment fixture, full semantic tokens, post-edit, CPU-time timer,
+201 rounds, interleaved pairs: minima 747.1/746.2 us before and
+137.0/136.4 us after (about -82%). `src/analysis.zig` (about 1 MB),
+21 rounds, three interleaved pairs: minima 45754.2/43903.8/43747.7 us
+before and 2716.8/2618.3/2675.0 us after (about -94%). Range requests
+and repeated requests without edits (served by the encoded payload
+cache) stayed unchanged. The agent-learn end-to-end probe still
+reports the expected 1270/1265 token words after its comment edits.

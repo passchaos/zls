@@ -2399,3 +2399,76 @@ fn testSemanticTokensOptions(
         return error.UnexpectedToken;
     }
 }
+
+test "token classes replay across trivia edits" {
+    const source =
+        \\// comment
+        \\const value = 1;
+        \\const doubled = value + value;
+    ;
+    const edited =
+        \\// edited comment
+        \\const value = 1;
+        \\const doubled = value + value;
+    ;
+    const renamed =
+        \\// edited comment
+        \\const value = 1;
+        \\const doubled = valu + value;
+    ;
+    const shifted =
+        \\// edited comment
+        \\
+        \\const value = 1;
+        \\const doubled = value + value;
+    ;
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    const uri = try ctx.addDocument(.{ .source = source });
+
+    const Check = struct {
+        fn tokens(context: *Context, document: zls.Uri) ![]const u32 {
+            const params: types.semantic_tokens.Params = .{
+                .textDocument = .{ .uri = document.raw },
+            };
+            const response = try context.server.sendRequestSync(context.arena.allocator(), "textDocument/semanticTokens/full", params) orelse
+                return error.InvalidResponse;
+            return response.data;
+        }
+
+        fn change(context: *Context, document: zls.Uri, version: i32, text: []const u8) !void {
+            _ = try context.server.sendNotificationSync(context.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+                .textDocument = .{ .uri = document.raw, .version = version },
+                .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
+            });
+        }
+
+        fn expectMatchesFresh(source_text: []const u8, actual: []const u32) !void {
+            var fresh: Context = try .init();
+            defer fresh.deinit();
+            const fresh_uri = try fresh.addDocument(.{ .source = source_text });
+            const expected = try tokens(&fresh, fresh_uri);
+            try std.testing.expectEqualSlices(u32, expected, actual);
+        }
+    };
+
+    const first = try Check.tokens(&ctx, uri);
+    try std.testing.expect(first.len != 0);
+
+    // A trivia edit keeps the structural generation: the classes are replayed
+    // and must match a fresh computation.
+    try Check.change(&ctx, uri, 421, edited);
+    const replayed = try Check.tokens(&ctx, uri);
+    try Check.expectMatchesFresh(edited, replayed);
+
+    // Inserting a blank line keeps the classes but shifts every later token.
+    try Check.change(&ctx, uri, 422, shifted);
+    const shifted_tokens = try Check.tokens(&ctx, uri);
+    try Check.expectMatchesFresh(shifted, shifted_tokens);
+
+    // Renaming a reference changes token text, so the classes are recomputed.
+    try Check.change(&ctx, uri, 423, renamed);
+    const recomputed = try Check.tokens(&ctx, uri);
+    try Check.expectMatchesFresh(renamed, recomputed);
+}

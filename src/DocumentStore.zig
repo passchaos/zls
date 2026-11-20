@@ -94,6 +94,10 @@ builds_in_progress: std.atomic.Value(i32) = .init(0),
 /// Incremented whenever a document, build configuration, or server config
 /// changes, so cached analysis results keyed by it cannot go stale.
 analysis_generation: std.atomic.Value(u32) = .init(0),
+/// Assigns handles an identity that survives arena reuse and address reuse.
+next_handle_id: std.atomic.Value(u64) = .init(0),
+/// Per-token semantic token classes for one structural version of a document.
+token_classifications: std.ArrayListUnmanaged(CachedTokenClassification) = .empty,
 transport: ?*lsp.Transport = null,
 lsp_capabilities: struct {
     supports_work_done_progress: bool = false,
@@ -257,6 +261,20 @@ pub const CachedReferenceLocation = struct {
     range: lsp.types.Range,
 };
 
+/// Semantic token classes for every token of one structural document version.
+/// Token indices and tags survive trivia-only edits, so the classes can be
+/// replayed without walking the tree or resolving symbols again.
+pub const CachedTokenClassification = struct {
+    creation_id: u64,
+    structural_generation: u32,
+    overlapping: bool,
+    token_count: usize,
+    /// One entry per token: 0 means the token emits no semantic token,
+    /// otherwise the token type plus one.
+    types: []u8,
+    mods: []u16,
+};
+
 /// Cached inlay hints with their label and tooltip strings packed into one
 /// store-owned block.
 pub const CachedInlayHints = struct {
@@ -353,6 +371,7 @@ const folding_ranges_cache_limit = 16;
 const inlay_hints_cache_limit = 8;
 const highlight_cache_limit = 16;
 const references_cache_limit = 8;
+const token_classification_cache_limit = 2;
 const references_cache_max_locations = 4096;
 /// Viewport requests repeat far more often than whole-document requests, and
 /// copying a large result costs more than the recompute saves for them, so
@@ -497,6 +516,12 @@ pub const BuildFile = struct {
 /// Represents a Zig source file.
 pub const Handle = struct {
     uri: Uri,
+    /// Unique across handle lifetimes; keys store-level per-document caches.
+    creation_id: u64 = 0,
+    /// Incremented whenever the parsed tree is replaced or its token content
+    /// changes. Trivia-only edits keep it, so analysis results keyed by token
+    /// index stay valid.
+    structural_generation: u32 = 0,
     tree: Ast,
     /// List of every file that has been `@Import`ed. Does not include imported modules.
     file_imports: []const Uri,
@@ -956,7 +981,16 @@ pub const Handle = struct {
         }
         // Appending only trivia leaves the AST, token stream, imports, and
         // scope locations unchanged; reuse them instead of reparsing.
-        if (try handle.refreshTriviaOnly(old_handle, text, prefix, old_end, delta, allocator)) return;
+        switch (try handle.refreshTriviaOnly(old_handle, text, prefix, old_end, delta, allocator)) {
+            .parsed => {},
+            .trivia => return,
+            .content => {
+                // Token tags or text changed; analysis keyed by token index is
+                // no longer valid.
+                handle.structural_generation +%= 1;
+                return;
+            },
+        }
         var new_analysis_arena: AnalysisArena = blk: {
             if (arena_backing_allocator == null) {
                 // Small documents do not use an arena; release a retained one.
@@ -1033,6 +1067,7 @@ pub const Handle = struct {
         old_handle.cimports = handle.cimports;
 
         handle.tree = new_tree;
+        handle.structural_generation +%= 1;
         old_handle.file_imports = handle.file_imports;
         handle.file_imports = file_imports;
         handle.cimports = new_cimports;
@@ -1050,10 +1085,19 @@ pub const Handle = struct {
         handle.trigram_store = .unset;
     }
 
+    const Reuse = enum {
+        /// The edit needs a full parse.
+        parsed,
+        /// Only trivia changed; token tags, text, and scope structure are
+        /// unchanged.
+        trivia,
+        /// The tree was reused but token tags or token text changed.
+        content,
+    };
+
     /// Handles an edit that stays inside one trivia gap (whitespace or a
     /// non-doc comment) by reusing the parsed tree and the built document
-    /// scope. Returns false when the source changed structurally and the
-    /// caller must parse it.
+    /// scope. Returns `.parsed` when the caller must parse the source.
     fn refreshTriviaOnly(
         handle: *Handle,
         old_handle: *Handle,
@@ -1062,24 +1106,27 @@ pub const Handle = struct {
         old_end: usize,
         delta: i64,
         allocator: std.mem.Allocator,
-    ) error{OutOfMemory}!bool {
-        if (!handle.impl.has_tree_and_source) return false;
+    ) error{OutOfMemory}!Reuse {
+        if (!handle.impl.has_tree_and_source) return .parsed;
         const old_tree = &handle.tree;
         const old_source = old_tree.source;
-        if (old_tree.errors.len != 0) return false;
-        if (old_tree.tokens.len == 0) return false;
+        if (old_tree.errors.len != 0) return .parsed;
+        if (old_tree.tokens.len == 0) return .parsed;
 
         const new_len = text.len;
         var shift_from: usize = undefined;
         var recollect_imports = false;
         var rebuild_lookup = false;
+        var structural_change = false;
         var swap_tag: ?KeywordSwap = null;
         if (triviaGapEdit(old_tree, prefix, old_end, text, new_len, delta)) |from| {
             shift_from = from;
         } else if (keywordSwapEdit(old_tree, prefix, old_end, text, delta)) |edited| {
+            structural_change = true;
             swap_tag = edited;
             shift_from = edited.token + 1;
         } else if (tokenContentEdit(old_tree, prefix, old_end, text, delta)) |token| {
+            structural_change = true;
             if (old_tree.tokenTag(token) == .identifier) {
                 if (handle.document_scope.value) |*scope| {
                     const is_declaration = scope.hasDeclarationName(
@@ -1096,7 +1143,7 @@ pub const Handle = struct {
                 else => {},
             }
         } else {
-            return false;
+            return .parsed;
         }
 
         var new_imports: ?[]Uri = null;
@@ -1169,7 +1216,7 @@ pub const Handle = struct {
             scope.shiftLocationsAfter(old_end, delta);
             if (rebuild_lookup) scope.rebuildDeclarationLookup();
         }
-        return true;
+        return if (structural_change) .content else .trivia;
     }
 
     /// Returns whether `token` is the name token of a scope declaration.
@@ -1946,6 +1993,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.highlight_cache.deinit(self.allocator);
     self.clearReferencesCacheLocked();
     self.references_cache.deinit(self.allocator);
+    self.clearTokenClassificationsLocked();
+    self.token_classifications.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -2362,6 +2411,58 @@ fn clearReferencesCacheLocked(self: *DocumentStore) void {
     self.references_cache.clearRetainingCapacity();
 }
 
+pub fn getTokenClassification(self: *DocumentStore, creation_id: u64) ?CachedTokenClassification {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.token_classifications.items) |entry| {
+        if (entry.creation_id == creation_id) return entry;
+    }
+    return null;
+}
+
+/// Cache the semantic token classes of one structural document version. The
+/// store takes ownership of `types` and `mods`.
+pub fn putTokenClassification(self: *DocumentStore, classification: CachedTokenClassification) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.token_classifications.items) |*entry| {
+        if (entry.creation_id == classification.creation_id) {
+            freeTokenClassification(self.allocator, entry.*);
+            entry.* = classification;
+            return;
+        }
+    }
+    if (self.token_classifications.items.len >= token_classification_cache_limit) {
+        const oldest = self.token_classifications.orderedRemove(0);
+        freeTokenClassification(self.allocator, oldest);
+    }
+    self.token_classifications.append(self.allocator, classification) catch {
+        freeTokenClassification(self.allocator, classification);
+    };
+}
+
+/// Drops the cached classes of a closed handle.
+pub fn removeTokenClassification(self: *DocumentStore, creation_id: u64) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.token_classifications.items, 0..) |entry, index| {
+        if (entry.creation_id != creation_id) continue;
+        const removed = self.token_classifications.orderedRemove(index);
+        freeTokenClassification(self.allocator, removed);
+        return;
+    }
+}
+
+fn freeTokenClassification(allocator: std.mem.Allocator, classification: CachedTokenClassification) void {
+    allocator.free(classification.types);
+    allocator.free(classification.mods);
+}
+
+fn clearTokenClassificationsLocked(self: *DocumentStore) void {
+    for (self.token_classifications.items) |entry| freeTokenClassification(self.allocator, entry);
+    self.token_classifications.clearRetainingCapacity();
+}
+
 pub fn getCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey) ?[]const u32 {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
@@ -2739,6 +2840,7 @@ pub fn closeLspSyncedDocument(self: *DocumentStore, uri: Uri) void {
         if (!handle.lsp_synced) {
             log.warn("Document already closed: {s}", .{uri.raw});
         }
+        self.removeTokenClassification(handle.creation_id);
         handle.deinit(self.allocator);
     } else |_| {}
 }
@@ -2784,6 +2886,7 @@ pub fn refreshDocumentFromFileSystem(self: *DocumentStore, uri: Uri, should_dele
         const handle = handle_future.await(self.io) catch return false;
         if (handle.lsp_synced) return false;
         self.handles.swapRemoveAt(index);
+        self.removeTokenClassification(handle.creation_id);
         handle.uri.deinit(self.allocator);
         handle.deinit(self.allocator);
         self.allocator.destroy(handle_future);
@@ -3639,6 +3742,7 @@ fn createAndStoreDocument(
             .event = .unset,
             .handle = .{
                 .uri = gop.key_ptr.*,
+                .creation_id = store.next_handle_id.fetchAdd(1, .monotonic) + 1,
                 .tree = undefined,
                 .file_imports = &.{},
                 .cimports = .empty,

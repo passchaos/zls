@@ -109,6 +109,13 @@ const Builder = struct {
     range_end: usize = std.math.maxInt(usize),
     /// Whether `range_start`/`range_end` bound this request.
     bounded: bool = false,
+    /// Optional per-token recording of the emitted classes. `types[token]` is
+    /// zero for tokens that emit nothing, otherwise the type plus one.
+    record_types: ?[]u8 = null,
+    record_mods: ?[]u16 = null,
+    record_last_token: Ast.TokenIndex = 0,
+    record_has_last: bool = false,
+    record_valid: bool = true,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -123,7 +130,15 @@ const Builder = struct {
         // the scan at its end so later comments are not emitted.
         const scan_end = if (self.bounded) @min(self.range_end, loc.start) else loc.start;
         try self.handleComments(self.source_index, scan_end);
-        try self.addDirect(token_type, token_modifiers, loc);
+        if (!try self.addDirect(token_type, token_modifiers, loc)) return;
+        if (self.record_types) |record_types| {
+            // Replaying assumes the walk emits tokens in source order.
+            if (self.record_has_last and token <= self.record_last_token) self.record_valid = false;
+            self.record_has_last = true;
+            self.record_last_token = token;
+            record_types[token] = @intCast(@intFromEnum(token_type) + 1);
+            self.record_mods.?[token] = @bitCast(token_modifiers);
+        }
     }
 
     fn finish(self: *Builder) error{OutOfMemory}!types.semantic_tokens.Result {
@@ -182,19 +197,19 @@ const Builder = struct {
             const comment_end = std.mem.findScalarPos(u8, source[0..to], comment_start, '\n') orelse to;
             i = comment_end;
 
-            try self.addDirect(.comment, mods, .{ .start = comment_start, .end = comment_end });
+            _ = try self.addDirect(.comment, mods, .{ .start = comment_start, .end = comment_end });
         }
     }
 
-    fn addDirect(self: *Builder, token_type: TokenType, token_modifiers: TokenModifiers, loc: offsets.Loc) error{OutOfMemory}!void {
+    fn addDirect(self: *Builder, token_type: TokenType, token_modifiers: TokenModifiers, loc: offsets.Loc) error{OutOfMemory}!bool {
         std.debug.assert(loc.start <= loc.end);
         std.debug.assert(self.previous_source_index <= self.source_index);
         // A range request only reports tokens that intersect the range.
         if (self.bounded) {
-            if (loc.end <= self.range_start or loc.start >= self.range_end) return;
+            if (loc.end <= self.range_start or loc.start >= self.range_end) return false;
         }
-        if (loc.start < self.previous_source_index) return;
-        if (!self.overlappingTokenSupport and loc.start < self.source_index) return;
+        if (loc.start < self.previous_source_index) return false;
+        if (!self.overlappingTokenSupport and loc.start < self.source_index) return false;
         // Partial mode drops the token classes that make a full payload large;
         // full mode skips the check entirely.
         if (self.limited) switch (token_type) {
@@ -207,7 +222,7 @@ const Builder = struct {
             .builtin,
             .label,
             .keywordLiteral,
-            => return,
+            => return false,
             else => {},
         };
 
@@ -264,6 +279,7 @@ const Builder = struct {
         });
         self.previous_source_index = loc.start;
         self.source_index = loc.end;
+        return true;
     }
 
 };
@@ -771,12 +787,12 @@ fn writeNodeTokens(builder: *Builder, node: Ast.Node.Index) Analyser.Error!void 
             const includes_period = if (question_mark_token != 0 and tree.tokenTag(question_mark_token - 1) == .period) blk: {
                 const period_loc = offsets.tokenToLoc(tree, question_mark_token - 1);
                 if (period_loc.end == question_mark_loc.start) {
-                    try builder.addDirect(.operator, .{}, .{ .start = period_loc.start, .end = question_mark_loc.end });
+                    _ = try builder.addDirect(.operator, .{}, .{ .start = period_loc.start, .end = question_mark_loc.end });
                     break :blk true;
                 }
                 break :blk false;
             } else false;
-            if (!includes_period) try builder.addDirect(.operator, .{}, question_mark_loc);
+            if (!includes_period) _ = try builder.addDirect(.operator, .{}, question_mark_loc);
         },
         .grouped_expression => {
             try writeNodeTokens(builder, tree.nodeData(node).node_and_token[0]);
@@ -831,7 +847,7 @@ fn writeNodeTokens(builder: *Builder, node: Ast.Node.Index) Analyser.Error!void 
                     const slash_index = std.mem.findScalarPos(u8, string, offset, '\\') orelse break;
                     offset = slash_index;
                     _ = std.zig.string_literal.parseEscapeSequence(string, &offset);
-                    try builder.addDirect(.escapeSequence, .{}, .{
+                    _ = try builder.addDirect(.escapeSequence, .{}, .{
                         .start = slash_index + string_start,
                         .end = offset + string_start,
                     });
@@ -1324,6 +1340,40 @@ pub fn writeSemanticTokens(
         builder.token_buffer.capacity = token_capacity;
     }
 
+    // Token classes only depend on the structural tree version: trivia-only
+    // edits reuse the token and node arrays and keep every class. Replaying
+    // the recorded classes skips the AST walk and all symbol resolution.
+    const store = handle.impl.store;
+    const cacheable = loc == null and !limited and handle.creation_id != 0;
+    if (cacheable) {
+        if (store.getTokenClassification(handle.creation_id)) |cached| {
+            if (cached.structural_generation == handle.structural_generation and
+                cached.overlapping == overlappingTokenSupport and
+                cached.token_count == handle.tree.tokens.len)
+            {
+                for (cached.types, 0..) |encoded, token_index| {
+                    if (encoded == 0) continue;
+                    const token_type: TokenType = @enumFromInt(encoded - 1);
+                    const token_mods: TokenModifiers = @bitCast(cached.mods[token_index]);
+                    try builder.add(@intCast(token_index), token_type, token_mods);
+                }
+                return try builder.finish();
+            }
+        }
+    }
+
+    var recorded: ?struct { types: []u8, mods: []u16 } = null;
+    if (cacheable) {
+        const record_types = try store.allocator.alloc(u8, handle.tree.tokens.len);
+        errdefer store.allocator.free(record_types);
+        const record_mods = try store.allocator.alloc(u16, handle.tree.tokens.len);
+        errdefer store.allocator.free(record_mods);
+        @memset(record_types, 0);
+        builder.record_types = record_types;
+        builder.record_mods = record_mods;
+        recorded = .{ .types = record_types, .mods = record_mods };
+    }
+
     var nodes = if (loc) |l| try ast.nodesAtLoc(arena, &handle.tree, l) else handle.tree.rootDecls();
     if (nodes.len == 1 and nodes[0] == .root) {
         nodes = handle.tree.rootDecls();
@@ -1334,5 +1384,21 @@ pub fn writeSemanticTokens(
         try writeNodeTokens(&builder, child);
     }
 
-    return try builder.finish();
+    const result = try builder.finish();
+    if (recorded) |record| {
+        if (builder.record_valid) {
+            store.putTokenClassification(.{
+                .creation_id = handle.creation_id,
+                .structural_generation = handle.structural_generation,
+                .overlapping = overlappingTokenSupport,
+                .token_count = handle.tree.tokens.len,
+                .types = record.types,
+                .mods = record.mods,
+            });
+        } else {
+            store.allocator.free(record.types);
+            store.allocator.free(record.mods);
+        }
+    }
+    return result;
 }
