@@ -3836,3 +3836,21 @@ On `src/analysis.zig`, post-edit, CPU-time timer, 21 rounds:
 1000 from 11.1 us to 3.4 us, and at line 100 from 75.7 us to 42.0 us.
 On the doc-comment fixture (line 100, 201 rounds) it went from 4.8 us
 to 3.0 us.
+
+## JSON strings escape in vector blocks
+
+`JsonBuffer.string` switched on every byte to find the next character
+that needs escaping. It now scans for the next control byte, quote, or
+backslash a vector at a time and copies the clean runs, falling back to
+the scalar scan for the tail. The rewrite also fixes a latent overflow:
+an expanding escape (`\u0001` is six bytes) could leave the initial
+reserve too small for the run after it, which the old code copied
+without checking. A regression test uses a tight buffer and a
+control character followed by a long run; another compares the output
+for every byte value with a reference encoder.
+
+Doc-comment fixture, serialized completion response, post-edit,
+CPU-time timer, 501 rounds, three interleaved pairs: minima
+446.3/441.9/444.2 us before and 411.2/413.3/413.5 us after (about -7%).
+Semantic token serialization and the non-serialized request paths were
+unchanged, as expected.

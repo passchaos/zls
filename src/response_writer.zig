@@ -166,24 +166,45 @@ const JsonBuffer = struct {
         try buffer.reserve(value.len + 2);
         buffer.bytes[buffer.len] = '"';
         buffer.len += 1;
-        var write_cursor: usize = 0;
-        for (value, 0..) |c, i| {
-            switch (c) {
-                0x20...0x21, 0x23...0x5B, 0x5D...0xFF => {},
-                0x00...0x1F, '\\', '"' => {
-                    const run = value[write_cursor..i];
-                    @memcpy(buffer.bytes[buffer.len..][0..run.len], run);
-                    buffer.len += run.len;
-                    try buffer.specialEscape(c);
-                    write_cursor = i + 1;
-                },
+        var i: usize = 0;
+        while (i < value.len) {
+            const run = escapeScanLength(value, i);
+            if (run != 0) {
+                // Escapes expand the payload, so the initial reserve is not
+                // enough for the runs that follow them.
+                try buffer.reserve(run);
+                @memcpy(buffer.bytes[buffer.len..][0..run], value[i..][0..run]);
+                buffer.len += run;
+                i += run;
+                if (i == value.len) break;
             }
+            try buffer.specialEscape(value[i]);
+            i += 1;
         }
-        const run = value[write_cursor..];
-        @memcpy(buffer.bytes[buffer.len..][0..run.len], run);
-        buffer.len += run.len;
         buffer.bytes[buffer.len] = '"';
         buffer.len += 1;
+    }
+
+    /// Returns the number of bytes at `start` that need no JSON escaping.
+    fn escapeScanLength(value: []const u8, start: usize) usize {
+        var i = start;
+        if (std.simd.suggestVectorLength(u8)) |block_len| {
+            const Block = @Vector(block_len, u8);
+            const control: Block = @splat(0x20);
+            const quote: Block = @splat('"');
+            const backslash: Block = @splat('\\');
+            while (i + block_len <= value.len) : (i += block_len) {
+                const block: Block = value[i..][0..block_len].*;
+                const needs_escape = (block < control) | (block == quote) | (block == backslash);
+                const bits: std.meta.Int(.unsigned, block_len) = @bitCast(needs_escape);
+                if (bits != 0) return i - start + @ctz(bits);
+            }
+        }
+        while (i < value.len) : (i += 1) {
+            const c = value[i];
+            if (c < 0x20 or c == '"' or c == '\\') return i - start;
+        }
+        return value.len - start;
     }
 
     fn specialEscape(buffer: *JsonBuffer, c: u8) error{OutOfMemory}!void {
@@ -1083,6 +1104,47 @@ test "completion response json" {
     const grown = (try completionResponseStringifyCapacity(std.testing.allocator, .{ .number = 1 }, result, 8)).?;
     defer std.testing.allocator.free(grown);
     try std.testing.expectEqualStrings(generic, grown);
+}
+
+test "json string escaping grows after an expanding escape" {
+    var buffer: JsonBuffer = try .init(std.testing.allocator, 8);
+    defer buffer.deinit();
+    // A control character expands to six bytes, so the initial reserve for the
+    // unescaped text is no longer enough for the run that follows it.
+    try buffer.string("\x01" ++ ("a" ** 100));
+    try std.testing.expectEqualStrings("\"\\u0001" ++ ("a" ** 100) ++ "\"", buffer.bytes[0..buffer.len]);
+}
+
+test "json string escaping matches a reference encoding" {
+    var value: [256]u8 = undefined;
+    for (&value, 0..) |*byte, index| byte.* = @intCast(index);
+
+    var expected: std.ArrayList(u8) = .empty;
+    defer expected.deinit(std.testing.allocator);
+    try expected.append(std.testing.allocator, '"');
+    for (value) |c| {
+        switch (c) {
+            '\\' => try expected.appendSlice(std.testing.allocator, "\\\\"),
+            '"' => try expected.appendSlice(std.testing.allocator, "\\\""),
+            0x08 => try expected.appendSlice(std.testing.allocator, "\\b"),
+            0x0C => try expected.appendSlice(std.testing.allocator, "\\f"),
+            '\n' => try expected.appendSlice(std.testing.allocator, "\\n"),
+            '\r' => try expected.appendSlice(std.testing.allocator, "\\r"),
+            '\t' => try expected.appendSlice(std.testing.allocator, "\\t"),
+            0x00...0x07, 0x0B, 0x0E...0x1F => {
+                var text_buffer: [6]u8 = undefined;
+                const text = std.fmt.bufPrint(&text_buffer, "\\u{x:0>4}", .{c}) catch unreachable;
+                try expected.appendSlice(std.testing.allocator, text);
+            },
+            else => try expected.append(std.testing.allocator, c),
+        }
+    }
+    try expected.append(std.testing.allocator, '"');
+
+    var buffer: JsonBuffer = try .init(std.testing.allocator, 16);
+    defer buffer.deinit();
+    try buffer.string(&value);
+    try std.testing.expectEqualStrings(expected.items, buffer.bytes[0..buffer.len]);
 }
 
 test "location and highlight response json" {
