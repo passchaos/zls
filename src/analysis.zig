@@ -22915,7 +22915,9 @@ const GenericCallKey = struct {
                 hasher.update(&.{1});
                 container_type.hashWithHasher(&hasher);
             } else hasher.update(&.{0});
-            key.func_ty.hashWithHasher(&hasher);
+            // `func_ty` is compared by `eql`; hashing the callee identity and
+            // bindings is enough to keep equal keys in the same bucket and
+            // avoids walking the function type on every lookup.
             specialization_cache.hashTypeBindings(&hasher, key.bindings);
             return hasher.final();
         }

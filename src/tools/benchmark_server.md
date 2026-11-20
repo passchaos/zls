@@ -1621,3 +1621,19 @@ rounds per run: minima 1654.0/1711.3/1707.5/1685.5 us before and
 about 8% faster). Plain and doc-comment-heavy completion, hover, inlay
 hints, and fresh-edit semantic tokens stayed within noise, and the full
 suite is green.
+
+## Generic call keys hash the callee identity, not the function type
+
+The shared generic call cache hashed the full callable type on every
+lookup. The key already contains the callee node, its container, and the
+argument bindings, so the function type only has to separate specialized
+callable values; `eql` still compares it exactly. Hashing now walks only
+the node, container, and bindings, avoiding a second deep pass over the
+same container and binding types on every call.
+
+Global completion on the 200-instantiation file, ABBA interleaved, 21
+rounds per run: minima 1548.3/1544.3/1578.7/1548.3 us before and
+1515.3/1508.4/1510.5/1514.3 us after (averages 1554.9 us and 1512.1 us,
+about 3% faster). Plain and doc-comment-heavy completion, hover,
+references, inlay hints, and fresh-edit semantic tokens stayed within
+noise, and the full suite is green.
