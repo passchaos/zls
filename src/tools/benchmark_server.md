@@ -3103,3 +3103,19 @@ exact array was measured on post-edit `semanticTokens/full`: four
 interleaved pairs gave 1060.5 us before and 1051.5 us after on the
 minima, with two pairs favoring each side. Below the noise floor,
 reverted.
+
+## Arena-backed scopes skip the compaction
+
+`DocumentScope.create` always compacted the pre-sized lists with
+`shrinkToFit`, which moves the used elements twice: once in the
+in-place compaction and once through the allocating fallback that the
+arena cannot shrink in place. Now that the arena retains its chunks
+across edits, both copies also stay alive. The compaction is skipped
+when the handle owns an analysis arena.
+
+Measured with the arena enabled (production configuration for the
+134 KiB fixture), CPU-time timer, 501 rounds, four interleaved pairs:
+post-edit `semanticTokens/full` moved from 1050.6 us to 1031.6 us of
+minimum (about -3%, every after-run lower) and completion from 633.6 us
+to 624.1 us (about -1.5%). Small documents keep compacting. The full
+suite is green, including under ReleaseSafe.
