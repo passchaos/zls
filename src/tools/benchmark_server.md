@@ -1692,3 +1692,21 @@ the 200-instantiation file against 1412.3/1407.4/1403.1/1402.0 us before
 — no gain, slightly worse within noise. The arena allocation was already
 cheap, and the clear plus the guard offset the saved allocations. The
 experiment was reverted.
+
+## Lazily cloned call bindings did not pay off
+
+Call specialization cloned the container's value bindings and display
+bindings up front. Aliasing the value map to the meta map and cloning
+only when a value-only write occurs, plus cloning display bindings on the
+first write, measured minima 1018.5/1037.4/1046.5/1023.3 us on the
+shared-instantiation file against 1045.5/1014.7/1027.0/1033.3 us before
+(no change) and 1410.5/1381.6/1381.3/1416.6 us against
+1392.9/1379.2/1387.0/1380.1 us on the 200-instantiation file (slightly
+worse within noise). The hot calls start from empty container maps, so
+the clones were already free. The experiment was reverted.
+
+Instrumenting the node binding cache showed 93 pages and 253 chunks
+allocated per 200-instantiation request, so page zeroing is a small
+fraction of the request; the remaining `memset` samples in profiles come
+from inlined hash-map growth and allocation, not from page clearing.
+
