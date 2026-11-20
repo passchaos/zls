@@ -3212,3 +3212,11 @@ Post-edit `semanticTokens/full` on the doc-comment fixture: 1143.0 us to
 1095.9 us of minimum across four interleaved pairs (about -4%, every
 after-run lower); the plain fixture and range requests were within
 noise. The full suite is green.
+
+## Skipping the comment scan for adjacent tokens did not measure
+
+Guarding the per-token comment scan with `loc.start > source_index`
+looked free for adjacent tokens, but the original call was inlined with
+an early return and the new branch varies per token. Four interleaved
+pairs on post-edit `semanticTokens/full`: 992.8 us before and 1016.1 us
+after on the minima (medians +2.6%), so the guard was reverted.
