@@ -3009,3 +3009,23 @@ of reusing the store allocator's slabs. End to end the two
 configurations are close; the harness keeps the arena disabled so
 historical comparisons stay valid, and the arena trade-off is recorded
 here.
+
+## The analysis arena is reused across document versions
+
+Every edit created a new analysis arena and released the old one, so
+each version re-faulted fresh page-backed chunks for the AST and the
+scope. The handle now keeps the previous version's arena as a spare; the
+next edit resets it (`retain_with_limit` at 16 MiB) and parses into it,
+and the two arenas alternate. The retired tree's handle gets a borrowed,
+non-owning view so its deinit neither frees the arena nor deinitializes
+the structures inside it. Small documents still release the spare.
+
+Measured with the arena enabled (production configuration for the
+134 KiB fixture), CPU-time timer, 501 rounds, interleaved pairs:
+`didChange` 327.9 us -> 308.5 us of minimum (about -6%, three pairs,
+every after-run lower), `semanticTokens/full` 1046.5 us -> 1030.7 us
+(about -1.5%), and completion 636.1 us -> 619.1 us (about -3%). The
+harness keeps its arena-disabled default, so these numbers require the
+temporary `document_arena_backing_allocator` harness. A test refreshes
+four times under every allocation-failure index and checks the
+alternation and tree contents.
