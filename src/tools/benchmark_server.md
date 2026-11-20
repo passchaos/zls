@@ -3312,3 +3312,12 @@ The scope build's self time is also flat now: the largest leaf in its
 subtree is 12 samples of one millisecond in an eight-second sample
 (tokenizer, map insert, `fullPtrType`, name scans, `fullFnProto`), so
 no single build step stands out anymore.
+
+## Dropping the mapping sort check did not measure
+
+`writePositions` verifies that the emitted source mappings are sorted
+before its linear pass, and the document symbol builder emits them in
+source order by construction. Removing the check gave 413.9 us before
+and 412.4 us after on four interleaved pairs (about 0.4%, every
+after-run lower but well under a microsecond per thousand mappings).
+The defensive check costs almost nothing and was kept.
