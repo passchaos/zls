@@ -3040,21 +3040,22 @@ Wall clock, post-edit (`fresh`), 501 rounds, minima of two interleaved
 runs, current build versus the binary from the start of the optimization
 pass:
 
+Re-recorded at a load average of 13.7 (the earlier table was taken
+near 20); wall clock, 501 rounds, minima of two interleaved runs.
+
 | workload | session start | now | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2524.8 us | 1151.1 us | about -54% |
-| global completion, plain file | 427.4 us | 283.6 us | about -34% |
-| semantic tokens, doc-comment file | 1900.1 us | 1019.8 us | about -46% |
-| inlay hints, full 2,402-line range | 1271.5 us | 723.5 us | about -43% |
-| document symbols, doc-comment file | 520.8 us | 417.3 us | about -20% |
-| folding ranges, full range | 194.6 us | 180.6 us | about -7% |
-| hover, doc-comment file | 14.9 us | 8.7 us | about -42% |
-| completion repeat, no edit (no result cache) | 705.6 us | 428.3 us | about -39% |
-| inlay repeat, full range (above the cache cap) | 1009.6 us | 540.2 us | about -47% |
+| global completion, 200 identical instantiations | 2579.0 us | 1158.4 us | about -55% |
+| global completion, doc-comment file | 990.5 us | 577.1 us | about -42% |
+| semantic tokens, doc-comment file | 1909.1 us | 964.7 us | about -50% |
+| inlay hints, full 2,402-line range | 1270.3 us | 682.3 us | about -46% |
+| document symbols, doc-comment file | 523.0 us | 413.9 us | about -21% |
+| folding ranges, full range | 192.7 us | 183.7 us | about -5% |
+| hover, doc-comment file | 14.8 us | 8.7 us | about -41% |
 
 `didChange` cannot be compared directly because the session-start binary
 predates the `didChange` benchmark mode; recorded minima went from about
-503 us to 360 us over the campaign.
+503 us to 362 us over the campaign.
 
 ## Per-message arenas are free
 
