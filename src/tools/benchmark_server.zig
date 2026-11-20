@@ -187,6 +187,17 @@ fn sendBenchmarkRequest(
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
             .textDocument = text_document,
         });
+    } else if (std.mem.eql(u8, method, "completionAfterTokens")) {
+        // Two analysis requests after one edit; the caller compares the sum
+        // against the individual timings to see how much the second request
+        // benefits from caches warmed by the first.
+        _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
+            .textDocument = text_document,
+        });
+        _ = try server.sendRequestSync(arena, "textDocument/completion", types.completion.Params{
+            .textDocument = text_document,
+            .position = position,
+        });
     } else if (std.mem.eql(u8, method, "completionSerialized")) {
         const result = try server.sendRequestSync(arena, "textDocument/completion", types.completion.Params{
             .textDocument = text_document,

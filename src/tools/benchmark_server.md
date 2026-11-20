@@ -3073,3 +3073,21 @@ does not fit the capacity.
 three interleaved pairs: 1105.5 us to 1091.3 us of minimum (about
 -1.3%, every after-run lower). Serializer tests still compare
 byte-identical output with the generic path.
+
+## A shared binding cache is blocked by flag fragmentation
+
+A new `completionAfterTokens` mode issues semantic tokens and then
+completion in one round, both after the edit. On the doc-comment fixture
+the pair costs 1431.1 us of minimum while the two requests cost 1024.2
+and 612.4 us alone, so the second request already runs about 33% faster
+(the scope build and the intern pool are warm).
+
+The remaining second-request cost is per-request node resolution. A
+persistent binding cache keyed by document version would share it, but
+the heavy request types resolve with different analyser flags: semantic
+tokens disables call-site references and doc comments, inlay hints
+enables number-literal values, completion uses the defaults. Caching
+only intern-pool bindings does not remove the ambiguity because
+call-site inference can change what a node resolves to. The cache would
+only be sound between requests with identical flags, which the heavy
+requests never are, so it is not implemented.
