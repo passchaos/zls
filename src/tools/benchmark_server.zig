@@ -220,6 +220,19 @@ fn sendBenchmarkRequest(
             };
             _ = try zls.response_buffer.stringifyAlloc(arena, response, .{ .emit_null_optional_fields = false });
         }
+    } else if (std.mem.eql(u8, method, "foldingRangeSerialized")) {
+        const ranges = try server.sendRequestSync(arena, "textDocument/foldingRange", types.FoldingRange.Params{
+            .textDocument = text_document,
+        });
+        if (try zls.response_writer.foldingRangesResponseStringify(arena, .{ .number = 1 }, ranges)) |message| {
+            _ = message;
+        } else {
+            const response: zls.lsp.TypedJsonRPCResponse(?[]const types.FoldingRange) = .{
+                .id = .{ .number = 1 },
+                .result_or_error = .{ .result = ranges },
+            };
+            _ = try zls.response_buffer.stringifyAlloc(arena, response, .{ .emit_null_optional_fields = false });
+        }
     } else if (std.mem.eql(u8, method, "semanticTokensRange")) {
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/range", types.semantic_tokens.Params.Range{
             .textDocument = text_document,

@@ -405,6 +405,68 @@ fn appendResponseStart(buffer: *JsonBuffer, id: lsp.JsonRPCMessage.ID) error{Out
     try buffer.append(",\"result\":");
 }
 
+/// Serialize a `textDocument/foldingRange` response directly. Returns null
+/// when a range uses a kind this path does not emit.
+pub fn foldingRangesResponseStringify(
+    allocator: std.mem.Allocator,
+    id: lsp.JsonRPCMessage.ID,
+    result: ?[]const types.FoldingRange,
+) error{OutOfMemory}!?[]u8 {
+    var capacity: usize = 64;
+    if (result) |ranges| capacity +|= ranges.len *| 96;
+    var buffer: JsonBuffer = .{ .bytes = try allocator.alloc(u8, capacity), .allocator = allocator };
+    errdefer buffer.deinit();
+    try appendResponseStart(&buffer, id);
+    if (result) |ranges| {
+        try buffer.byte('[');
+        for (ranges, 0..) |range, index| {
+            if (index != 0) try buffer.byte(',');
+            if (!try appendFoldingRange(&buffer, range)) {
+                buffer.deinit();
+                return null;
+            }
+        }
+        try buffer.byte(']');
+    } else {
+        try buffer.append("null");
+    }
+    return try finishResponse(&buffer, allocator);
+}
+
+fn appendFoldingRange(buffer: *JsonBuffer, range: types.FoldingRange) error{OutOfMemory}!bool {
+    if (range.kind) |kind| switch (kind) {
+        .comment, .imports, .region => {},
+        .custom_value => return false,
+    };
+    try buffer.append("{\"startLine\":");
+    try buffer.tokenNumber(range.startLine);
+    if (range.startCharacter) |character| {
+        try buffer.append(",\"startCharacter\":");
+        try buffer.tokenNumber(character);
+    }
+    try buffer.append(",\"endLine\":");
+    try buffer.tokenNumber(range.endLine);
+    if (range.endCharacter) |character| {
+        try buffer.append(",\"endCharacter\":");
+        try buffer.tokenNumber(character);
+    }
+    if (range.kind) |kind| {
+        try buffer.append(",\"kind\":");
+        switch (kind) {
+            .comment => try buffer.append("\"comment\""),
+            .imports => try buffer.append("\"imports\""),
+            .region => try buffer.append("\"region\""),
+            .custom_value => unreachable,
+        }
+    }
+    if (range.collapsedText) |text| {
+        try buffer.append(",\"collapsedText\":");
+        try buffer.string(text);
+    }
+    try buffer.byte('}');
+    return true;
+}
+
 /// Serialize a `textDocument/documentSymbol` response directly. Reflection
 /// serialization spends most of a nested outline on per-field writer calls.
 /// Returns null when the result uses a shape this path does not emit.
@@ -1213,6 +1275,41 @@ test "inlay hints response json" {
     const generic = try response_buffer.stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
     defer std.testing.allocator.free(generic);
     const fast = (try inlayHintsResponseStringify(std.testing.allocator, .{ .number = 8 }, result)) orelse return error.FastPathRejected;
+    defer std.testing.allocator.free(fast);
+    try std.testing.expectEqualStrings(generic, fast);
+}
+
+test "folding ranges response json" {
+    const ranges = [_]types.FoldingRange{
+        .{
+            .startLine = 0,
+            .endLine = 4,
+            .kind = .imports,
+            .collapsedText = "@import(...)",
+        },
+        .{
+            .startLine = 7,
+            .startCharacter = 3,
+            .endLine = 9,
+            .endCharacter = 4,
+            .kind = .region,
+        },
+        .{
+            .startLine = 12,
+            .endLine = 13,
+            .kind = .comment,
+        },
+        .{
+            .startLine = 20,
+            .endLine = 22,
+        },
+    };
+    const result: ?[]const types.FoldingRange = &ranges;
+    const Response = lsp.TypedJsonRPCResponse(?[]const types.FoldingRange);
+    const response: Response = .{ .id = .{ .number = 6 }, .result_or_error = .{ .result = result } };
+    const generic = try response_buffer.stringifyAlloc(std.testing.allocator, response, .{ .emit_null_optional_fields = false });
+    defer std.testing.allocator.free(generic);
+    const fast = (try foldingRangesResponseStringify(std.testing.allocator, .{ .number = 6 }, result)) orelse return error.FastPathRejected;
     defer std.testing.allocator.free(fast);
     try std.testing.expectEqualStrings(generic, fast);
 }

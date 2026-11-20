@@ -216,6 +216,11 @@ fn sendToClientResponse(server: *Server, id: lsp.JsonRPCMessage.ID, result: anyt
             return try sendSerializedToClient(server, message_stringified);
         }
     }
+    if (@TypeOf(result) == ?[]const types.FoldingRange) {
+        if (try response_writer.foldingRangesResponseStringify(server.allocator, id, result)) |message_stringified| {
+            return try sendSerializedToClient(server, message_stringified);
+        }
+    }
 
     const response: lsp.TypedJsonRPCResponse(@TypeOf(result)) = .{
         .id = id,
