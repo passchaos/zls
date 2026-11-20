@@ -2340,3 +2340,13 @@ buffer is allocated as a sentinel-terminated `u8` slice by both the
 doc-comment-heavy file moved from 528.0/500.3 us to 496.5/486.7 us, and
 the plain 966-line file from 190.4/184.4 us to 176.1/176.9 us (about
 5%). The full suite is green.
+
+## Skipping the scope shrink with an active arena did not measure
+
+With an active arena, `DocumentScope.shrinkToFit` allocates a second copy
+while the original stays in the arena until it dies. Skipping the shrink
+for arena-backed scopes was measured with the arena-enabled harness:
+post-edit `semanticTokens/full` on the doc-comment-heavy file stayed
+within noise (one round slightly better, one slightly worse), so the
+variant was reverted. The per-list deinit skip is the measured arena
+win.
