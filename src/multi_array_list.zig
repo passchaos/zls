@@ -71,6 +71,19 @@ pub fn deinitArrayListUnpoisoned(allocator: std.mem.Allocator, list: anytype) vo
     list.* = .empty;
 }
 
+/// Copies `items` into a raw allocation without the safe-mode poison fill.
+pub fn dupeUnpoisoned(allocator: std.mem.Allocator, comptime T: type, items: []const T) error{OutOfMemory}![]T {
+    if (items.len == 0) return allocator.alloc(T, 0);
+    const bytes = allocator.rawAlloc(
+        items.len * @sizeOf(T),
+        .fromByteUnits(@alignOf(T)),
+        @returnAddress(),
+    ) orelse return error.OutOfMemory;
+    const result: [*]T = @ptrCast(@alignCast(bytes));
+    @memcpy(result[0..items.len], items);
+    return result[0..items.len];
+}
+
 /// Grows an `std.ArrayList` without the safe-mode poison fill. The caller
 /// must write every appended element before it is read.
 pub fn ensureArrayListCapacityUnpoisoned(

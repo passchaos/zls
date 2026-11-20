@@ -1686,15 +1686,22 @@ pub fn nodesAtLoc(allocator: std.mem.Allocator, tree: *const Ast, loc: offsets.L
 
         pub fn append(self: *@This(), ast: *const Ast, node: Ast.Node.Index) error{OutOfMemory}!void {
             std.debug.assert(node != .root);
-            try self.nodes.append(self.allocator, node);
-            try self.locs.append(self.allocator, offsets.nodeToLoc(ast, node));
+            if (self.nodes.items.len == self.nodes.capacity) {
+                try multi_array_list.ensureArrayListCapacityUnpoisoned(self.allocator, &self.nodes, self.nodes.items.len + 1);
+            }
+            if (self.locs.items.len == self.locs.capacity) {
+                try multi_array_list.ensureArrayListCapacityUnpoisoned(self.allocator, &self.locs, self.locs.items.len + 1);
+            }
+            self.nodes.appendAssumeCapacity(node);
+            self.locs.appendAssumeCapacity(offsets.nodeToLoc(ast, node));
         }
     };
     var context: Context = .{ .allocator = allocator };
-    defer context.nodes.deinit(allocator);
-    defer context.locs.deinit(allocator);
+    defer multi_array_list.deinitArrayListUnpoisoned(allocator, &context.nodes);
+    defer multi_array_list.deinitArrayListUnpoisoned(allocator, &context.locs);
 
-    try context.nodes.ensureTotalCapacity(allocator, 32);
+    try multi_array_list.ensureArrayListCapacityUnpoisoned(allocator, &context.nodes, 32);
+    try multi_array_list.ensureArrayListCapacityUnpoisoned(allocator, &context.locs, 32);
 
     var parent: Ast.Node.Index = .root;
     while (true) {
@@ -1710,12 +1717,12 @@ pub fn nodesAtLoc(allocator: std.mem.Allocator, tree: *const Ast, loc: offsets.L
                 context.locs.clearRetainingCapacity();
                 continue;
             } else { // end-condition: found enclosing children
-                return try allocator.dupe(Ast.Node.Index, nodes);
+                return try multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, nodes);
             }
         } else { // the children cannot enclose the given source location
             context.nodes.clearRetainingCapacity();
             context.nodes.appendAssumeCapacity(parent); // capacity is never 0
-            return try context.nodes.toOwnedSlice(allocator);
+            return try multi_array_list.dupeUnpoisoned(allocator, Ast.Node.Index, context.nodes.items);
         }
     }
 }

@@ -3450,3 +3450,19 @@ interleaved pairs: minima 739.2/741.7/742.3/743.3 us before and
 693.4/695.5/693.3/701.1 us after (about -6%, every after-run lower).
 Semantic tokens and completion stayed within noise, and all three
 optimize modes pass 1382 of 1382 tests.
+
+## Node range collection skips the poison fill
+
+`ast.nodesAtLoc` collects a node range in two `std.ArrayList`s and
+returns a copy. Only the node list was pre-sized, so the location list
+grew (and both lists were poisoned on growth and on free), and the
+returned copy was poisoned by `allocator.dupe` as well. Both lists now
+grow through `ensureArrayListCapacityUnpoisoned`, are released through
+`deinitArrayListUnpoisoned`, and the result is copied with the new
+`dupeUnpoisoned` helper.
+
+Inlay hints over the full range, CPU-time timer, 501 rounds,
+interleaved pairs: minima 698.5/699.8/696.6/699.3 us before and
+669.5/676.9/678.2/668.5 us after (about -3.5%, every after-run lower;
+medians were mixed under the noisy host). All three optimize modes
+pass 1382 of 1382 tests.
