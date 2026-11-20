@@ -2448,3 +2448,11 @@ the number literal cache shrinks each map entry about five times and
 should cut the growth fills. Two ABBA rounds on the plain semantic token
 request showed mixed minima (medians favored the variant) without a
 clear gain, so the variant was reverted.
+
+## Handle pointer fast paths in equality checks did not measure
+
+Adding `a.handle == b.handle` short-circuits to `ScopeWithHandle`,
+`NodeWithHandle`, and `DeclWithHandle` equality (the same pattern as
+`TokenWithHandle`) stayed within noise on the 200-instantiation
+completion and doc-comment semantic token requests, so the variant was
+reverted.
