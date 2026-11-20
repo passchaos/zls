@@ -3287,3 +3287,13 @@ Two inlay paths looked promising but stayed inside the noise:
   fixture +1.3%. Arena bump allocations are already cheap.
 
 Both reverted.
+
+## Completion label-index maintenance is cheap
+
+The completion builder inserts every item's label into an open string
+map so shadowed declarations merge. Skipping those inserts was measured
+with a runtime flag in one binary (results discarded, so the missing
+dedup did not matter): post-edit completion on the doc-comment fixture
+gave 580.9 us with the index and 574.6 us without on the minima, about
+1%. Maintaining the index costs ~6 us for 2,521 items, so changing the
+dedup design is not worth it. The experiment was reverted.
