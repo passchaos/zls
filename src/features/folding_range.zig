@@ -69,6 +69,12 @@ fn isImportOrAlias(tree: *const Ast, init_node: Ast.Node.Index) bool {
     }
 }
 
+/// Folding ranges ask for a token end far more often than any other
+/// conversion; force the shared helper inline at these call sites.
+inline fn tokenEnd(tree: *const Ast, token: Ast.TokenIndex) usize {
+    return @call(.always_inline, offsets.tokenToLoc, .{ tree, token }).end;
+}
+
 const Builder = struct {
     allocator: std.mem.Allocator,
     locations: std.ArrayList(FoldingRange),
@@ -92,16 +98,16 @@ const Builder = struct {
 
         const start_index = switch (start_reach) {
             .inclusive => builder.tree.tokenStart(start),
-            .exclusive => offsets.tokenToLoc(builder.tree, start).end,
+            .exclusive => tokenEnd(builder.tree, start),
             .exclusive_ignore_space => blk: {
-                const start_index = offsets.tokenToLoc(builder.tree, start).end;
+                const start_index = tokenEnd(builder.tree, start);
                 const end_index = builder.tree.tokenStart(end);
                 break :blk std.mem.findNonePos(u8, builder.tree.source[0..end_index], start_index, " \t") orelse end_index;
             },
         };
 
         const end_index = switch (end_reach) {
-            .inclusive => offsets.tokenToLoc(builder.tree, end).end,
+            .inclusive => tokenEnd(builder.tree, end),
             .exclusive => builder.tree.tokenStart(end),
             .exclusive_ignore_space => std.mem.findLastNone(u8, builder.tree.source[0..builder.tree.tokenStart(end)], " \t") orelse 0,
         };
@@ -213,7 +219,7 @@ fn addLineCommentRanges(builder: *Builder) error{OutOfMemory}!void {
         const token_start = builder.tree.tokenStart(token);
         if (trivia_start < token_start)
             try addLineCommentRangesInTrivia(builder, trivia_start, token_start);
-        trivia_start = offsets.tokenToLoc(builder.tree, token).end;
+        trivia_start = tokenEnd(builder.tree, token);
     }
     try addLineCommentRangesInTrivia(builder, trivia_start, builder.tree.source.len);
 }

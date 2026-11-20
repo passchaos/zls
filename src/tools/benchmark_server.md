@@ -3975,3 +3975,14 @@ hover kind, so the collision was unreachable in practice, but the keys
 now keep every flag in the low 32 bits and start the generation at bit
 32. All five affected keys (full and range semantic tokens, document
 symbols, inlay hints, folding ranges) use the same layout.
+
+## Folding ranges inline the token-end conversion
+
+`folding_range.Builder.add` asks for a token end for almost every range
+and the shared `offsets.tokenToLoc` was not inlined at those call
+sites. The feature now calls a local helper that forces the shared
+conversion inline. Large-file folding ranges on `src/analysis.zig`
+(line 1000, post-edit, CPU-time timer, 21 rounds, three interleaved
+pairs): minima 5031.3/5078.4/4994.1 us before and 4877.1/4826.9/4864.3
+us after (about -3%); medians 5099-5459 us to 4938-5149 us. On the
+doc-comment fixture (501 rounds) minima went from 240.0 us to 234.3 us.
