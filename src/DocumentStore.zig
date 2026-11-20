@@ -1362,13 +1362,16 @@ pub fn putCachedDocumentSymbols(self: *DocumentStore, key: StringListCacheKey, s
 }
 
 fn cloneDocumentSymbols(allocator: std.mem.Allocator, symbols: []const lsp.types.DocumentSymbol) std.mem.Allocator.Error![]lsp.types.DocumentSymbol {
-    const copy = try allocator.dupe(lsp.types.DocumentSymbol, symbols);
+    // The copy is fully overwritten by the memcpy below, so skip the
+    // safe-mode poison fill.
+    const copy = try analysis.allocUninitialized(lsp.types.DocumentSymbol, allocator, symbols.len);
+    @memcpy(copy, symbols);
     var cloned: usize = 0;
     errdefer {
         for (copy[0..cloned]) |symbol| {
             if (symbol.children) |children| freeDocumentSymbols(allocator, children);
         }
-        allocator.free(copy);
+        freeDocumentSymbolArray(allocator, copy);
     }
     for (copy) |*symbol| {
         if (symbol.children) |children| {
@@ -1379,11 +1382,22 @@ fn cloneDocumentSymbols(allocator: std.mem.Allocator, symbols: []const lsp.types
     return copy;
 }
 
+fn freeDocumentSymbolArray(allocator: std.mem.Allocator, symbols: []const lsp.types.DocumentSymbol) void {
+    // The arrays come from `analysis.allocUninitialized`, so free them
+    // without the safe-mode poison pass. Empty arrays were never allocated.
+    if (symbols.len == 0) return;
+    allocator.rawFree(
+        std.mem.sliceAsBytes(@constCast(symbols)),
+        .fromByteUnits(@alignOf(lsp.types.DocumentSymbol)),
+        @returnAddress(),
+    );
+}
+
 fn freeDocumentSymbols(allocator: std.mem.Allocator, symbols: []const lsp.types.DocumentSymbol) void {
     for (symbols) |symbol| {
         if (symbol.children) |children| freeDocumentSymbols(allocator, children);
     }
-    allocator.free(symbols);
+    freeDocumentSymbolArray(allocator, symbols);
 }
 
 fn clearDocumentSymbolsCacheLocked(self: *DocumentStore) void {

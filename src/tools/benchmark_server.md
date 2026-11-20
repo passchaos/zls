@@ -2267,3 +2267,16 @@ inline buffer still covers small files.
 interleaved, 501 rounds per run: minima 940.2/933.8 us before and
 823.1/827.7 us after (about 12%); the plain 966-line file stayed within
 noise because its hints fit the inline buffer. The full suite is green.
+
+## Document symbol cache copies skip the poison fill
+
+`cloneDocumentSymbols` deep-copies a symbol tree into the store cache
+with `allocator.dupe`, which fills the destination with the safe-mode
+poison before the memcpy overwrites it. The copy now uses
+`allocUninitialized` and a memcpy, and the matching free uses `rawFree`
+(skipping empty arrays, which were never allocated).
+
+Post-edit `documentSymbol`, ABBA interleaved, 501 rounds per run: the
+plain 966-line file moved from 252.2/241.3 us to 229.4/228.9 us (about
+5%); the 2,402-line file moved from 246.7/253.4 us to 243.3/243.4 us.
+The full suite is green.
