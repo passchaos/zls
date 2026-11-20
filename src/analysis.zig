@@ -21295,6 +21295,13 @@ pub const Type = struct {
     /// Resolves all possible types by recursively expanding any conditional types.
     /// Drops duplicates
     pub fn getAllTypesWithHandles(ty: Type, analyser: *Analyser) error{OutOfMemory}![]const Type {
+        // The common case is a single concrete type; skip the deduplicating
+        // set, whose smallest allocation is much larger than one `Type`.
+        if (ty.data != .comptime_value and !ty.isConditional()) {
+            const single = try analyser.arena.alloc(Type, 1);
+            single[0] = ty;
+            return single;
+        }
         var all_types: ArraySet = .empty;
         _ = try ty.getAllTypesWithHandlesArraySet(analyser, &all_types);
         return all_types.keys();

@@ -2227,3 +2227,18 @@ sites now use `std.mem.concat` with literal prefixes and suffixes.
 interleaved, 501 rounds per run: minima 1142.9/1147.3 us before and
 1133.3/1127.6 us after (about 1.3%); the plain 966-line file moved from
 340.0/340.3 us to 334.8/339.5 us. The full suite is green.
+
+## Single concrete types skip the conditional type set
+
+`Type.getAllTypesWithHandles` always built a deduplicating `ArraySet` and
+returned its keys, even when the type is a single concrete type. The
+smallest set allocation is much larger than one `Type`, and inlay hints
+call this for every receiver and callee. Non-conditional types now return
+a one-element arena slice directly; conditional types and comptime values
+keep the set path.
+
+`inlayHint` over the full 2,402-line range after an edit, ABBA
+interleaved, 501 rounds per run: minima 1141.5/1214.4 us before and
+1038.6/1092.2 us after (about 9%); the plain 966-line file stayed within
+noise (340.3 us best case). The 200-instantiation completion file was
+neutral in a reverse-order rerun. The full suite is green.
