@@ -1,9 +1,11 @@
 //! Measure in-process LSP requests without a JSON-RPC client.
 //! Run with `zig build bench-server -Doptimize=ReleaseSafe -- source.zig line character rounds [method] [fresh]`.
 //! `method` defaults to `completion`; `hover`, `definition`, `documentSymbol`,
-//! `semanticTokens`, and `references` are also accepted. `fresh` sends a
-//! whole-document edit before every request, so result caches miss and the
-//! measurement covers the post-edit path.
+//! `semanticTokens`, `foldingRange`, `inlayHint`, `signatureHelp`, and
+//! `references` are also accepted. `fresh` sends a whole-document edit before
+//! every request, so result caches miss and the measurement covers the
+//! post-edit path. `didChange` times the edit notification itself and
+//! requires `fresh`.
 const std = @import("std");
 const zls = @import("zls");
 const test_options = @import("test_options");
@@ -22,6 +24,8 @@ pub fn main(init: std.process.Init) !void {
     if (rounds == 0) return error.InvalidRounds;
     const method = if (args.len >= 6) args[5] else "completion";
     const fresh = args.len >= 7 and std.mem.eql(u8, args[6], "fresh");
+    const timed_did_change = std.mem.eql(u8, method, "didChange");
+    if (timed_did_change and !fresh) return error.Usage;
 
     const source = try std.Io.Dir.cwd().readFileAllocOptions(
         init.io,
@@ -95,10 +99,16 @@ pub fn main(init: std.process.Init) !void {
         if (fresh) {
             version += 1;
             const text = if (index % 2 == 0) fresh_source.items else source;
+            const change_start = std.Io.Clock.awake.now(init.io);
             _ = try server.sendNotificationSync(arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
                 .textDocument = .{ .uri = uri.raw, .version = version },
                 .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
             });
+            if (timed_did_change) {
+                const change_elapsed: u64 = @intCast(change_start.durationTo(std.Io.Clock.awake.now(init.io)).toNanoseconds());
+                if (index >= warmup) try samples.append(allocator, change_elapsed);
+                continue;
+            }
         }
         const start = std.Io.Clock.awake.now(init.io);
         try sendBenchmarkRequest(server, arena.allocator(), method, uri.raw, line, character);
