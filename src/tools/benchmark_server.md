@@ -2022,4 +2022,14 @@ Three further candidates were reviewed and rejected without measuring:
   interpreter path builds bindings without caching, so it would need a
   separate allocation per call, which costs more than the copies it
   removes.
+- InternPool lock traffic: a plain-file completion request takes about
+  3,000 shared `RwLock` acquisitions on the intern pool, 2,047 of them in
+  `InternPool.typeOf` (queries are spread across `Type.fromIP`,
+  coercion, and binding resolution rather than one hot caller). Locking
+  is roughly 7% of the request's samples. A request-scoped or thread-local
+  memo for `typeOf` was considered but a hash/direct-map probe costs about
+  as much as the uncontended shared lock it would replace, and a
+  thread-local memo would need a pool identity to survive address reuse
+  between pools in tests. Making the pool's item arrays stable enough for
+  lock-free reads would be the real fix, but that is a storage redesign.
 
