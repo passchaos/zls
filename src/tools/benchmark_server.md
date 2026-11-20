@@ -3814,3 +3814,11 @@ relative to the start, so only the viewport height is scanned. A test
 compares the indexed conversion with `rangeToLoc` for every supported
 encoding. The end-to-end benchmark always requests a range that starts
 at line 0, so it cannot show this difference.
+
+The same indexed conversion now backs `goto` (definition, type
+definition, implementation, declaration), `selectionRange`, and the
+code-action range start. Hover already used it. On `src/analysis.zig`
+at line 20000, `definition` (which returns no symbol there, so the
+measurement is the conversion) went from 33.3 us to 0.75 us, and
+`selectionRange` from 104.3 us to 70.6 us; at line 1000 the savings
+are 1.5-1.7 us. CPU-time timer, 21 rounds.

@@ -499,7 +499,7 @@ pub fn gotoHandler(
     var analyser = server.initAnalyser(arena, handle);
     defer analyser.deinit();
 
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position, server.offset_encoding);
+    const source_index = offsets.positionToIndexIndexed(try handle.getLineStarts(), handle.tree.source, request.position, server.offset_encoding);
     const pos_context = try Analyser.getPositionContext(arena, &handle.tree, source_index, true);
 
     const response: types.Definition.Link = blk: switch (pos_context) {

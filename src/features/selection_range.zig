@@ -26,7 +26,7 @@ pub fn generateSelectionRanges(
     try mappings.ensureTotalCapacityPrecise(mapping_allocator, stack_mapping_capacity);
     const result = try arena.alloc(types.SelectionRange, positions.len);
     for (positions, result) |position, *root_selection_range| {
-        const source_index = offsets.positionToIndex(handle.tree.source, position, offset_encoding);
+        const source_index = offsets.positionToIndexIndexed(try handle.getLineStarts(), handle.tree.source, position, offset_encoding);
 
         var stack: std.ArrayList(struct { Ast.Node.Index, offsets.Loc }) = .empty;
         var walker: ast.Walker = try .init(arena, tree, .root);

@@ -90,7 +90,7 @@ pub const Builder = struct {
 
         const tree = &builder.handle.tree;
 
-        const source_index = offsets.positionToIndex(tree.source, range.start, builder.offset_encoding);
+        const source_index = offsets.positionToIndexIndexed(try builder.handle.getLineStarts(), tree.source, range.start, builder.offset_encoding);
 
         const ctx = try Analyser.getPositionContext(builder.arena, tree, source_index, true);
         if (ctx != .string_literal) return;
