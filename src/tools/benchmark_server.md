@@ -2560,3 +2560,11 @@ source is ASCII, falling back to `advancePosition` otherwise.
 2,402-line file moved from 923.4/897.1 us to 902.2/900.3 us and the
 doc-comment-heavy file from 970.8/998.1 us to 946.5/965.9 us (about 2-3%).
 The full suite is green.
+
+## Count-then-allocate line starts did not measure
+
+Building the line index by counting newlines first (one vectorized pass)
+and then filling an exact-size array was meant to avoid the list's growth
+copies. On the doc-comment file it was neutral or slower for both semantic
+tokens and document symbols, because the per-newline `indexOfScalarPos`
+calls dominate, so the variant was reverted.
