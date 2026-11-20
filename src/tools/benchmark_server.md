@@ -1816,3 +1816,23 @@ about 7.5% faster). Plain semantic tokens moved from 675.1/685.9 us to
 644.3/643.9 us (about 5.5%). Completion, hover, and inlay hints stayed
 within noise, and the full suite is green.
 
+## Arena ownership and parameter type strings did not pay off
+
+Two follow-ups to the allocation work were measured and reverted.
+
+Enabling the document analysis arena in the benchmark (the mode production
+uses for non-libc builds) made the fresh-edit path slower with libc:
+`foldingRange` after a fresh edit on the 306 KB file used
+5.79/5.92/5.70 s of user time over 1500 rounds against 5.72/5.68/5.19 s
+without it. The arena's bulk free does not offset its allocation
+behavior with libc, so the current gate in `main.zig` stays, and skipping
+the per-slice deinit for arena-owned handles is unmeasurable here and was
+reverted.
+
+Caching rendered parameter type strings by structural `Type` equality
+measured 899.5/903.8/906.1/909.3 us against 905.4/894.8/896.0/896.3 us on
+the shared-instantiation file and was mixed on the 200-instantiation
+file. Container display strings are already cached, so the remaining
+parameter types are cheap to render and the structural hash cost
+dominated. Reverted.
+
