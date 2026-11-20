@@ -2295,3 +2295,18 @@ interleaved, 501 rounds per run, two rounds: minima 1287.0/1321.3 us and
 1248.8/1231.3 us before against 1255.8/1304.5 us and 1174.2/1200.0 us
 after (about 2-4%). The plain file moved from 567.5/607.7 us to
 553.4/640.0 us in a noisy round. The full suite is green.
+
+## Doc comment locations jump to the newline
+
+`offsets.tokenToLoc` re-tokenized every token without a fixed lexeme to
+find its end. Doc comments have no lexeme, so folding ranges and
+document symbols re-tokenized each doc comment just to learn where the
+line ends. Doc comment tokens now end at the next newline directly
+(trimming a `\r` before it), which is exactly what the tokenizer reports.
+
+Post-edit `foldingRange` on the doc-comment-heavy file, ABBA
+interleaved, 501 rounds per run: minima 285.6/287.2 us before and
+242.0/243.9 us after (about 15%); the code-heavy 2,402-line file stayed
+within noise. Post-edit `documentSymbol` on the doc-comment file moved
+from 497.0/513.6 us to 464.1/462.6 us (about 8%), and semantic tokens
+from 1201.1/1190.4 us to 1168.4/1197.3 us. The full suite is green.

@@ -767,6 +767,12 @@ pub fn tokenToLoc(tree: *const Ast, token_index: Ast.TokenIndex) Loc {
     if (tag == .identifier or tag == .builtin) {
         // fast path for identifiers
         return identifierIndexToLoc(tree.source, start, .full);
+    } else if (tag == .doc_comment or tag == .container_doc_comment) {
+        // Doc comments end at the next newline; jumping there beats
+        // re-tokenizing the whole comment.
+        var end = std.mem.findScalarPos(u8, tree.source, start, '\n') orelse tree.source.len;
+        if (end != start and end < tree.source.len and tree.source[end - 1] == '\r') end -= 1;
+        return .{ .start = start, .end = end };
     } else if (tag.lexeme()) |lexeme| {
         return .{
             .start = start,
