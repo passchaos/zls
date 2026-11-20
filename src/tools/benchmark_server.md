@@ -2736,3 +2736,17 @@ means; one after-run was above one before-run). Post-edit
 `semanticTokens/full` on the doc-comment file was within noise across
 three interleaved pairs (1427.0 us before, 1431.3 us after), as was plain
 completion and plain semantic tokens. The full suite is green.
+
+## Identifier name slices skip the scan did not pay off
+
+`identifierTokenToNameLoc` scans the identifier characters with
+`isSymbolChar` even though a plain identifier token already carries its
+length. Returning the token slice directly for non-`@` tokens (escaped and
+builtin identifiers still scan) was intended to remove the per-reference
+scan from `writeIdentifier`.
+
+Post-edit `semanticTokens/full` on the plain file, interleaved 501-round
+runs: minima averaged 640.7 us before and 653.7 us after across five
+pairs, with individual runs ranging 603.6-657.2 and 614.5-680.6. The
+difference is inside the host noise and leans negative, so the variant was
+reverted.
