@@ -904,15 +904,22 @@ noinline fn walkContainerDecl(
             .container_field_init,
             .container_field_align,
             => {
-                var container_field = tree.fullContainerField(decl).?;
+                const main_token = tree.nodeMainToken(decl);
+                if (tree.tokenTag(main_token) != .identifier) continue;
 
                 const is_struct = node_idx == .root or tree.tokenTag(container_decl.ast.main_token) == .keyword_struct;
-                if (is_struct and container_field.ast.tuple_like) continue;
-
-                container_field.convertToNonTupleLike(tree);
-                if (container_field.ast.tuple_like) continue;
-                const main_token = container_field.ast.main_token;
-                if (tree.tokenTag(main_token) != .identifier) continue;
+                if (tree.tokenTag(main_token + 1) != .colon) {
+                    // Tuple-like fields have no name of their own. Structs and
+                    // the root skip them; other containers treat a bare
+                    // identifier type as the field name.
+                    if (is_struct) continue;
+                    const type_expr = switch (tree.nodeTag(decl)) {
+                        .container_field, .container_field_align => tree.nodeData(decl).node_and_node[0],
+                        .container_field_init => tree.nodeData(decl).node_and_opt_node[0],
+                        else => unreachable,
+                    };
+                    if (tree.nodeTag(type_expr) != .identifier) continue;
+                }
                 try scope.pushDeclaration(main_token, .{ .ast_node = decl }, .field);
             },
             .fn_proto,
@@ -921,8 +928,10 @@ noinline fn walkContainerDecl(
             .fn_proto_simple,
             .fn_decl,
             => {
-                var buffer: [1]Ast.Node.Index = undefined;
-                const name_token = tree.fullFnProto(&buffer, decl).?.name_token orelse continue;
+                // The main token is the `fn` keyword for every function tag,
+                // and a named function's name follows it directly.
+                const name_token = tree.nodeMainToken(decl) + 1;
+                if (tree.tokenTag(name_token) != .identifier) continue;
                 try scope.pushDeclaration(name_token, .{ .ast_node = decl }, .other);
             },
             .local_var_decl,
