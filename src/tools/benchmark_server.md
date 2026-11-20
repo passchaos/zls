@@ -2835,7 +2835,7 @@ after the tree already owned it. The full suite is green.
 
 CPU-time timer, post-edit (`fresh`), 501 rounds, minima in microseconds,
 recorded after the binding-map, unpoisoned-deinit, walker, node-range,
-root-child-cursor, and binding-pointer changes at load 16. Use these as the comparison points for the next
+root-child-cursor, binding-pointer, and text-call-cache changes at load 16. Use these as the comparison points for the next
 round of work.
 
 | workload | min |
@@ -3561,3 +3561,22 @@ medians 1130-1155 us to 779-795 us). Doc-comment completion, plain
 completion, and semantic tokens stayed within noise. A new completion
 test resolves two identical imported type calls in one request. All
 three optimize modes pass 1383 of 1383 tests.
+
+## Negative results around allocation and lookup shortcuts
+
+Four candidates measured worse and were reverted:
+
+- Replacing the `shrinkAndFree` fallback's `setCapacity` with a raw
+  exact-size allocation made `didChange` about 0.7% slower on the
+  doc-comment file. The buffer is fully overwritten by the copy, so the
+  compiler already drops the poison fill, and the custom path only
+  changed the allocation shape.
+- Giving `ast.Iterator` an array cursor instead of shifting its
+  five-slot array made inlay hints about 1.5% slower: the larger union
+  and extra byte loads outweighed the tiny `@memmove`.
+- Routing the public `resolveTypeOfNode` through the pointer-returning
+  binding path made semantic tokens 2-3% slower; the stack storage and
+  pointer return prevented the value path's inlining.
+- A fast path in `resolveBindingPtrOfNodeInternal` for calls without
+  generic bindings or a container overlay made semantic tokens about 1%
+  slower; the prologue branches were already cheap.
