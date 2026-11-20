@@ -3962,3 +3962,16 @@ neutral on full-document hints (minima 87196/81535/79961 us before and
 81561/80964/79960 us after across three interleaved pairs, medians
 mixed), so it was reverted. Completion keeps const value evaluation
 enabled: disabling it failed four generic/comptime reduction tests.
+
+## Cache keys no longer alias flags and generations
+
+The ranged/full cache keys packed the analysis generation into the same
+low 32 bits as the encoding, partial/overlapping, and hover-kind flags
+(for example `encoding << 8 | hover_kind << 9 | generation` and
+`encoding << 8 | limited << 16 | overlapping << 17 | generation`).
+Generation bits could therefore set a flag bit, and utf-32 could alias
+plaintext hover kind. A single client session uses one encoding and one
+hover kind, so the collision was unreachable in practice, but the keys
+now keep every flag in the low 32 bits and start the generation at bit
+32. All five affected keys (full and range semantic tokens, document
+symbols, inlay hints, folding ranges) use the same layout.

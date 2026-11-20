@@ -1425,10 +1425,12 @@ fn semanticTokensFullHandler(server: *Server, arena: std.mem.Allocator, request:
         .source_ptr = @intFromPtr(source.ptr),
         .source_len = source.len,
         .source_hash = handle.getSourceHash(),
-        .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
+        // Flags live in the low 32 bits; the generation starts at bit 32 so
+        // its bits cannot alias a flag.
+        .extra = (@as(u64, store.getAnalysisGeneration()) << 32) |
+            (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
             (@as(u64, @intFromBool(limited)) << 16) |
-            (@as(u64, @intFromBool(overlapping)) << 17) |
-            store.getAnalysisGeneration(),
+            (@as(u64, @intFromBool(overlapping)) << 17),
     };
     if (store.getCachedSemanticTokens(cache_key)) |cached| return .{ .data = cached };
 
@@ -1482,10 +1484,10 @@ fn semanticTokensRangeHandler(server: *Server, arena: std.mem.Allocator, request
             .source_ptr = @intFromPtr(source.ptr),
             .source_len = source.len,
             .source_hash = handle.getSourceHash(),
-            .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
+            .extra = (@as(u64, store.getAnalysisGeneration()) << 32) |
+                (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
                 (@as(u64, @intFromBool(limited)) << 16) |
-                (@as(u64, @intFromBool(overlapping)) << 17) |
-                store.getAnalysisGeneration(),
+                (@as(u64, @intFromBool(overlapping)) << 17),
         },
         .range = request.range,
     };
@@ -1636,7 +1638,8 @@ fn documentSymbolsHandler(server: *Server, arena: std.mem.Allocator, request: ty
         .source_ptr = @intFromPtr(source.ptr),
         .source_len = source.len,
         .source_hash = handle.getSourceHash(),
-        .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) | store.getAnalysisGeneration(),
+        .extra = (@as(u64, store.getAnalysisGeneration()) << 32) |
+            (@as(u64, @intFromEnum(server.offset_encoding)) << 8),
     };
     if (store.getCachedDocumentSymbols(cache_key)) |cached| return .{ .document_symbols = cached };
     var analyser = server.initAnalyser(arena, handle);
@@ -1721,9 +1724,9 @@ fn inlayHintHandler(server: *Server, arena: std.mem.Allocator, request: types.In
             .source_ptr = @intFromPtr(source.ptr),
             .source_len = source.len,
             .source_hash = handle.getSourceHash(),
-            .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
-                (@as(u64, @intFromEnum(hover_kind)) << 9) |
-                store.getAnalysisGeneration(),
+            .extra = (@as(u64, store.getAnalysisGeneration()) << 32) |
+                (@as(u64, @intFromEnum(server.offset_encoding)) << 8) |
+                (@as(u64, @intFromEnum(hover_kind)) << 16),
         },
         .range = request.range,
     };
@@ -1807,7 +1810,8 @@ fn foldingRangeHandler(server: *Server, arena: std.mem.Allocator, request: types
         .source_ptr = @intFromPtr(source.ptr),
         .source_len = source.len,
         .source_hash = handle.getSourceHash(),
-        .extra = (@as(u64, @intFromEnum(server.offset_encoding)) << 8) | store.getAnalysisGeneration(),
+        .extra = (@as(u64, store.getAnalysisGeneration()) << 32) |
+            (@as(u64, @intFromEnum(server.offset_encoding)) << 8),
     };
     if (store.getCachedFoldingRanges(cache_key)) |cached| return @constCast(cached);
     const ranges = try folding_range.generateFoldingRanges(arena, &handle.tree, server.offset_encoding);
