@@ -2881,3 +2881,22 @@ interleaved pairs: the doc-comment fixture moved from 1419.0 us to
 the plain fixture from 641.0 us to 594.7 us (about -7%). The serializer
 test now covers 0, 9, 10, 99, 100, and the u32 maximum against the
 generic JSON path. The full suite is green.
+
+## Document symbols and inlay hints get direct serializers
+
+Neither response had a specialized writer, so both went through
+reflection serialization. Serializing 2,521 document symbols cost about
+575 us on top of a 420 us request, and 1,601 inlay hints cost about
+284 us on top of a 700 us request.
+
+Both now write the envelope, positions, ranges, and nested children into
+one buffer and return null (falling back to the generic serializer) when
+a result uses a field they do not emit. Tests compare their output byte
+for byte with the generic path, including nested children, empty child
+lists, details, markup tooltips, and padding flags.
+
+`documentSymbolSerialized`: 1004.9 us to 698.1 us of minimum (about
+-30%, three interleaved pairs, every after-run lower).
+`inlayHintSerialized` over the full 2,402-line range: 1040.6 us to
+897.0 us (about -14%). Analysis-only timings were unchanged on both
+fixtures. The full suite is green.
