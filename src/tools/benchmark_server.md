@@ -3170,3 +3170,13 @@ Post-edit `semanticTokens/full` on the doc-comment fixture: about -2.7%
 across six interleaved pairs (five favoring the change; host load made
 the absolute minima swing between 990 and 1370 us), the plain fixture
 about -1.6%, inlay hints unchanged. The full suite is green.
+
+## One scope field slice per iterator step
+
+`EnclosingScopeIterator.next` asked the document scope for the child
+list and then for the locations, and each accessor recomputed the
+`MultiArrayList` field pointers. One slice now serves both.
+
+Post-edit `semanticTokens/full` on the doc-comment fixture: 972.6 us to
+965.5 us of minimum across four interleaved pairs (every after-run
+lower); the plain fixture was within noise. The full suite is green.
