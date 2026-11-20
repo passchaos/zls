@@ -2979,3 +2979,18 @@ Serialized requests, interleaved pairs: semantic tokens 1431.2 us to
 1222.8 us of minimum (about -15%, three pairs, every after-run lower),
 completion 822.3 us to 762.1 us (about -7%), document symbols about
 -4.8%. The byte-identical serializer tests still pass.
+
+## Edited source text skips the poison pass
+
+Applying content changes copied the whole document through
+`dupeSentinel` (whole-document changes) or `allocSentinel` (single
+partial changes), which fills the new buffer with the safe-mode poison
+pattern before the copies overwrite it. Both paths now raw-allocate the
+sentinel-terminated buffer; every byte is written and the handle already
+releases the source with `rawFree`.
+
+`didChange` timing, CPU-time timer, 501 rounds, interleaved pairs: the
+134 KiB doc-comment fixture moved from 462.8 us to 428.3 us of minimum
+(about -7.5%, three pairs, every after-run lower), the plain file from
+161.8 us to 155.1 us (about -4%), and the 2,402-line file about -2.4%.
+The full suite is green.
