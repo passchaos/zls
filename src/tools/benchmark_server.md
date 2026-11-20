@@ -4039,3 +4039,9 @@ per-message arena (`ZLS_FRESH_ARENA=1`): 1 MB range minima
 3919-4228 us to 4177-4546 us. The large first allocation doubles as
 the request arena's bump region, so shrinking it adds backing
 allocator calls. Reverted.
+
+Pre-sizing the folding range list to `tree.nodes.len / 4` entries
+before the walk made the 1 MB request about 20% slower (minima
+4852/4885/4936 us before and 5816/5838/5935 us after across three
+interleaved pairs), likely from the larger up-front allocation
+displacing the AST and scope from caches. Reverted.
