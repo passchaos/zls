@@ -58,6 +58,9 @@ resolved_specialized_nodes: specialization_cache.Map(?Binding) = .{},
 /// Substituted function types of generic calls, shared between identical
 /// instantiations within one request.
 generic_call_types: std.HashMapUnmanaged(GenericCallKey, GenericCallValue, GenericCallKey.Context, 80) = .empty,
+/// Display strings for container types, shared between the declarations that
+/// reference the same instantiation.
+container_display_strings: std.HashMapUnmanaged(ContainerDisplayKey, []const u8, ContainerDisplayKey.Context, 80) = .empty,
 
 generated_container_types: specialization_cache.Map(Type) = .{},
 /// Nominal identity depends on constructor position and concrete operands.
@@ -428,6 +431,7 @@ pub fn deinit(self: *Analyser) void {
     }
     self.resolved_specialized_nodes.deinit(self.gpa);
     self.generic_call_types.deinit(self.gpa);
+    self.container_display_strings.deinit(self.gpa);
     self.generated_container_types.deinit(self.gpa);
     self.generated_container_identities.deinit(self.gpa);
     self.comptime_type_call_results.deinit(self.gpa);
@@ -22448,6 +22452,124 @@ pub const Type = struct {
         truncate_container_decls: bool,
     };
 
+    /// Writes the display form of a container type. Generated containers are
+    /// reconstructed as their originating type-function call, which walks the
+    /// callee's parameters and formats every bound argument.
+    fn writeContainerDisplay(
+        analyser: *Analyser,
+        writer: *std.Io.Writer,
+        info: Data.Container,
+        options: FormatOptions,
+    ) error{ OutOfMemory, WriteFailed }!void {
+        const referenced = options.referenced;
+        const scope_handle = info.scope_handle;
+        const handle = scope_handle.handle;
+        const tree = &handle.tree;
+
+        const node = scope_handle.toNode();
+
+        switch (handle.tree.nodeTag(node)) {
+            .root => {
+                const path = handle.uri.toFsPath(analyser.arena) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    error.UnsupportedScheme => handle.uri.raw,
+                };
+                const str = std.Io.Dir.path.stem(path);
+                try writer.writeAll(str);
+                if (referenced) |r| try r.put(analyser.arena, .of(str, handle, tree.firstToken(node)), {});
+            },
+
+            .container_decl,
+            .container_decl_arg,
+            .container_decl_arg_trailing,
+            .container_decl_trailing,
+            .container_decl_two,
+            .container_decl_two_trailing,
+            .tagged_union,
+            .tagged_union_trailing,
+            .tagged_union_two,
+            .tagged_union_two_trailing,
+            .tagged_union_enum_tag,
+            .tagged_union_enum_tag_trailing,
+            => {
+                // This is a hacky nightmare but it works :P
+                const token = tree.firstToken(node);
+                // `Foo = struct`
+                if (token >= 2 and tree.tokenTag(token - 2) == .identifier and tree.tokenTag(token - 1) == .equal) {
+                    var str_token = token - 2;
+                    // `Foo: type = struct`
+                    if (token >= 4 and tree.tokenTag(token - 4) == .identifier and tree.tokenTag(token - 3) == .colon) {
+                        str_token = token - 4;
+                    }
+                    const str = tree.tokenSlice(str_token);
+                    try writer.writeAll(str);
+                    if (referenced) |r| try r.put(analyser.arena, .of(str, handle, str_token), {});
+                    return;
+                }
+                if (token >= 1 and tree.tokenTag(token - 1) == .keyword_return) blk: {
+                    const doc_scope = try handle.getDocumentScope();
+                    const function_scope = innermostScopeAtIndexWithTag(doc_scope, tree.tokenStart(token - 1), .initOne(.function)).unwrap() orelse break :blk;
+                    const function_node = doc_scope.getScopeAstNode(function_scope).?;
+                    var buf: [1]Ast.Node.Index = undefined;
+                    const func = tree.fullFnProto(&buf, function_node).?;
+                    const func_name_token = func.name_token orelse break :blk;
+                    const func_name = offsets.tokenToSlice(tree, func_name_token);
+                    try writer.writeAll(func_name);
+                    if (referenced) |r| try r.put(analyser.arena, .of(func_name, handle, func_name_token), {});
+                    var first = true;
+                    try writer.writeByte('(');
+                    var it: ast.FnParamIterator = .init(&func, tree);
+                    while (it.next()) |param| {
+                        const param_name_token = param.name_token orelse continue;
+                        const token_handle: TokenWithHandle = .{ .token = param_name_token, .handle = handle };
+                        if (info.bound_params.get(token_handle) orelse info.display_bound_params.get(token_handle)) |param_ty| {
+                            if (!param_ty.is_type_val and !param_ty.hasKnownValue(analyser)) continue;
+                            if (param_ty.ipIndex()) |index| {
+                                if (analyser.ip.isNull(index)) continue;
+                            }
+                            if (!first) try writer.writeByte(',');
+                            try param_ty.rawStringify(writer, analyser, .{
+                                .referenced = referenced,
+                                .truncate_container_decls = options.truncate_container_decls,
+                            });
+                        } else if (info.display_params.get(token_handle)) |node_handle| {
+                            if (!first) try writer.writeByte(',');
+                            try writer.writeAll(offsets.nodeToSlice(&node_handle.handle.tree, node_handle.node));
+                        } else continue;
+                        first = false;
+                    }
+                    try writer.writeByte(')');
+                    return;
+                }
+
+                if (!options.truncate_container_decls) {
+                    try writer.writeAll(offsets.nodeToSlice(tree, node));
+                    return;
+                }
+
+                var container_decl_buffer: [2]Ast.Node.Index = undefined;
+                const container_decl = tree.fullContainerDecl(&container_decl_buffer, node).?;
+
+                const start_token = container_decl.layout_token orelse container_decl.ast.main_token;
+                const end_token = if (container_decl.ast.arg.unwrap()) |arg|
+                    @min(ast.lastToken(tree, arg) + 1, tree.tokens.len)
+                else if (container_decl.ast.enum_token) |enum_token|
+                    @min(enum_token + 1, tree.tokens.len)
+                else
+                    container_decl.ast.main_token;
+
+                try writer.writeAll(offsets.tokensToSlice(tree, start_token, end_token));
+                if (container_decl.ast.members.len == 0) {
+                    try writer.writeAll(" {}");
+                } else {
+                    try writer.writeAll(" {...}");
+                }
+            },
+
+            else => unreachable,
+        }
+    }
+
     fn rawStringify(
         ty: Type,
         writer: *std.Io.Writer,
@@ -22602,112 +22724,28 @@ pub const Type = struct {
                 else => try value.ty.rawStringify(writer, analyser, options),
             },
             .container => |info| {
-                const scope_handle = info.scope_handle;
-                const handle = scope_handle.handle;
-                const tree = &handle.tree;
-
-                const node = scope_handle.toNode();
-
-                switch (handle.tree.nodeTag(node)) {
-                    .root => {
-                        const path = handle.uri.toFsPath(analyser.arena) catch |err| switch (err) {
-                            error.OutOfMemory => return error.OutOfMemory,
-                            error.UnsupportedScheme => handle.uri.raw,
-                        };
-                        const str = std.Io.Dir.path.stem(path);
-                        try writer.writeAll(str);
-                        if (referenced) |r| try r.put(analyser.arena, .of(str, handle, tree.firstToken(node)), {});
-                    },
-
-                    .container_decl,
-                    .container_decl_arg,
-                    .container_decl_arg_trailing,
-                    .container_decl_trailing,
-                    .container_decl_two,
-                    .container_decl_two_trailing,
-                    .tagged_union,
-                    .tagged_union_trailing,
-                    .tagged_union_two,
-                    .tagged_union_two_trailing,
-                    .tagged_union_enum_tag,
-                    .tagged_union_enum_tag_trailing,
-                    => {
-                        // This is a hacky nightmare but it works :P
-                        const token = tree.firstToken(node);
-                        // `Foo = struct`
-                        if (token >= 2 and tree.tokenTag(token - 2) == .identifier and tree.tokenTag(token - 1) == .equal) {
-                            var str_token = token - 2;
-                            // `Foo: type = struct`
-                            if (token >= 4 and tree.tokenTag(token - 4) == .identifier and tree.tokenTag(token - 3) == .colon) {
-                                str_token = token - 4;
-                            }
-                            const str = tree.tokenSlice(str_token);
-                            try writer.writeAll(str);
-                            if (referenced) |r| try r.put(analyser.arena, .of(str, handle, str_token), {});
-                            return;
-                        }
-                        if (token >= 1 and tree.tokenTag(token - 1) == .keyword_return) blk: {
-                            const doc_scope = try handle.getDocumentScope();
-                            const function_scope = innermostScopeAtIndexWithTag(doc_scope, tree.tokenStart(token - 1), .initOne(.function)).unwrap() orelse break :blk;
-                            const function_node = doc_scope.getScopeAstNode(function_scope).?;
-                            var buf: [1]Ast.Node.Index = undefined;
-                            const func = tree.fullFnProto(&buf, function_node).?;
-                            const func_name_token = func.name_token orelse break :blk;
-                            const func_name = offsets.tokenToSlice(tree, func_name_token);
-                            try writer.writeAll(func_name);
-                            if (referenced) |r| try r.put(analyser.arena, .of(func_name, handle, func_name_token), {});
-                            var first = true;
-                            try writer.writeByte('(');
-                            var it: ast.FnParamIterator = .init(&func, tree);
-                            while (it.next()) |param| {
-                                const param_name_token = param.name_token orelse continue;
-                                const token_handle: TokenWithHandle = .{ .token = param_name_token, .handle = handle };
-                                if (info.bound_params.get(token_handle) orelse info.display_bound_params.get(token_handle)) |param_ty| {
-                                    if (!param_ty.is_type_val and !param_ty.hasKnownValue(analyser)) continue;
-                                    if (param_ty.ipIndex()) |index| {
-                                        if (analyser.ip.isNull(index)) continue;
-                                    }
-                                    if (!first) try writer.writeByte(',');
-                                    try param_ty.rawStringify(writer, analyser, .{
-                                        .referenced = referenced,
-                                        .truncate_container_decls = options.truncate_container_decls,
-                                    });
-                                } else if (info.display_params.get(token_handle)) |node_handle| {
-                                    if (!first) try writer.writeByte(',');
-                                    try writer.writeAll(offsets.nodeToSlice(&node_handle.handle.tree, node_handle.node));
-                                } else continue;
-                                first = false;
-                            }
-                            try writer.writeByte(')');
-                            return;
-                        }
-
-                        if (!options.truncate_container_decls) {
-                            try writer.writeAll(offsets.nodeToSlice(tree, node));
-                            return;
-                        }
-
-                        var container_decl_buffer: [2]Ast.Node.Index = undefined;
-                        const container_decl = tree.fullContainerDecl(&container_decl_buffer, node).?;
-
-                        const start_token = container_decl.layout_token orelse container_decl.ast.main_token;
-                        const end_token = if (container_decl.ast.arg.unwrap()) |arg|
-                            @min(ast.lastToken(tree, arg) + 1, tree.tokens.len)
-                        else if (container_decl.ast.enum_token) |enum_token|
-                            @min(enum_token + 1, tree.tokens.len)
-                        else
-                            container_decl.ast.main_token;
-
-                        try writer.writeAll(offsets.tokensToSlice(tree, start_token, end_token));
-                        if (container_decl.ast.members.len == 0) {
-                            try writer.writeAll(" {}");
-                        } else {
-                            try writer.writeAll(" {...}");
-                        }
-                    },
-
-                    else => unreachable,
+                if (referenced == null and
+                    info.display_params.count() == 0 and
+                    info.display_bound_params.count() == 0)
+                {
+                    const key: ContainerDisplayKey = .{
+                        .scope_handle = info.scope_handle,
+                        .bindings = info.bound_params,
+                        .truncate = options.truncate_container_decls,
+                    };
+                    if (analyser.container_display_strings.get(key)) |cached| {
+                        try writer.writeAll(cached);
+                        return;
+                    }
+                    var allocating: std.Io.Writer.Allocating = .init(analyser.arena);
+                    defer allocating.deinit();
+                    try writeContainerDisplay(analyser, &allocating.writer, info, options);
+                    const display = try allocating.toOwnedSlice();
+                    try analyser.container_display_strings.put(analyser.gpa, key, display);
+                    try writer.writeAll(display);
+                    return;
                 }
+                try writeContainerDisplay(analyser, writer, info, options);
             },
             .function => |info| {
                 try analyser.rawStringifyFunction(writer, .{
@@ -22943,6 +22981,35 @@ fn instanceStdBuiltinTypeUncached(analyser: *Analyser, type_name: []const u8) Er
     }
     return try result_ty.instanceTypeVal(analyser);
 }
+
+/// Key for a container's display string. The scope identifies the container
+/// declaration and the bindings identify the instantiation it presents.
+const ContainerDisplayKey = struct {
+    scope_handle: ScopeWithHandle,
+    bindings: TokenToTypeMap,
+    truncate: bool,
+
+    const Context = struct {
+        pub fn hash(_: Context, key: ContainerDisplayKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            key.scope_handle.hashWithHasher(&hasher);
+            hasher.update(&.{@intFromBool(key.truncate)});
+            specialization_cache.hashTypeBindings(&hasher, key.bindings);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: ContainerDisplayKey, b: ContainerDisplayKey) bool {
+            if (!a.scope_handle.eql(b.scope_handle)) return false;
+            if (a.truncate != b.truncate) return false;
+            if (a.bindings.count() != b.bindings.count()) return false;
+            for (a.bindings.keys(), a.bindings.values()) |token_handle, ty| {
+                const other = b.bindings.get(token_handle) orelse return false;
+                if (!ty.eql(other)) return false;
+            }
+            return true;
+        }
+    };
+};
 
 /// Cached specialization of one generic call. `substituted` applies the key's
 /// bindings to the callable; `evaluated` additionally carries the type-function

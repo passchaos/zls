@@ -1660,3 +1660,25 @@ rounds per run: minima 1504.4/1498.9/1507.0/1501.4 us before and
 about 4% faster). Plain, doc-comment-heavy, and shared-instantiation
 completion, hover, references, inlay hints, and fresh-edit semantic
 tokens stayed within noise, and the full suite is green.
+
+## Container display strings are shared
+
+Completion label details and hover render container types. A generated
+container is reconstructed as its originating type-function call, which
+walks the callee's parameters and formats every bound argument. A file
+whose functions all reference the same instantiation repeated that
+reconstruction per declaration: about 12% of a global completion request
+went into formatting the same `AutoHashMapUnmanaged(...)` display.
+
+Container display strings are now cached per request, keyed by the
+container's scope, its bindings, and the truncation mode. Containers with
+display-only parameter maps and formatting that collects referenced types
+(semantic highlighting) keep the direct path.
+
+The shared-instantiation file, ABBA interleaved, 31 rounds per run:
+minima 1057.3/1066.6/1050.9/1055.1 us before and 1030.4/1014.1/1017.4/
+1019.8 us after (averages 1057.5 us and 1020.4 us, about 3.5% faster).
+The 200-instantiation file moved from 1414.2/1445.4 us to 1377.0/
+1376.4 us (about 3.7%). Plain and doc-comment-heavy completion, hover,
+references, inlay hints, and fresh-edit semantic tokens stayed within
+noise, and the full suite is green.
