@@ -3231,3 +3231,12 @@ applying the same leading-space stripping rule.
 Post-edit completion on the doc-comment fixture: 615.4 us to 588.9 us of
 minimum across four interleaved pairs (about -4%, every after-run
 lower); hover was unchanged. The full suite is green.
+
+## Caching multi-line doc comment slices did not measure
+
+The fill pass rescanned each doc comment line after the sizing pass.
+Caching the first eight line slices and deriving the remaining token
+indexes was measured on post-edit completion: four interleaved pairs
+gave 581.9 us before and 585.9 us after on the minima (medians -1.9%),
+two pairs favoring each side. Below the noise floor, reverted; the
+single-line fast path already captures the common case.
