@@ -1427,3 +1427,24 @@ minima 832.8/863.3/833.3/856.0/867.7/859.3 us before and
 (310-342 us) and post-edit document symbols (about 242 us) stayed within
 run-to-run variation. The full suite stays at 1371/1372 with the remaining
 signature-help comptime case.
+
+## Scaling audit
+
+A 9,002-line file (1,800 generated declarations, about 9.3x the benchmark
+file) was measured with the `fresh` mode to look for superlinear paths.
+Warm global completion and post-edit requests scale roughly with input:
+
+| Request | 966 lines | 9,002 lines | Ratio |
+| --- | ---: | ---: | ---: |
+| Completion (warm) | 330 us | 2,895 us | 8.8x |
+| Semantic tokens (post-edit) | 842 us | 9,039 us | 10.7x |
+| Inlay hints (post-edit) | 205 us | 1,776 us | 8.7x |
+| Document symbols (post-edit) | 228 us | 2,758 us | 12.1x |
+| Folding ranges (post-edit) | 84 us | 1,018 us | 12.1x |
+
+Sampling the large-file folding request shows the cost is the two linear
+passes over tokens and nodes, not a quadratic scan, and the post-edit loop
+is dominated by reparsing (about 0.9 ms per edit on the large file), which
+happens in the untimed `didChange` handler. Skipping the doc-comment token
+scan when a file has no doc comments was tried and stayed within noise, so
+the scan remains.
