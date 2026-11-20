@@ -453,7 +453,10 @@ pub const Handle = struct {
 
     pub const LineIndex = struct {
         mutex: std.Io.Mutex = .init,
+        /// Line starts for `tree.source`. The allocation may be larger than
+        /// the slice so edits can patch it without reallocating.
         value: ?[]const usize = null,
+        capacity: usize = 0,
 
         /// **Thread safe** builds the index once and shares it.
         pub fn get(index: *LineIndex, handle: *Handle) error{OutOfMemory}![]const usize {
@@ -463,14 +466,93 @@ pub const Handle = struct {
             if (index.value) |value| return value;
             const value = try offsets.lineStarts(store.allocator, handle.tree.source);
             index.value = value;
+            index.capacity = value.len;
             return value;
         }
 
         fn deinit(index: *LineIndex, allocator: std.mem.Allocator) void {
-            if (index.value) |value| allocator.free(value);
+            if (index.value) |value| allocator.free(value.ptr[0..index.capacity]);
             index.value = null;
+            index.capacity = 0;
         }
     };
+
+    /// Patches a built line index for an edit whose unchanged prefix ends at
+    /// `prefix` and whose old changed region ends at `old_end`.
+    fn patchLineStarts(
+        allocator: std.mem.Allocator,
+        index: *LineIndex,
+        prefix: usize,
+        old_end: usize,
+        delta: i64,
+        new_source: []const u8,
+    ) error{OutOfMemory}!void {
+        const old = index.value orelse return;
+        var low: usize = 0;
+        var high: usize = old.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            if (old[middle] <= prefix) low = middle + 1 else high = middle;
+        }
+        const keep = low; // starts at or before the change
+        low = 0;
+        high = old.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            if (old[middle] <= old_end) low = middle + 1 else high = middle;
+        }
+        const after = low; // starts after the old change end
+        const new_end = @as(usize, @intCast(@as(i64, @intCast(old_end)) + delta));
+        var added: usize = 0;
+        for (new_source[prefix..new_end]) |byte| added += @intFromBool(byte == '\n');
+        const new_len = keep + added + (old.len - after);
+        const suffix_len = old.len - after;
+        const suffix_start = keep + added;
+
+        if (new_len > index.capacity) {
+            const capacity = @max(new_len, index.capacity + index.capacity / 2 + 16);
+            const patched = try allocator.alloc(usize, capacity);
+            @memcpy(patched[0..keep], old[0..keep]);
+            var write = keep;
+            for (new_source[prefix..new_end], 0..) |byte, offset| {
+                if (byte == '\n') {
+                    patched[write] = prefix + offset + 1;
+                    write += 1;
+                }
+            }
+            for (old[after..], 0..) |start, offset| {
+                patched[suffix_start + offset] = @intCast(@as(i64, @intCast(start)) + delta);
+            }
+            allocator.free(old.ptr[0..index.capacity]);
+            index.value = patched[0..new_len];
+            index.capacity = capacity;
+            return;
+        }
+
+        // The patch fits the existing allocation; move the suffix first so the
+        // scanned starts can be written without clobbering pending source
+        // entries, then fill the gap.
+        const patched = @constCast(old.ptr[0..index.capacity]);
+        if (suffix_start > after) {
+            var remaining = suffix_len;
+            while (remaining > 0) {
+                remaining -= 1;
+                patched[suffix_start + remaining] = @intCast(@as(i64, @intCast(old[after + remaining])) + delta);
+            }
+        } else {
+            for (0..suffix_len) |offset| {
+                patched[suffix_start + offset] = @intCast(@as(i64, @intCast(old[after + offset])) + delta);
+            }
+        }
+        var write = keep;
+        for (new_source[prefix..new_end], 0..) |byte, offset| {
+            if (byte == '\n') {
+                patched[write] = prefix + offset + 1;
+                write += 1;
+            }
+        }
+        index.value = patched[0..new_len];
+    }
 
     pub const SourceHash = struct {
         mutex: std.Io.Mutex = .init,
@@ -774,9 +856,23 @@ pub const Handle = struct {
         defer tracy_zone.end();
 
         const mode: Ast.Mode = if (std.mem.eql(u8, std.Io.Dir.path.extension(handle.uri.raw), ".zon")) .zon else .zig;
+        // The unchanged prefix/suffix bounds are shared by every reuse path.
+        var prefix: usize = 0;
+        var old_end: usize = 0;
+        var delta: i64 = 0;
+        if (handle.impl.has_tree_and_source) {
+            const old_source = handle.tree.source;
+            const old_len = old_source.len;
+            const new_len = text.len;
+            const max_prefix = @min(old_len, new_len);
+            prefix = commonPrefixLen(old_source, text, max_prefix);
+            const suffix = commonSuffixLen(old_source, text, max_prefix - prefix);
+            old_end = old_len - suffix;
+            delta = @as(i64, @intCast(new_len)) - @as(i64, @intCast(old_len));
+        }
         // Appending only trivia leaves the AST, token stream, imports, and
         // scope locations unchanged; reuse them instead of reparsing.
-        if (try handle.refreshTriviaOnly(old_handle, text, allocator)) return;
+        if (try handle.refreshTriviaOnly(old_handle, text, prefix, old_end, delta, allocator)) return;
         var new_analysis_arena: AnalysisArena = blk: {
             if (arena_backing_allocator == null) {
                 // Small documents do not use an arena; release a retained one.
@@ -795,7 +891,7 @@ pub const Handle = struct {
         const tree_allocator = new_analysis_arena.allocator(allocator);
         var new_tree = blk: {
             if (handle.impl.has_tree_and_source) {
-                if (try incrementalTokens(tree_allocator, &handle.tree, text)) |tokens| {
+                if (try incrementalTokens(tree_allocator, &handle.tree, text, prefix, old_end, delta)) |tokens| {
                     break :blk try parseTreeFromTokens(tree_allocator, text, mode, !new_analysis_arena.isActive(), tokens);
                 }
             }
@@ -830,7 +926,16 @@ pub const Handle = struct {
             &new_file_imports,
             &new_cimports,
         );
-        errdefer file_imports.deinit(allocator);
+        errdefer {
+            for (file_imports) |uri| uri.deinit(allocator);
+            allocator.free(file_imports);
+        }
+
+        // Patch the line index in place before any state is mutated: after the
+        // swap the old index no longer describes `handle.tree.source`.
+        if (handle.impl.has_tree_and_source) {
+            try patchLineStarts(allocator, &handle.line_index, prefix, old_end, delta, text);
+        }
 
         errdefer comptime unreachable;
 
@@ -856,8 +961,6 @@ pub const Handle = struct {
         old_handle.document_scope = handle.document_scope;
         handle.document_scope = .unset;
         handle.document_scope_cached.store(null, .monotonic);
-        old_handle.line_index = handle.line_index;
-        handle.line_index = .{};
         handle.source_hash.value = null;
         old_handle.trigram_store = handle.trigram_store;
         handle.trigram_store = .unset;
@@ -867,21 +970,22 @@ pub const Handle = struct {
     /// non-doc comment) by reusing the parsed tree and the built document
     /// scope. Returns false when the source changed structurally and the
     /// caller must parse it.
-    fn refreshTriviaOnly(handle: *Handle, old_handle: *Handle, text: [:0]const u8, allocator: std.mem.Allocator) error{OutOfMemory}!bool {
+    fn refreshTriviaOnly(
+        handle: *Handle,
+        old_handle: *Handle,
+        text: [:0]const u8,
+        prefix: usize,
+        old_end: usize,
+        delta: i64,
+        allocator: std.mem.Allocator,
+    ) error{OutOfMemory}!bool {
         if (!handle.impl.has_tree_and_source) return false;
         const old_tree = &handle.tree;
         const old_source = old_tree.source;
         if (old_tree.errors.len != 0) return false;
         if (old_tree.tokens.len == 0) return false;
 
-        const old_len = old_source.len;
         const new_len = text.len;
-        const max_prefix = @min(old_len, new_len);
-        const prefix = commonPrefixLen(old_source, text, max_prefix);
-        const suffix = commonSuffixLen(old_source, text, max_prefix - prefix);
-        const old_end = old_len - suffix;
-
-        const delta: i64 = @as(i64, @intCast(new_len)) - @as(i64, @intCast(old_len));
         var shift_from: usize = undefined;
         var recollect_imports = false;
         var rebuild_lookup = false;
@@ -927,7 +1031,15 @@ pub const Handle = struct {
             import_tree.source = text;
             try collectImports(allocator, handle.uri, &import_tree, &file_imports_list, &new_cimports);
             new_imports = try finalizeImports(allocator, &file_imports_list, &new_cimports);
+            errdefer if (new_imports) |imports| {
+                for (imports) |uri| uri.deinit(allocator);
+                allocator.free(imports);
+                for (new_cimports.items(.source)) |source| allocator.free(source);
+                new_cimports.deinit(allocator);
+            };
         }
+
+        try patchLineStarts(allocator, &handle.line_index, prefix, old_end, delta, text);
 
         var new_tree = old_tree.*;
         new_tree.source = text;
@@ -960,8 +1072,6 @@ pub const Handle = struct {
         }
         old_handle.document_scope = .unset;
         old_handle.document_scope_cached.store(null, .monotonic);
-        old_handle.line_index = handle.line_index;
-        handle.line_index = .{};
         old_handle.trigram_store = handle.trigram_store;
         handle.trigram_store = .unset;
 
@@ -1260,16 +1370,11 @@ pub const Handle = struct {
         allocator: std.mem.Allocator,
         old_tree: *const Ast,
         text: [:0]const u8,
+        prefix: usize,
+        old_end: usize,
+        delta: i64,
     ) error{OutOfMemory}!?Ast.TokenList.Slice {
         if (old_tree.tokens.len == 0) return null;
-        const old_source = old_tree.source;
-        const old_len = old_source.len;
-        const new_len = text.len;
-        const max_prefix = @min(old_len, new_len);
-        const prefix = commonPrefixLen(old_source, text, max_prefix);
-        const suffix = commonSuffixLen(old_source, text, max_prefix - prefix);
-        const old_end = old_len - suffix;
-        const delta: i64 = @as(i64, @intCast(new_len)) - @as(i64, @intCast(old_len));
         const eof_index = old_tree.tokens.len - 1;
 
         // Last non-EOF token that ends at or before the change.
@@ -3754,6 +3859,122 @@ test "trivia-only refresh reuses the tree and document scope" {
         old_handle.deinit(allocator);
         old_live = false;
     }
+}
+
+test "patchLineStarts matches a rebuilt line index" {
+    const allocator = std.testing.allocator;
+
+    const Check = struct {
+        fn patchCheck(alloc: std.mem.Allocator, old: []const u8, new: []const u8) !void {
+            const max_prefix = @min(old.len, new.len);
+            const prefix = Handle.commonPrefixLen(old, new, max_prefix);
+            const suffix = Handle.commonSuffixLen(old, new, max_prefix - prefix);
+            const old_end = old.len - suffix;
+            const delta: i64 = @as(i64, @intCast(new.len)) - @as(i64, @intCast(old.len));
+
+            var index: Handle.LineIndex = .{ .value = try offsets.lineStarts(alloc, old) };
+            index.capacity = index.value.?.len;
+            defer index.deinit(alloc);
+            try Handle.patchLineStarts(alloc, &index, prefix, old_end, delta, new);
+
+            const expected = try offsets.lineStarts(alloc, new);
+            defer alloc.free(expected);
+            try std.testing.expectEqualSlices(usize, expected, index.value.?);
+        }
+    };
+
+    const cases = [_][2][]const u8{
+        .{ "a\nb\nc", "a\nb\nc\nd" },
+        .{ "a\nb\nc", "a\nb\nc\n" },
+        .{ "a\nb\nc\n", "a\nb\nc" },
+        .{ "a\nb\nc", "a\nxb\nc" },
+        .{ "a\nb\nc", "a\n\nb\nc" },
+        .{ "a\nb\nc", "a\nbc" },
+        .{ "a\nb\nc", "ab\nc" },
+        .{ "a\nb", "a\nx\ny\nb" },
+        .{ "a\nx\ny\nb", "a\nb" },
+        .{ "", "a\n" },
+        .{ "a\n", "" },
+        .{ "\n\n\n", "\n" },
+        .{ "abc", "abc" },
+        .{ "one\ntwo\nthree\n", "one\ntwo\nTHREE\n" },
+        .{ "one\ntwo\nthree\n", "one\nthree\n" },
+    };
+    for (cases) |case| try Check.patchCheck(allocator, case[0], case[1]);
+
+    // Repeated edits keep patching the same allocation, alternating between
+    // growing past the spare capacity and shrinking back into it.
+    const sequence = [_][]const u8{ "a\nb\nc\nd", "a\nb\nc", "a\nb\nc\nd", "a\nb\nc\nd\ne", "a\nb\nc\nd" };
+    var current: []const u8 = "a\nb\nc";
+    var index: Handle.LineIndex = .{ .value = try offsets.lineStarts(allocator, current) };
+    index.capacity = index.value.?.len;
+    defer index.deinit(allocator);
+    for (sequence) |edited| {
+        const max_prefix = @min(current.len, edited.len);
+        const prefix = Handle.commonPrefixLen(current, edited, max_prefix);
+        const suffix = Handle.commonSuffixLen(current, edited, max_prefix - prefix);
+        const delta: i64 = @as(i64, @intCast(edited.len)) - @as(i64, @intCast(current.len));
+        try Handle.patchLineStarts(allocator, &index, prefix, current.len - suffix, delta, edited);
+        const expected = try offsets.lineStarts(allocator, edited);
+        defer allocator.free(expected);
+        try std.testing.expectEqualSlices(usize, expected, index.value.?);
+        current = edited;
+    }
+}
+
+test "refresh patches the line index in place" {
+    const allocator = std.testing.allocator;
+    const source = "const dep = @import(\"other.zig\");\n// comment\n/// doc\nconst value = 1;\n";
+
+    const Test = struct {
+        fn run(alloc: std.mem.Allocator) !void {
+            const uri = try Uri.parse(alloc, "file:///project/main.zig");
+            defer uri.deinit(alloc);
+
+            var handle: Handle = .{
+                .uri = uri,
+                .tree = undefined,
+                .file_imports = &.{},
+                .cimports = .empty,
+                .lsp_synced = false,
+                .impl = .{
+                    .store = undefined,
+                    .has_tree_and_source = false,
+                },
+            };
+            defer handle.deinit(alloc);
+
+            var old_handle: Handle = .dead;
+            var old_live = false;
+            defer if (old_live) old_handle.deinit(alloc);
+
+            try Handle.refresh(&handle, &old_handle, try alloc.dupeSentinel(u8, source, 0), alloc, null);
+            old_handle.deinit(alloc);
+            old_handle = .dead;
+            handle.line_index.value = try offsets.lineStarts(alloc, handle.tree.source);
+            handle.line_index.capacity = handle.line_index.value.?.len;
+
+            const edits = [_][]const u8{
+                source ++ "// appended\n",
+                "const dep = @import(\"other.zig\");\n\n// comment\n/// doc\nconst value = 1;\n",
+                "const dep = @import(\"other.zig\");\n// edited comment\n/// doc\nconst value = 1;\n",
+                "const dep = @import(\"other.zig\");\n// comment\n/// doc\nconst value = 2;\n",
+                "const dep = @import(\"other.zig\");\nconst extra = 3;\n// comment\n/// doc\nconst value = 1;\n",
+            };
+            for (edits) |edited| {
+                try Handle.refresh(&handle, &old_handle, try alloc.dupeSentinel(u8, edited, 0), alloc, null);
+                old_live = true;
+                const expected = try offsets.lineStarts(alloc, handle.tree.source);
+                defer alloc.free(expected);
+                try std.testing.expectEqualSlices(usize, expected, handle.line_index.value.?);
+                old_handle.deinit(alloc);
+                old_live = false;
+                old_handle = .dead;
+            }
+        }
+    };
+
+    try Test.run(allocator);
 }
 
 test "identifier reference edits reuse the tree but declaration edits parse" {

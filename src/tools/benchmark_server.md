@@ -3704,3 +3704,42 @@ full tokenizer and 2788/2804/2857 us with incremental tokenization
 failure injection because the standard `ArenaAllocator.reset` may
 preheat its retained node with an allocation and swallow the failure;
 refresh's OOM paths stay covered by the import-metadata test.
+
+## Line indexes survive edits
+
+`didChange` used to move the built line index to the retired handle and
+reset it, so the first request after every edit rebuilt it from the
+source. The index now lives across refreshes: `Handle.refresh` computes
+the unchanged prefix and suffix once (also reused by the trivia and
+incremental-token paths) and `patchLineStarts` rewrites the built array
+in place. Starts at or before the change are kept, the starts inside
+the changed region are recomputed from the new source, and later
+starts are shifted by the length delta. The allocation is kept larger
+than the slice (capacity with 1.5x growth), so edits that change the
+line count reuse the spare capacity instead of reallocating; the common
+in-place case only moves the suffix and fills the gap. A unit test
+compares the patched array with `offsets.lineStarts` for appends,
+removals, insertions at newline boundaries, empty sources, and a
+repeated edit sequence that alternates between growing past the spare
+capacity and shrinking back into it; an integration test checks the
+index after trivia, token-content, and structural refreshes.
+
+Doc-comment fixture, post-edit, CPU-time timer, 501 rounds, three
+interleaved pairs: completion minima 359.2/358.4/357.5 us before and
+351.3/352.0/350.4 us after (about -2%); medians 375-383 us to
+361-376 us.
+
+Large-file completion on `src/analysis.zig` (about 1 MB), post-edit,
+CPU-time timer, 101 rounds, three interleaved pairs: minima
+4867/4958/4859 us before and 4507/4472/4523 us after (about -7 to
+-10%); medians 5471-5606 us to 5097-5316 us.
+
+Timing the edit together with one completion in the same measurement
+(the harness temporarily sent an untimed request after each timed
+`didChange` so the index exists for the next edit) measured the full
+edit-plus-request cycle: on the 1 MB file minima were
+5215/5057/5580 us before and 4893/4641/5026 us after (about -6 to
+-10%); on the doc-comment fixture minima were 384/403/386 us before and
+371/370/383 us after. Without the capacity reuse, the same cycle was
+neutral on the large file because the patch allocated and freed a full
+array per edit.
