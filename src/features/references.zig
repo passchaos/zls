@@ -859,7 +859,7 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
     const handle = server.document_store.getHandle(uri) orelse return null;
     if (handle.tree.mode == .zon) return null;
 
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position(), server.offset_encoding);
+    const source_index = offsets.positionToIndexIndexed(try handle.getLineStarts(), handle.tree.source, request.position(), server.offset_encoding);
     const pos_context = try Analyser.getPositionContext(server.allocator, &handle.tree, source_index, true);
 
     var analyser = server.initAnalyser(arena, handle);

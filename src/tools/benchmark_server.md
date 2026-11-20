@@ -3854,3 +3854,17 @@ CPU-time timer, 501 rounds, three interleaved pairs: minima
 446.3/441.9/444.2 us before and 411.2/413.3/413.5 us after (about -7%).
 Semantic token serialization and the non-serialized request paths were
 unchanged, as expected.
+
+The references handler (also used by document highlight, rename, and
+prepare rename) now converts the cursor with the cached line index as
+well. On `src/analysis.zig` at line 20000, a reference request that
+finds no symbol went from 33.4 us to 0.9 us; a real reference search at
+line 1000 is dominated by the document walk and stayed unchanged.
+
+## Negative result: field accesses in the source-text type cache
+
+Extending the root-scope source-text type cache from calls to field
+accesses (`std.mem.Allocator` and similar) measured neutral on 1 MB
+completion: minima 4600.6/4552.2/4589.8 us before and
+4615.3/4666.4/4577.6 us after across three interleaved pairs, so the
+change was reverted.
