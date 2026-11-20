@@ -3956,3 +3956,9 @@ timer, 21 rounds, three interleaved pairs: minima
 after (about -21%); medians 105251-110684 us to 85468-86772 us. A
 1000-line viewport and the doc-comment fixture stayed within noise
 because they contain few consts with explicit types.
+
+Disabling `collect_doc_comments` for inlay hints as well measured
+neutral on full-document hints (minima 87196/81535/79961 us before and
+81561/80964/79960 us after across three interleaved pairs, medians
+mixed), so it was reverted. Completion keeps const value evaluation
+enabled: disabling it failed four generic/comptime reduction tests.
