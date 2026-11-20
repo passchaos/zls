@@ -3347,3 +3347,21 @@ buffer one by one looked cheaper but was consistently slower in both
 orders (forward +3.5%, reverse +2.4% across eight interleaved pairs);
 the staged copy compiles to a single vector store while the individual
 stores do not. Reverted.
+
+## ReleaseFast exposed an uninitialized cache read
+
+Running the test suite with `-Doptimize=ReleaseFast` (not covered by CI)
+crashed the analysis checks on meta.zig and generics.zig nine runs out
+of ten. Bisecting found the commit that shares type-function evaluation:
+`resolveFunctionTypeFromCallPrefix` copied the `generic_call_types`
+value immediately after `getOrPut`, before checking whether the entry
+existed. A freshly inserted slot holds uninitialized memory until the
+substituted type is written, so the optional `evaluated` tag could read
+as non-null in ReleaseFast and the reuse path returned a garbage
+function type. Debug and ReleaseSafe happen to see a null tag, which is
+why the suites never caught it.
+
+The copy now only happens for existing entries. ReleaseFast analysis
+checks pass eight of eight runs; its suite matches the pre-existing
+baseline (one comptime-layout test fails there independently), and the
+Debug and ReleaseSafe suites are green.
