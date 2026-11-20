@@ -1953,3 +1953,29 @@ document refresh that fresh-edit requests pay once per edit. Further
 significant gains need architectural work: arena-friendly small maps,
 cross-request analysis caches, or incremental parsing.
 
+## Flat innermost-scope search is not possible
+
+Replacing the per-level child-scope binary search in `innermostScopeAtIndex`
+with one binary search over all scopes plus a parent walk requires the
+global scope array to be sorted by start. A debug assertion added to
+`startScope` aborted the analysis suite: `walkWhileNode` appends the
+continue-expression scope before the then scope, whose start is the
+earlier payload token, so scopes are not globally sorted. The experiment
+was reverted.
+
+The existing per-level child-scope binary search in
+`EnclosingScopeIterator.next` makes the same sortedness assumption. While
+loops with a block continue expression (`while (cond) |x| : (blk: { ... })
+{ ... }`) append the continue scope before the then scope and give the
+then scope an earlier start, so that child list is unsorted and the two
+ranges overlap. Lookups inside the continue block can then descend into
+the then scope and miss continue-block locals. This is a pre-existing
+correctness issue worth a separate review; it is not changed here because
+the fix affects scope lookup semantics rather than performance.
+
+Two further micro-optimizations measured within noise under host load
+12-15 and were reverted: memoizing the cimport document check per
+completion request, and reserving inlay hint capacity from the number of
+nodes in range (the range node list is much larger than the hint count, so
+the reservation allocated more than the growth it replaced).
+
