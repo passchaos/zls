@@ -3619,6 +3619,14 @@ remains.
 
 Completion on the same file is dominated by the parse (tokenizer,
 parser, and the AST node fill) and the scope walk (`ast.Iterator`
-initialization and stepping). Further large-file gains need incremental
-parsing or scope rebuilds, or parallel semantic-token generation,
-rather than more per-call micro-optimizations.
+initialization and stepping). `didChange` itself takes about 4.8 ms;
+the tokenizer and parser account for nearly all of it, while the
+zls-side import collection and handle update stay under 0.2 ms. A raw
+exact-size allocation for large `shrinkAndFree` results was measured
+again here and stayed within noise (4784/4752/4775 us before,
+4713/4727/4809 us after), confirming the fill is not the large-file
+cost.
+
+Further large-file gains need incremental parsing or scope rebuilds, or
+parallel semantic-token generation, rather than more per-call
+micro-optimizations.
