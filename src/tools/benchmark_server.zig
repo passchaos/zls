@@ -177,6 +177,19 @@ fn sendBenchmarkRequest(
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
             .textDocument = text_document,
         });
+    } else if (std.mem.eql(u8, method, "completionSerialized")) {
+        const result = try server.sendRequestSync(arena, "textDocument/completion", types.completion.Params{
+            .textDocument = text_document,
+            .position = position,
+        });
+        const message = try zls.response_writer.completionResponseStringify(arena, .{ .number = 1 }, result);
+        _ = message;
+    } else if (std.mem.eql(u8, method, "semanticTokensSerialized")) {
+        const result = try server.sendRequestSync(arena, "textDocument/semanticTokens/full", types.semantic_tokens.Params{
+            .textDocument = text_document,
+        });
+        const message = try zls.response_writer.semanticTokensResponseStringify(arena, .{ .number = 1 }, result);
+        _ = message;
     } else if (std.mem.eql(u8, method, "semanticTokensRange")) {
         _ = try server.sendRequestSync(arena, "textDocument/semanticTokens/range", types.semantic_tokens.Params.Range{
             .textDocument = text_document,

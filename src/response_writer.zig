@@ -67,6 +67,29 @@ const JsonBuffer = struct {
         try buffer.append(text_buffer[index..]);
     }
 
+    /// Writes `value` without the two runtime-length `append` calls that
+    /// dominate the compact semantic-token payload, whose every element is a
+    /// small number.
+    fn tokenNumber(buffer: *JsonBuffer, value: u32) error{OutOfMemory}!void {
+        if (buffer.len + 11 > buffer.bytes.len) try buffer.reserve(11);
+        var text_buffer: [10]u8 = undefined;
+        var count: usize = 0;
+        var remaining = value;
+        while (true) {
+            text_buffer[count] = '0' + @as(u8, @intCast(remaining % 10));
+            count += 1;
+            remaining /= 10;
+            if (remaining == 0) break;
+        }
+        var at = buffer.len;
+        while (count != 0) {
+            count -= 1;
+            buffer.bytes[at] = text_buffer[count];
+            at += 1;
+        }
+        buffer.len = at;
+    }
+
     fn boolean(buffer: *JsonBuffer, value: bool) error{OutOfMemory}!void {
         try buffer.append(if (value) "true" else "false");
     }
@@ -364,7 +387,7 @@ pub fn semanticTokensResponseStringify(
         try buffer.append("\"data\":[");
         for (tokens.data, 0..) |value, index| {
             if (index != 0) try buffer.byte(',');
-            try buffer.number(value);
+            try buffer.tokenNumber(value);
         }
         try buffer.append("]}");
     } else {
@@ -961,7 +984,7 @@ test "workspace edit response json" {
 }
 
 test "semantic tokens response json" {
-    const data = [_]u32{ 0, 0, 4, 1, 0, 1, 5, 7, 6, 0, 1, 12, 3, 15, 0 };
+    const data = [_]u32{ 0, 0, 4, 1, 0, 1, 5, 7, 6, 0, 1, 12, 3, 15, 0, 9, 10, 99, 100, 4294967295 };
     const Response = lsp.TypedJsonRPCResponse(?types.semantic_tokens.Result);
     const result: ?types.semantic_tokens.Result = .{ .resultId = "42", .data = &data };
     const response: Response = .{ .id = .{ .number = 9 }, .result_or_error = .{ .result = result } };
