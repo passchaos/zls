@@ -2644,3 +2644,9 @@ the 2,163-line doc-comment file and 5 us -> 2 us for the 967-line plain
 file. End-to-end the change is below the noise floor of the host, but it
 is a strict reduction of work on every fresh request that builds the
 index (semantic tokens, document symbols, inlay hints).
+
+## A 32-byte vector threshold for advancePosition did not measure
+
+Lowering the vectorized `advancePosition` threshold from 64 to 32 bytes
+(the gap size typical of folding-range mappings) was neutral or slower on
+both folding-range files, so the threshold was left at 64.
