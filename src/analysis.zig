@@ -20687,6 +20687,19 @@ pub const Type = struct {
                 },
                 .function => |a_info| {
                     const b_info = b.function;
+                    // Shared specializations reuse the same resolved type
+                    // value, so equal pointers identify equal signatures
+                    // without walking them again.
+                    if (a_info.name == null and b_info.name == null and
+                        a_info.parameters.ptr == b_info.parameters.ptr and
+                        a_info.parameters.len == b_info.parameters.len and
+                        a_info.return_value == b_info.return_value and
+                        a_info.container_type == b_info.container_type and
+                        a_info.has_varargs == b_info.has_varargs and
+                        a_info.calling_convention == b_info.calling_convention)
+                    {
+                        return true;
+                    }
                     if ((a_info.name == null) != (b_info.name == null)) return false;
                     if (a_info.name != null) {
                         if (a_info.fn_node != b_info.fn_node) return false;

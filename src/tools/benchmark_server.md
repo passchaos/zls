@@ -1836,3 +1836,20 @@ file. Container display strings are already cached, so the remaining
 parameter types are cheap to render and the structural hash cost
 dominated. Reverted.
 
+## Function type equality checks pointers first
+
+`Type.Data.eql` walked every parameter and the return type of function
+types. Shared specializations reuse the same resolved type value, so equal
+signatures share their parameter slice, return-value pointer, and
+container pointer. The comparison now returns early when those pointers
+and the remaining identity fields match, falling back to the structural
+walk otherwise.
+
+200-instantiation file, ABBA interleaved, 51 rounds per run: minima
+1421.9/1595.2/1661.1/1482.3/1411.8/1421.6 us before and
+1464.4/1471.3/1636.8/1504.8/1387.8/1415.9 us after (averages 1499.0 us
+and 1480.2 us). The shared-instantiation file averaged 1130.5 us of
+minima before and 1086.5 us after (medians 1264/1323 us to 1136/1132 us).
+Plain and doc-comment-heavy completion, fresh semantic tokens, and inlay
+hints stayed within noise. The full suite is green.
+
