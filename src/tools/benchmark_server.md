@@ -1941,16 +1941,16 @@ pass, 501 rounds per run, minima of two runs per side (host load about
 
 | workload | before | after | change |
 | --- | --- | --- | --- |
-| global completion, 200 identical instantiations | 2419.4/2459.5 us | 1181.5/1356.0 us | about -51% |
-| global completion, doc-comment-heavy file | 713.3/752.4 us | 468.0/501.8 us | about -34% |
-| global completion, plain file | 343.2/345.2 us | 237.7/240.8 us | about -30% |
-| semantic tokens after edit, doc-comment-heavy file | 1879.0/1879.6 us | 1051.5/1054.1 us | about -44% |
-| semantic tokens after edit, plain file | 799.0/802.2 us | 496.8/501.6 us | about -38% |
-| inlay hints after edit, full 2,402-line range | 1327.9/1331.2 us | 816.7/832.7 us | about -38% |
-| folding ranges after edit, full 2,402-line range | 192.2/194.4 us | 181.5/182.5 us | about -5% |
-| document symbols after edit, plain file | 227.5/228.9 us | 195.8/196.0 us | about -14% |
-| document symbols after edit, doc-comment-heavy file | 518.5/581.4 us | 426.2/483.2 us | about -18% |
-| hover | 18.7/18.8 us | 17.8/17.8 us | small absolute gain |
+| global completion, 200 identical instantiations | 2317.2/2330.9 us | 1056.0/1058.3 us | about -55% |
+| global completion, doc-comment-heavy file | 706.0/709.8 us | 442.7/444.8 us | about -37% |
+| global completion, plain file | 321.4/343.6 us | 224.4/233.0 us | about -31% |
+| semantic tokens after edit, doc-comment-heavy file | 1944.0/1949.2 us | 1057.2/1069.0 us | about -45% |
+| semantic tokens after edit, plain file | 862.8/896.8 us | 580.1/628.5 us | about -34% |
+| inlay hints after edit, full 2,402-line range | 1424.7/1444.8 us | 870.6/884.1 us | about -39% |
+| folding ranges after edit, full 2,402-line range | 209.0/218.2 us | 202.7/210.9 us | about -3% |
+| document symbols after edit, plain file | 242.7/253.0 us | 208.3/217.0 us | about -14% |
+| document symbols after edit, doc-comment-heavy file | 553.2/599.2 us | 489.5/491.0 us | about -15% |
+| hover | 19.3/19.5 us | 18.8/19.1 us | small absolute gain |
 | references | mixed | mixed | within noise |
 
 The shared-instantiation row was retired: at its benchmark position the
