@@ -1853,3 +1853,18 @@ minima before and 1086.5 us after (medians 1264/1323 us to 1136/1132 us).
 Plain and doc-comment-heavy completion, fresh semantic tokens, and inlay
 hints stayed within noise. The full suite is green.
 
+## Copy-on-write call bindings did not pay off
+
+Instrumentation showed `resolveFunctionTypeFromCallPrefix` cloning the
+container's bound parameters 204 times per 200-instantiation request, so
+the meta and value binding maps were switched to copy-on-write: borrow the
+container's map, clone on the first mirrored write, and give the value
+map its own copy only when a value-only binding diverges.
+
+The measured minima were 1212.7/1242.4/1201.0/1204.5 us against
+1205.9/1207.5/1212.8/1213.8 us before — no change. The maps hold four
+entries and allocate from the request arena, so the clones were already
+cheap; the added ownership checks offset any saving. Reverted. The
+remaining `TokenToTypeMap` growth in profiles comes from container
+construction and specialization keys, not from these clones.
+
