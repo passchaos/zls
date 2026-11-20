@@ -55,6 +55,10 @@ resolved_nodes: NodeBindingCache = .{},
 resolved_values: NodeBindingCache = .{},
 resolved_control_flow_values: NodeBindingCache = .{},
 resolved_specialized_nodes: specialization_cache.Map(?Binding) = .{},
+/// Substituted function types of generic calls, shared between identical
+/// instantiations within one request.
+generic_call_types: std.HashMapUnmanaged(GenericCallKey, Type, GenericCallKey.Context, 80) = .empty,
+
 generated_container_types: specialization_cache.Map(Type) = .{},
 /// Nominal identity depends on constructor position and concrete operands.
 generated_container_identities: std.HashMapUnmanaged(GeneratedContainerIdentity, Type, GeneratedContainerIdentity.Context, 80) = .empty,
@@ -423,6 +427,7 @@ pub fn deinit(self: *Analyser) void {
         self.function_type_dependencies.deinit(self.cache_allocator);
     }
     self.resolved_specialized_nodes.deinit(self.gpa);
+    self.generic_call_types.deinit(self.gpa);
     self.generated_container_types.deinit(self.gpa);
     self.generated_container_identities.deinit(self.gpa);
     self.comptime_type_call_results.deinit(self.gpa);
@@ -16369,7 +16374,25 @@ fn resolveFunctionTypeFromCallPrefix(
         }
     }
 
-    var resolved = try analyser.resolveGenericType(func_ty, meta_params);
+    // Identical generic instantiations repeat in generated and real code
+    // (the same `std` container with the same arguments), so share the
+    // substituted function type between them.
+    const generic_key: ?GenericCallKey = if (meta_params.count() != 0)
+        .{
+            .node = .{ .node = func_info.fn_node, .uri = func_info.handle.uri },
+            .container_type = func_info.container_type.*,
+            .func_ty = func_ty,
+            .bindings = meta_params,
+        }
+    else
+        null;
+    var resolved = if (generic_key) |key| cached: {
+        const gop = try analyser.generic_call_types.getOrPut(analyser.gpa, key);
+        if (gop.found_existing) break :cached gop.value_ptr.*;
+        const computed = try analyser.resolveGenericType(func_ty, meta_params);
+        gop.value_ptr.* = computed;
+        break :cached computed;
+    } else try analyser.resolveGenericType(func_ty, meta_params);
     // Type functions are initially analyzed without concrete arguments. Once
     // the call binds those arguments, re-evaluate the return expression so
     // comptime values can select branches and shape generated types.
@@ -22846,6 +22869,46 @@ fn instanceStdBuiltinTypeUncached(analyser: *Analyser, type_name: []const u8) Er
     }
     return try result_ty.instanceTypeVal(analyser);
 }
+
+/// Exact key for a generic call's substituted function type. The function
+/// node and container identify the callee, `func_ty` keeps specialized
+/// callable values apart, and the bindings snapshot keeps the arguments.
+const GenericCallKey = struct {
+    node: NodeWithUri,
+    container_type: ?Type,
+    func_ty: Type,
+    bindings: TokenToTypeMap,
+
+    const Context = struct {
+        pub fn hash(_: Context, key: GenericCallKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, key.node.node);
+            std.hash.autoHash(&hasher, key.node.uri.hash());
+            if (key.container_type) |container_type| {
+                hasher.update(&.{1});
+                container_type.hashWithHasher(&hasher);
+            } else hasher.update(&.{0});
+            key.func_ty.hashWithHasher(&hasher);
+            specialization_cache.hashTypeBindings(&hasher, key.bindings);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: GenericCallKey, b: GenericCallKey) bool {
+            if (a.node.node != b.node.node or !a.node.uri.eql(b.node.uri)) return false;
+            if (a.container_type) |a_container| {
+                const b_container = b.container_type orelse return false;
+                if (!a_container.eql(b_container)) return false;
+            } else if (b.container_type != null) return false;
+            if (!a.func_ty.eql(b.func_ty)) return false;
+            if (a.bindings.count() != b.bindings.count()) return false;
+            for (a.bindings.keys(), a.bindings.values()) |token_handle, bound| {
+                const other = b.bindings.get(token_handle) orelse return false;
+                if (!bound.eql(other)) return false;
+            }
+            return true;
+        }
+    };
+};
 
 pub const NodeWithUri = struct {
     node: Ast.Node.Index,

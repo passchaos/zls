@@ -1538,3 +1538,22 @@ for the identifiers that actually match. A 9,002-line file measured minima
 750.1/743.8/737.7/750.8/743.9/744.9 us after (averages 775.6 us and
 745.2 us, about 4% faster); the 966-line file moved from about 72.5 us to
 68.5 us. The full suite stays green.
+
+## Shared generic call types
+
+Resolving `std.AutoHashMapUnmanaged([]const u8, *const Item)` repeated the
+full generic substitution for every declaration that instantiated it; a
+1,002-line file with 200 identical instantiations spent about 60% of a
+global completion request there. `resolveFunctionTypeFromCallPrefix` now
+shares the substituted function type between identical instantiations
+within a request, keyed by the callee node, its container, the resolved
+callable type, and the exact argument bindings.
+
+Global completion on that file, ABBA interleaved, 21 rounds per run:
+minima 2888.0/2869.6/2914.8/2923.5/2943.3/2880.8 us before and
+2286.9/2329.0/2283.7/2285.1/2275.1/2273.7 us after (averages 2903.3 us and
+2288.9 us, about 21% faster). A follow-up attempt to also cache the
+type-function re-evaluation regressed by about 2% (the key's binding
+digest cost exceeded the saved work), so only the substitution is shared.
+The plain benchmark file stayed within noise (about 307 us), and the full
+suite is green.
