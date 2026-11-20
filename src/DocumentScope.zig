@@ -917,7 +917,9 @@ noinline fn walkContainerDecl(
             .simple_var_decl,
             .aligned_var_decl,
             => {
-                const name_token = tree.fullVarDecl(decl).?.ast.mut_token + 1;
+                // The main token of a var declaration is its `const`/`var`
+                // keyword and the name follows it directly.
+                const name_token = tree.nodeMainToken(decl) + 1;
                 try scope.pushDeclaration(name_token, .{ .ast_node = decl }, .other);
             },
 
@@ -1044,8 +1046,7 @@ fn walkBlockNodeKeepOpen(
             .aligned_var_decl,
             .simple_var_decl,
             => {
-                const var_decl = tree.fullVarDecl(idx).?;
-                const name_token = var_decl.ast.mut_token + 1;
+                const name_token = tree.nodeMainToken(idx) + 1;
                 try scope.pushDeclaration(name_token, .{ .ast_node = idx }, .other);
             },
             .assign_destructure => {

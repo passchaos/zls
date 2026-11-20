@@ -2686,3 +2686,16 @@ and threadlocal keywords), so the fast path only applies to reads of the
 main token, type node, and initializer (the constness check, alias check,
 and type resolution). The writer keeps the full parse; the attempt was
 reverted.
+
+## Scope declarations read the name from the main token
+
+The document scope builder parsed each variable declaration with
+`fullVarDecl` just to find its name token. The main token is the
+`const`/`var` keyword and the name follows it directly, so both walker
+sites now compute `mainToken + 1` without the parse.
+
+Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
+interleaved, 501 rounds per run: minima 1416.6/1349.3 us before and
+1372.3/1289.2 us after (about 2-4%). Fresh completion on the
+200-instantiation file was mixed under a noisy host (a reverse-order
+rerun favored the change). The full suite is green.
