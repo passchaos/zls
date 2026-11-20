@@ -634,11 +634,11 @@ pub fn shrinkToFit(scope: *DocumentScope, allocator: std.mem.Allocator) error{Ou
 }
 
 pub fn deinit(scope: *DocumentScope, allocator: std.mem.Allocator) void {
-    scope.scopes.deinit(allocator);
-    scope.declarations.deinit(allocator);
+    multi_array_list.deinitUnpoisoned(allocator, &scope.scopes);
+    multi_array_list.deinitUnpoisoned(allocator, &scope.declarations);
     scope.declaration_lookup_map.deinit(allocator);
-    scope.escaped_declarations.deinit(allocator);
-    scope.extra.deinit(allocator);
+    multi_array_list.deinitArrayListUnpoisoned(allocator, &scope.escaped_declarations);
+    multi_array_list.deinitArrayListUnpoisoned(allocator, &scope.extra);
 }
 
 fn locToSmallLoc(loc: offsets.Loc) Scope.SmallLoc {

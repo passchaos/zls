@@ -3407,3 +3407,30 @@ length. Setting the destination length before the copy fixed it, and
 the new unit test covers both the linear-scan clone and a map that has
 crossed into the index-header path. All three optimize modes pass
 1380 of 1380 tests.
+
+## Retired trees and scopes skip the poison pass on free
+
+Retiring a document version freed the old tree and scope through
+`Allocator.free`, which fills every buffer with the safe-mode poison
+pattern before handing it back. The benchmark harness does not enable
+the analysis arena, and production only enables it for documents of
+64 KiB or more, so small and medium documents paid this fill on every
+edit. `multi_array_list` now has `deinitUnpoisoned`,
+`deinitSliceUnpoisoned`, and `deinitArrayListUnpoisoned`, and
+`DocumentScope.deinit` plus `Handle.deinit` use them for the scope
+lists, the tree's token/node lists, and its extra/error arrays. The
+lookup map still takes the standard path because its index header is
+private.
+
+`didChange`, CPU-time timer, 501 rounds, interleaved pairs:
+
+- 200-instantiation file: minima 197.1/196.2/197.7/197.0 us before
+  and 158.2/159.6/158.8/160.0 us after (about -19.5%, every after-run
+  lower).
+- Doc-comment-heavy file: minima 358.7/363.9/359.4 us before and
+  300.6/301.0/303.8 us after (about -16%).
+
+Completion and semantic token requests stayed within noise on both
+fixtures (their rounds include the same edit, but the freed buffers are
+reused by the following analysis). The full suite passes 1381 of 1381
+in all three optimize modes.

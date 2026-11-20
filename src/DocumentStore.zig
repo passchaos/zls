@@ -1003,6 +1003,21 @@ pub const Handle = struct {
             !offsets.isSymbolChar(remaining[name.len]);
     }
 
+    /// Releases a parsed tree without the safe-mode poison pass that
+    /// `Allocator.free` would run over every buffer before the allocator
+    /// reuses it.
+    fn deinitTreeUnpoisoned(tree: *Ast, allocator: std.mem.Allocator) void {
+        multi_array_list.deinitSliceUnpoisoned(allocator, &tree.tokens);
+        multi_array_list.deinitSliceUnpoisoned(allocator, &tree.nodes);
+        if (tree.extra_data.len != 0) {
+            allocator.rawFree(std.mem.sliceAsBytes(tree.extra_data), .fromByteUnits(@alignOf(u32)), @returnAddress());
+        }
+        if (tree.errors.len != 0) {
+            allocator.rawFree(@constCast(std.mem.sliceAsBytes(tree.errors)), .fromByteUnits(@alignOf(Ast.Error)), @returnAddress());
+        }
+        tree.* = undefined;
+    }
+
     /// A handle that can only be deallocated. Keep in sync with `deinit`.
     const dead: Handle = .{
         .uri = undefined,
@@ -1041,7 +1056,7 @@ pub const Handle = struct {
                 .of(u8),
                 @returnAddress(),
             );
-            if (!arena_owns_analysis) self.tree.deinit(analysis_allocator);
+            if (!arena_owns_analysis) deinitTreeUnpoisoned(&self.tree, analysis_allocator);
         }
         self.impl.analysis_arena.deinit(allocator);
         self.impl.spare_analysis_arena.deinit(allocator);

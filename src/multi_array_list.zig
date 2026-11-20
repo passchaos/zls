@@ -39,6 +39,38 @@ pub fn ensureTotalCapacityUnpoisoned(
     }
 }
 
+/// Frees a `MultiArrayList` without the safe-mode poison pass that
+/// `Allocator.free` performs over the whole capacity.
+pub fn deinitUnpoisoned(allocator: std.mem.Allocator, list: anytype) void {
+    if (list.capacity == 0) return;
+    const List = @TypeOf(list.*);
+    comptime var max_alignment: usize = 1;
+    inline for (std.enums.values(List.Field)) |field| {
+        const Field = @typeInfo(@TypeOf(list.items(field))).pointer.child;
+        max_alignment = @max(max_alignment, @alignOf(Field));
+    }
+    const alignment: std.mem.Alignment = .fromByteUnits(max_alignment);
+    allocator.rawFree(list.bytes[0..List.capacityInBytes(list.capacity)], alignment, @returnAddress());
+    list.* = .empty;
+}
+
+/// `MultiArrayList.Slice` counterpart of `deinitUnpoisoned`.
+pub fn deinitSliceUnpoisoned(allocator: std.mem.Allocator, slice: anytype) void {
+    if (slice.capacity == 0) return;
+    var list = slice.toMultiArrayList();
+    deinitUnpoisoned(allocator, &list);
+    slice.* = .empty;
+}
+
+/// Frees an `std.ArrayList` without the safe-mode poison pass.
+pub fn deinitArrayListUnpoisoned(allocator: std.mem.Allocator, list: anytype) void {
+    if (list.capacity != 0) {
+        const T = std.meta.Elem(@TypeOf(list.items));
+        allocator.rawFree(std.mem.sliceAsBytes(list.allocatedSlice()), .fromByteUnits(@alignOf(T)), @returnAddress());
+    }
+    list.* = .empty;
+}
+
 /// Grows an `std.array_hash_map` entry storage without the safe-mode poison
 /// fill, then lets the map allocate its index header when the requested
 /// capacity crosses the linear-scan threshold. Every entry is written before
@@ -156,6 +188,29 @@ test "unpoisoned map growth and clone preserve entries" {
     for (0..20) |index| {
         try std.testing.expectEqual(@as(?u64, index * 3), large.get(@intCast(index)));
     }
+}
+
+test "unpoisoned deinit releases storage" {
+    const Item = struct { large: u64, small: u8, medium: u32 };
+    const allocator = std.testing.allocator;
+
+    var list: std.MultiArrayList(Item) = .empty;
+    try ensureTotalCapacityUnpoisoned(allocator, &list, 4);
+    list.appendAssumeCapacity(.{ .large = 1, .small = 2, .medium = 3 });
+    deinitUnpoisoned(allocator, &list);
+    try std.testing.expectEqual(@as(usize, 0), list.capacity);
+
+    var sliced: std.MultiArrayList(Item) = .empty;
+    try ensureTotalCapacityUnpoisoned(allocator, &sliced, 2);
+    sliced.appendAssumeCapacity(.{ .large = 4, .small = 5, .medium = 6 });
+    var slice = sliced.slice();
+    deinitSliceUnpoisoned(allocator, &slice);
+    try std.testing.expectEqual(@as(usize, 0), slice.capacity);
+
+    var array: std.ArrayList(u32) = .empty;
+    try array.append(allocator, 7);
+    deinitArrayListUnpoisoned(allocator, &array);
+    try std.testing.expectEqual(@as(usize, 0), array.capacity);
 }
 
 /// Shrinks a MultiArrayList to its current length. The fields are first
