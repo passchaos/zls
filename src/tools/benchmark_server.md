@@ -2128,3 +2128,17 @@ medians 1270.6/1223.7 and 1225.4/1200.1 us against 1388.3/1207.3 and
 1200.0/1160.1 us). Post-edit semantic tokens on the doc-comment-heavy
 file moved from 1307.5/1328.5 us to 1289.5/1307.8 us (about 1.4%). The
 full suite is green.
+
+## Symbol lookups reuse the last innermost scope
+
+`lookupSymbolGlobal` walked down from the root scope for every identifier
+to find the innermost scope. The analyser now remembers the last answer
+and, while the next identifier stays inside that scope and no child scope
+contains it, descends only one level instead of walking from the root.
+
+Post-edit `semanticTokens/full`, ABBA interleaved, 501 rounds per run:
+minima 616.9/616.6 us before and 595.8/601.8 us after on the 966-line file
+(about 2.5%), and 1332.0/1364.6 us before against 1298.9/1313.8 us after
+on the doc-comment-heavy file (about 2.5%). The 200-instantiation
+completion file moved from 1165.8/1217.7 us to 1145.1/1153.6 us; plain
+completion stayed within noise. The full suite is green.

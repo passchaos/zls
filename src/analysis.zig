@@ -148,6 +148,14 @@ std_builtin_types: std.StringHashMapUnmanaged(Type) = .empty,
 specialization_binding_hashes: specialization_cache.BindingHashCache = .{},
 /// Mutable binding environments require specialization keys to own snapshots.
 specialization_bindings_mutable: bool = false,
+/// Last innermost-scope answer, reused while identifier lookups stay inside
+/// the same scope (requests usually walk tokens in source order).
+innermost_scope_memo: ?struct {
+    document_scope: *const DocumentScope,
+    scope: Scope.Index,
+    start: usize,
+    end: usize,
+} = null,
 /// Invalid source may contain structs that recursively embed themselves by value.
 runtime_struct_layout_depth: u8 = 0,
 /// Completed layouts are shared only within one synchronous layout traversal.
@@ -24716,10 +24724,42 @@ pub fn lookupSymbolGlobal(
     return analyser.lookupSymbolGlobalFromScope(
         handle,
         document_scope,
-        innermostScopeAtIndex(document_scope, source_index),
+        analyser.innermostScopeForLookup(document_scope, source_index),
         symbol,
         source_index,
     );
+}
+
+/// `lookupSymbolGlobal` usually runs for identifiers in source order. Reuse
+/// the last innermost scope while the cursor stays inside it and no child
+/// scope contains it, which avoids walking down from the root again.
+fn innermostScopeForLookup(
+    analyser: *Analyser,
+    document_scope: *const DocumentScope,
+    source_index: usize,
+) Scope.Index {
+    if (analyser.innermost_scope_memo) |memo| {
+        if (memo.document_scope == document_scope and
+            memo.start <= source_index and source_index <= memo.end)
+        {
+            var iterator: EnclosingScopeIterator = .{
+                .document_scope = document_scope,
+                .current_scope = memo.scope.toOptional(),
+                .source_index = source_index,
+            };
+            _ = iterator.next();
+            if (iterator.current_scope.unwrap() == null) return memo.scope;
+        }
+    }
+    const scope = innermostScopeAtIndex(document_scope, source_index);
+    const loc = document_scope.scopes.items(.loc)[@intFromEnum(scope)];
+    analyser.innermost_scope_memo = .{
+        .document_scope = document_scope,
+        .scope = scope,
+        .start = loc.start,
+        .end = loc.end,
+    };
+    return scope;
 }
 
 pub fn lookupSymbolGlobalFromScope(
