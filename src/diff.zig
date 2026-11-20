@@ -102,7 +102,9 @@ pub fn applyContentChangesIfChanged(
     };
     if (last_full_text_index) |index| {
         if (index + 1 == content_changes.len) {
-            return try allocator.dupeSentinel(u8, last_full_text, 0);
+            const result = try allocSentinelUninitialized(allocator, last_full_text.len);
+            @memcpy(result, last_full_text);
+            return result;
         }
     }
 
@@ -117,7 +119,7 @@ pub fn applyContentChangesIfChanged(
             std.mem.eql(u8, last_full_text[loc.start..loc.end], change.text)) return null;
         const result_len = std.math.add(usize, last_full_text.len - (loc.end - loc.start), change.text.len) catch
             return error.OutOfMemory;
-        const result = try allocator.allocSentinel(u8, result_len, 0);
+        const result = try allocSentinelUninitialized(allocator, result_len);
         @memcpy(result[0..loc.start], last_full_text[0..loc.start]);
         @memcpy(result[loc.start..][0..change.text.len], change.text);
         @memcpy(result[loc.start + change.text.len ..], last_full_text[loc.end..]);
@@ -155,6 +157,16 @@ pub fn applyContentChangesIfChanged(
     }
 
     return try text_array.toOwnedSliceSentinel(allocator, 0);
+}
+
+/// Allocates a sentinel-terminated buffer without the safe-mode poison pass;
+/// every byte is written before the buffer is read. The handle releases the
+/// document source with `rawFree`.
+fn allocSentinelUninitialized(allocator: std.mem.Allocator, len: usize) error{OutOfMemory}![:0]u8 {
+    const bytes = allocator.rawAlloc(len + 1, .of(u8), @returnAddress()) orelse
+        return error.OutOfMemory;
+    bytes[len] = 0;
+    return bytes[0..len :0];
 }
 
 const PositionToIndexCursor = struct {
