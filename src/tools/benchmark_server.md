@@ -2900,3 +2900,14 @@ lists, details, markup tooltips, and padding flags.
 `inlayHintSerialized` over the full 2,402-line range: 1040.6 us to
 897.0 us (about -14%). Analysis-only timings were unchanged on both
 fixtures. The full suite is green.
+
+## Folding ranges get a direct serializer
+
+Reflection serialization added 61 us to a 202 us folding request on the
+2,402-line fixture. The dedicated writer emits the fields in declaration
+order, reuses the fast integer path for line and character numbers, and
+falls back to the generic serializer for custom range kinds.
+Byte-identical output is covered by a test.
+
+`foldingRangeSerialized`: 256.9 us to 231.2 us of minimum (about -10%,
+three interleaved pairs, every after-run lower).
