@@ -3220,3 +3220,14 @@ looked free for adjacent tokens, but the original call was inlined with
 an early return and the new branch varies per token. Four interleaved
 pairs on post-edit `semanticTokens/full`: 992.8 us before and 1016.1 us
 after on the minima (medians +2.6%), so the guard was reverted.
+
+## Single-line doc comments skip the copy
+
+`collectDocComments` always allocated and copied the joined text, even
+when a declaration carried exactly one doc comment line, which is the
+common case. The single-line path now returns a slice of the source
+applying the same leading-space stripping rule.
+
+Post-edit completion on the doc-comment fixture: 615.4 us to 588.9 us of
+minimum across four interleaved pairs (about -4%, every after-run
+lower); hover was unchanged. The full suite is green.
