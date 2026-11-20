@@ -1942,14 +1942,14 @@ pass, 501 rounds per run, minima of two runs per side (host load about
 | workload | before | after | change |
 | --- | --- | --- | --- |
 | global completion, 200 identical instantiations | 2317.2/2330.9 us | 1056.0/1058.3 us | about -55% |
-| global completion, doc-comment-heavy file | 706.0/709.8 us | 442.7/444.8 us | about -37% |
+| global completion, doc-comment-heavy file | 840.5/858.1 us | 498.4/502.3 us | about -41% |
 | global completion, plain file | 321.4/343.6 us | 224.4/233.0 us | about -31% |
 | semantic tokens after edit, doc-comment-heavy file | 1944.0/1949.2 us | 1057.2/1069.0 us | about -45% |
 | semantic tokens after edit, plain file | 862.8/896.8 us | 580.1/628.5 us | about -34% |
 | inlay hints after edit, full 2,402-line range | 1424.7/1444.8 us | 870.6/884.1 us | about -39% |
 | folding ranges after edit, full 2,402-line range | 209.0/218.2 us | 202.7/210.9 us | about -3% |
 | document symbols after edit, plain file | 242.7/253.0 us | 208.3/217.0 us | about -14% |
-| document symbols after edit, doc-comment-heavy file | 553.2/599.2 us | 489.5/491.0 us | about -15% |
+| document symbols after edit, doc-comment-heavy file | 576.0/583.2 us | 480.6/481.7 us | about -17% |
 | hover | 19.3/19.5 us | 18.8/19.1 us | small absolute gain |
 | references | mixed | mixed | within noise |
 
