@@ -193,13 +193,15 @@ const Builder = struct {
         });
     }
 
-    /// Grows the list by doubling instead of `ArrayList`'s 1.5x growth: each
-    /// growth fills the new array, so doubling fills fewer unused slots in
-    /// total for files that produce many hints.
+    /// Grows the list by doubling, allocating without the safe-mode poison
+    /// fill: every slot is written before it is read, and the arena reclaims
+    /// the abandoned buffer.
     fn appendHint(self: *Builder, hint: InlayHint) error{OutOfMemory}!void {
         if (self.hints.items.len == self.hints.capacity) {
-            const new_capacity = if (self.hints.capacity == 0) 16 else self.hints.capacity * 2;
-            try self.hints.ensureTotalCapacityPrecise(self.arena, new_capacity);
+            const new_capacity = if (self.hints.capacity == 0) 64 else self.hints.capacity * 2;
+            const new_items = try Analyser.allocUninitialized(InlayHint, self.arena, new_capacity);
+            @memcpy(new_items[0..self.hints.items.len], self.hints.items);
+            self.hints = .{ .items = new_items[0..self.hints.items.len], .capacity = new_capacity };
         }
         self.hints.appendAssumeCapacity(hint);
     }

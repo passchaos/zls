@@ -2255,3 +2255,15 @@ interleaved, 501 rounds per run: minima 1123.8/1102.7 us before and
 1016.1/1009.4 us after (about 9%); the plain 966-line file moved from
 338.0/340.8 us to 326.6/330.7 us (about 3%). The 200-instantiation
 completion file was neutral in a rerun. The full suite is green.
+
+## The inlay hint list grows without the poison fill
+
+The hint list still paid the safe-mode poison pass on every growth. It
+now grows by doubling through `Analyser.allocUninitialized` and copies
+the live prefix, matching the completion list's growth. The 64-entry
+inline buffer still covers small files.
+
+`inlayHint` over the full 2,402-line range after an edit, ABBA
+interleaved, 501 rounds per run: minima 940.2/933.8 us before and
+823.1/827.7 us after (about 12%); the plain 966-line file stayed within
+noise because its hints fit the inline buffer. The full suite is green.
