@@ -903,3 +903,51 @@ fn testSimpleReferences(source: []const u8) !void {
 
     if (has_unvisited) return error.ExpectedReference;
 }
+
+test "document highlight cache follows edits" {
+    const source =
+        \\const value = 1;
+        \\const doubled = value + value;
+    ;
+    const edited =
+        \\const value = 1;
+        \\const doubled = value + valu;
+    ;
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    const uri = try ctx.addDocument(.{ .source = source });
+
+    const Check = struct {
+        fn highlightsAt(context: *Context, document: zls.Uri, position: types.Position) ![]const types.DocumentHighlight {
+            const params: types.DocumentHighlight.Params = .{
+                .textDocument = .{ .uri = document.raw },
+                .position = position,
+            };
+            return (try context.server.sendRequestSync(context.arena.allocator(), "textDocument/documentHighlight", params)) orelse &.{};
+        }
+
+        fn expectTexts(text: []const u8, highlights: []const types.DocumentHighlight, expected: []const []const u8) !void {
+            try std.testing.expectEqual(expected.len, highlights.len);
+            for (highlights, expected) |highlight, expected_text| {
+                try std.testing.expectEqual(types.DocumentHighlight.Kind.Text, highlight.kind.?);
+                try std.testing.expectEqualStrings(expected_text, offsets.rangeToSlice(text, highlight.range, .@"utf-16"));
+            }
+        }
+    };
+
+    const first = try Check.highlightsAt(&ctx, uri, .{ .line = 1, .character = 17 });
+    try Check.expectTexts(source, first, &.{ "value", "value", "value" });
+
+    // A cursor move within the same symbol reuses the cached ranges.
+    const second = try Check.highlightsAt(&ctx, uri, .{ .line = 1, .character = 25 });
+    try Check.expectTexts(source, second, &.{ "value", "value", "value" });
+
+    // Editing the document must invalidate the cached ranges.
+    _ = try ctx.server.sendNotificationSync(ctx.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+        .textDocument = .{ .uri = uri.raw, .version = 421 },
+        .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = edited } }},
+    });
+    const after = try Check.highlightsAt(&ctx, uri, .{ .line = 1, .character = 17 });
+    try Check.expectTexts(edited, after, &.{ "value", "value" });
+}

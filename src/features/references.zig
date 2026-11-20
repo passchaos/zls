@@ -882,6 +882,43 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
 
         const target_decls = try resolveSymbolTargets(&analyser, arena, handle, source_index, pos_context) orelse return null;
 
+        // Cursor moves within the same symbol reuse the collected ranges for
+        // the document version instead of walking the file again.
+        if (request == .highlight) switch (target_decls[0].decl) {
+            .label => {},
+            else => {
+                const target = target_decls[0];
+                const cache_key: DocumentStore.HighlightCacheKey = .{
+                    .target_uri_hash = target.handle.uri.hash(),
+                    .name_token = @intCast(target.nameToken()),
+                    .target_count = @intCast(target_decls.len),
+                    .generation = server.document_store.getAnalysisGeneration(),
+                    .encoding = @intFromEnum(server.offset_encoding),
+                };
+                if (server.document_store.getCachedHighlights(cache_key)) |cached| {
+                    return .{ .highlight = @constCast(cached) };
+                }
+                const symbol_locations = try symbolReferences(
+                    &analyser,
+                    request,
+                    target_decls,
+                    server.offset_encoding,
+                    include_decl,
+                    handle,
+                );
+                var highlights: std.ArrayList(types.DocumentHighlight) = try .initCapacity(arena, symbol_locations.items.len);
+                for (symbol_locations.items) |loc| {
+                    std.debug.assert(std.mem.eql(u8, handle.uri.raw, loc.uri));
+                    highlights.appendAssumeCapacity(.{
+                        .range = loc.range,
+                        .kind = .Text,
+                    });
+                }
+                server.document_store.putCachedHighlights(cache_key, highlights.items) catch {};
+                return .{ .highlight = highlights.items };
+            },
+        };
+
         break :locs switch (target_decls[0].decl) {
             .label => |payload| try labelReferences(
                 arena,

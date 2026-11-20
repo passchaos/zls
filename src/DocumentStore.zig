@@ -70,6 +70,9 @@ folding_ranges_cache: std.HashMapUnmanaged(StringListCacheKey, []const lsp.types
 inlay_hints_cache: std.HashMapUnmanaged(RangedCacheKey, CachedInlayHints, RangedCacheKey.Context, 80) = .empty,
 /// Encoded semantic tokens for a requested range, keyed like inlay hints.
 semantic_tokens_range_cache: std.HashMapUnmanaged(RangedCacheKey, []const u32, RangedCacheKey.Context, 80) = .empty,
+/// Document highlights for the symbol under the cursor. Cursor moves within
+/// the same symbol reuse the ranges collected for the document version.
+highlight_cache: std.HashMapUnmanaged(HighlightCacheKey, []const lsp.types.DocumentHighlight, HighlightCacheKey.Context, 80) = .empty,
 /// Runtime-safety verdicts for union declarations. The value is optional
 /// because resolution can fail to determine the build mode.
 union_safety_cache: std.HashMapUnmanaged(StringListCacheKey, ?bool, StringListCacheKey.Context, 80) = .empty,
@@ -176,6 +179,40 @@ pub const CachedStructAttributes = struct {
     comptime_fields: []const bool,
 };
 
+/// Identifies the symbol under the cursor and the requested document
+/// version for cached document highlights.
+pub const HighlightCacheKey = struct {
+    /// Hash of the URI of the file that declares the target symbol.
+    target_uri_hash: u64,
+    /// Name token of the target declaration in that file.
+    name_token: u32,
+    /// Number of declarations the cursor resolved to.
+    target_count: u32,
+    /// Global analysis generation; any document change invalidates the entry.
+    generation: u32,
+    encoding: u8,
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: HighlightCacheKey) u64 {
+            var hasher: std.hash.Wyhash = .init(0);
+            std.hash.autoHash(&hasher, key.target_uri_hash);
+            std.hash.autoHash(&hasher, key.name_token);
+            std.hash.autoHash(&hasher, key.target_count);
+            std.hash.autoHash(&hasher, key.generation);
+            std.hash.autoHash(&hasher, key.encoding);
+            return hasher.final();
+        }
+
+        pub fn eql(_: Context, a: HighlightCacheKey, b: HighlightCacheKey) bool {
+            return a.target_uri_hash == b.target_uri_hash and
+                a.name_token == b.name_token and
+                a.target_count == b.target_count and
+                a.generation == b.generation and
+                a.encoding == b.encoding;
+        }
+    };
+};
+
 /// Cached inlay hints with their label and tooltip strings packed into one
 /// store-owned block.
 pub const CachedInlayHints = struct {
@@ -270,6 +307,7 @@ const document_symbols_cache_limit = 4;
 const folding_ranges_cache_limit = 16;
 /// Hints are requested per viewport range; a few recent ranges are enough.
 const inlay_hints_cache_limit = 8;
+const highlight_cache_limit = 16;
 /// Viewport requests repeat far more often than whole-document requests, and
 /// copying a large result costs more than the recompute saves for them, so
 /// only results up to this size are cached.
@@ -1858,6 +1896,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.inlay_hints_cache.deinit(self.allocator);
     self.clearSemanticTokensRangeCacheLocked();
     self.semantic_tokens_range_cache.deinit(self.allocator);
+    self.clearHighlightCacheLocked();
+    self.highlight_cache.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -2193,6 +2233,37 @@ fn clearInlayHintsCacheLocked(self: *DocumentStore) void {
     var it = self.inlay_hints_cache.valueIterator();
     while (it.next()) |value| freeCachedInlayHints(self.allocator, value.*);
     self.inlay_hints_cache.clearRetainingCapacity();
+}
+
+pub fn getCachedHighlights(self: *DocumentStore, key: HighlightCacheKey) ?[]const lsp.types.DocumentHighlight {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    return self.highlight_cache.get(key);
+}
+
+/// Cache document highlights for one symbol and document version. The store
+/// owns a copy of the ranges.
+pub fn putCachedHighlights(
+    self: *DocumentStore,
+    key: HighlightCacheKey,
+    highlights: []const lsp.types.DocumentHighlight,
+) std.mem.Allocator.Error!void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    if (self.highlight_cache.count() >= highlight_cache_limit) {
+        self.clearHighlightCacheLocked();
+    }
+    const copy = try self.allocator.dupe(lsp.types.DocumentHighlight, highlights);
+    errdefer self.allocator.free(copy);
+    const gop = try self.highlight_cache.getOrPut(self.allocator, key);
+    if (gop.found_existing) self.allocator.free(gop.value_ptr.*);
+    gop.value_ptr.* = copy;
+}
+
+fn clearHighlightCacheLocked(self: *DocumentStore) void {
+    var it = self.highlight_cache.valueIterator();
+    while (it.next()) |value| self.allocator.free(value.*);
+    self.highlight_cache.clearRetainingCapacity();
 }
 
 pub fn getCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey) ?[]const u32 {

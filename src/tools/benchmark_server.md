@@ -3868,3 +3868,26 @@ accesses (`std.mem.Allocator` and similar) measured neutral on 1 MB
 completion: minima 4600.6/4552.2/4589.8 us before and
 4615.3/4666.4/4577.6 us after across three interleaved pairs, so the
 change was reverted.
+
+## Document highlights survive cursor moves
+
+`textDocument/documentHighlight` collected references by walking the
+whole file on every cursor move; repeated requests at a real symbol
+were not cached. The store now keeps the highlight ranges keyed by the
+target declaration (file, name token, target count), the global
+analysis generation, and the position encoding, so moving the cursor
+between occurrences of the same symbol reuses the collected ranges.
+The key is position-independent; any document change bumps the
+generation, and the cache is capped and cleared when full. The source
+hash is intentionally not part of the key: the generation already
+changes on every document change, and including the hash would add a
+full-source Wyhash to every first request after an edit. A test
+requests highlights at two positions of one symbol and then after an
+edit that removes one occurrence.
+
+`documentHighlight`, CPU-time timer, repeated requests without edits:
+on `src/analysis.zig` line 1000 minima went from 3194.8 us to 0.7 us;
+on the doc-comment fixture line 100 minima went from 180.1 us to
+1.0 us. The first request after an edit (cache miss) stayed within
+noise: minima 3243/3275/3148 us before and 3212/3261/3175 us after
+across three interleaved pairs.
