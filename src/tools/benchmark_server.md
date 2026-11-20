@@ -2704,6 +2704,35 @@ sites now compute `mainToken + 1` without the parse.
 
 Post-edit `semanticTokens/full` on the doc-comment-heavy file, ABBA
 interleaved, 501 rounds per run: minima 1416.6/1349.3 us before and
-1372.3/1289.2 us after (about 2-4%). Fresh completion on the
+1372.3/1289.2 us after (about 2-4%). A later rerun with the CPU-time timer
+(load average above 20) could not distinguish the two revisions
+(1420.6 us before, 1427.9 us after across four runs each), so the gain is
+below that metric's resolution; the change is a strict reduction in work and
+the full suite is green. Fresh completion on the
 200-instantiation file was mixed under a noisy host (a reverse-order
-rerun favored the change). The full suite is green.
+rerun favored the change).
+
+## Scope lists are sized from sampled scope tags
+
+The document scope pre-sized its scope list at half the declaration
+estimate. That holds for declaration-heavy files, but block-heavy files
+have more scopes than declarations: the 2,402-line call fixture builds
+1,603 scopes from 804 declarations, so the list always grew once. A
+`MultiArrayList` growth fills the entire new capacity with the safe-mode
+poison pattern (about 100 KB here) before copying the live elements, which
+dominated the scope-build memset.
+
+The capacity sampler now also counts the tags that open scopes (blocks,
+functions, containers, and the control-flow nodes whose bodies get their
+own scope) and extrapolates them like the declaration count. A dedicated
+`initWithCapacities` entry point takes the two estimates independently;
+`initWithDeclarationCapacity` keeps the old half-declaration behavior for
+other callers.
+
+Post-edit `inlayHint` over the full 2,402-line range, ABBA interleaved,
+501 rounds per run, CPU-time timer, two cycles: minima 808.6/878.7/820.8/
+825.4 us before and 788.9/851.1/785.0/787.3 us after (about 3-4% on the
+means; one after-run was above one before-run). Post-edit
+`semanticTokens/full` on the doc-comment file was within noise across
+three interleaved pairs (1427.0 us before, 1431.3 us after), as was plain
+completion and plain semantic tokens. The full suite is green.

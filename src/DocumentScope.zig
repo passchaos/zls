@@ -545,6 +545,20 @@ pub fn initWithDeclarationCapacity(
     tree: *const Ast,
     declaration_capacity: usize,
 ) error{OutOfMemory}!DocumentScope {
+    // Scopes used to be estimated from the declaration count, but block-heavy
+    // files have more scopes than declarations. Callers that can sample the
+    // tag mix pass a dedicated estimate.
+    return initWithCapacities(allocator, tree, declaration_capacity, declaration_capacity / 2);
+}
+
+/// Like `initWithDeclarationCapacity` but with an independent scope estimate.
+/// Both capacities are hints; the containers still grow as needed.
+pub fn initWithCapacities(
+    allocator: std.mem.Allocator,
+    tree: *const Ast,
+    declaration_capacity: usize,
+    scope_capacity: usize,
+) error{OutOfMemory}!DocumentScope {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
 
@@ -562,10 +576,9 @@ pub fn initWithDeclarationCapacity(
     // the sampled estimate because the sample undercounts parameters; the
     // raw allocation makes the extra capacity free at build time.
     document_scope.declarations = try initUnpoisonedList(Declaration, allocator, declaration_capacity * 2);
-    // Scopes are far rarer than declarations (parameters and fields share
-    // their container's scope), so half of the declaration estimate keeps
-    // most files from growing the list while filling fewer unused slots.
-    document_scope.scopes = try initUnpoisonedList(Scope, allocator, declaration_capacity / 2);
+    // Scope-heavy files (many blocks) need more slots than their declaration
+    // count suggests, and every growth poisons the whole new capacity.
+    document_scope.scopes = try initUnpoisonedList(Scope, allocator, scope_capacity);
     const LookupMap = @TypeOf(document_scope.declaration_lookup_map);
     document_scope.declaration_lookup_map.entries = try initUnpoisonedList(LookupMap.Data, allocator, declaration_capacity * 2);
     try document_scope.declaration_lookup_map.ensureTotalCapacityContext(

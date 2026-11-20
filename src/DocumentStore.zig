@@ -1017,18 +1017,26 @@ pub const Handle = struct {
     pub const DocumentScopeLazy = Lazy(DocumentScope, DocumentStoreContext);
 
     const DocumentStoreContext = struct {
-        fn declarationCapacity(tree: *const Ast) usize {
-            return declarationCapacityFromTags(tree.nodes.items(.tag));
+        const ScopeCapacities = struct {
+            declarations: usize,
+            scopes: usize,
+        };
+
+        fn capacities(tree: *const Ast) ScopeCapacities {
+            return capacitiesFromTags(tree.nodes.items(.tag));
         }
 
-        fn declarationCapacityFromTags(tags: []const Ast.Node.Tag) usize {
+        fn capacitiesFromTags(tags: []const Ast.Node.Tag) ScopeCapacities {
             const baseline = if (tags.len < 256) 0 else tags.len / 24 + 32;
-            if (tags.len < 1024) return baseline;
+            if (tags.len < 1024) return .{ .declarations = baseline, .scopes = baseline / 2 };
 
             // A bounded sample catches generated sources and platform constant
-            // tables whose declaration density is far above the usual ratio.
+            // tables whose declaration density is far above the usual ratio,
+            // and counts the scope-creating tags so block-heavy files do not
+            // grow the scope list after every edit.
             const sample_count = 64;
             var declaration_tags: usize = 0;
+            var scope_tags: usize = 0;
             for (0..sample_count) |sample_index| {
                 const index: usize = @intCast(
                     (@as(u64, @intCast(sample_index)) * @as(u64, @intCast(tags.len))) / sample_count,
@@ -1049,25 +1057,72 @@ pub const Handle = struct {
                     => declaration_tags += 1,
                     else => {},
                 }
+                switch (tags[index]) {
+                    .block,
+                    .block_semicolon,
+                    .block_two,
+                    .block_two_semicolon,
+                    .fn_proto,
+                    .fn_proto_multi,
+                    .fn_proto_one,
+                    .fn_proto_simple,
+                    .fn_decl,
+                    .container_decl,
+                    .container_decl_trailing,
+                    .container_decl_arg,
+                    .container_decl_arg_trailing,
+                    .container_decl_two,
+                    .container_decl_two_trailing,
+                    .tagged_union,
+                    .tagged_union_trailing,
+                    .tagged_union_two,
+                    .tagged_union_two_trailing,
+                    .tagged_union_enum_tag,
+                    .tagged_union_enum_tag_trailing,
+                    .@"if",
+                    .if_simple,
+                    .@"while",
+                    .while_simple,
+                    .while_cont,
+                    .@"for",
+                    .for_simple,
+                    .@"catch",
+                    .@"switch",
+                    .switch_comma,
+                    .switch_case,
+                    .switch_case_one,
+                    .switch_case_inline,
+                    .switch_case_inline_one,
+                    => scope_tags += 1,
+                    else => {},
+                }
             }
-            // Keep ordinary source files on the stable baseline estimate.
-            if (declaration_tags <= sample_count / 8) return baseline;
-
-            const sampled_estimate: usize = @intCast(
-                (@as(u64, @intCast(declaration_tags)) * @as(u64, @intCast(tags.len))) / sample_count + 32,
+            var declarations = baseline;
+            if (declaration_tags > sample_count / 8) {
+                const sampled_estimate: usize = @intCast(
+                    (@as(u64, @intCast(declaration_tags)) * @as(u64, @intCast(tags.len))) / sample_count + 32,
+                );
+                declarations = @max(baseline, sampled_estimate);
+            }
+            const sampled_scopes: usize = @intCast(
+                (@as(u64, @intCast(scope_tags)) * @as(u64, @intCast(tags.len))) / sample_count + 32,
             );
-            return @max(baseline, sampled_estimate);
+            // Keep the historical half-declaration floor so ordinary files
+            // reserve no more than before.
+            const scopes = @max(declarations / 2, sampled_scopes);
+            return .{ .declarations = declarations, .scopes = scopes };
         }
 
         fn create(handle: *Handle, allocator: std.mem.Allocator) error{OutOfMemory}!DocumentScope {
             // Pre-sizing the coupled declaration containers avoids repeated growth
             // before they are compacted by shrinkToFit below. Keep small ASTs on
             // the lazy allocation path to avoid adding work for tiny documents.
-            const declaration_capacity = declarationCapacity(&handle.tree);
-            var document_scope: DocumentScope = try .initWithDeclarationCapacity(
+            const capacity = capacities(&handle.tree);
+            var document_scope: DocumentScope = try .initWithCapacities(
                 allocator,
                 &handle.tree,
-                declaration_capacity,
+                capacity.declarations,
+                capacity.scopes,
             );
             errdefer document_scope.deinit(allocator);
 
@@ -2005,13 +2060,22 @@ fn hasExcludedWorkspaceComponent(path: []const u8) bool {
 
 test "document declaration capacity sampling" {
     const small = [_]Ast.Node.Tag{.container_field} ** 255;
-    try std.testing.expectEqual(0, Handle.DocumentStoreContext.declarationCapacityFromTags(&small));
+    try std.testing.expectEqual(0, Handle.DocumentStoreContext.capacitiesFromTags(&small).declarations);
 
     const ordinary = [_]Ast.Node.Tag{.identifier} ** 4096;
-    try std.testing.expectEqual(ordinary.len / 24 + 32, Handle.DocumentStoreContext.declarationCapacityFromTags(&ordinary));
+    const ordinary_capacities = Handle.DocumentStoreContext.capacitiesFromTags(&ordinary);
+    try std.testing.expectEqual(ordinary.len / 24 + 32, ordinary_capacities.declarations);
+    try std.testing.expectEqual(ordinary_capacities.declarations / 2, ordinary_capacities.scopes);
 
     const dense = [_]Ast.Node.Tag{.container_field} ** 4096;
-    try std.testing.expectEqual(dense.len + 32, Handle.DocumentStoreContext.declarationCapacityFromTags(&dense));
+    try std.testing.expectEqual(dense.len + 32, Handle.DocumentStoreContext.capacitiesFromTags(&dense).declarations);
+
+    // Blocks are the dominant scope source and must be sampled even though
+    // they never declare anything.
+    const blocks = [_]Ast.Node.Tag{.block} ** 4096;
+    const block_capacities = Handle.DocumentStoreContext.capacitiesFromTags(&blocks);
+    try std.testing.expectEqual(blocks.len + 32, block_capacities.scopes);
+    try std.testing.expect(block_capacities.scopes > block_capacities.declarations);
 }
 
 test matchesWorkspaceSymbolFilter {
