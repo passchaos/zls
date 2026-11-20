@@ -3240,3 +3240,13 @@ indexes was measured on post-edit completion: four interleaved pairs
 gave 581.9 us before and 585.9 us after on the minima (medians -1.9%),
 two pairs favoring each side. Below the noise floor, reverted; the
 single-line fast path already captures the common case.
+
+## Hoisting the scope slice out of the lookup walk did not measure
+
+`lookupSymbolGlobalFromScope` recomputed the `MultiArrayList` field
+pointers for the tag and parent reads on every scope step. Hoisting one
+slice before the loop was measured across eight interleaved pairs:
+1038.8 us before and 1062.4 us after on the minima, six pairs favoring
+the original. Loading the slice's pointer array costs more than
+recomputing it from comptime-known offsets, the same result as the
+earlier scope-view cache attempt. Reverted.
