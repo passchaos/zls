@@ -1929,3 +1929,27 @@ load 15): minima 557.2/576.2/570.0/564.0 us before and
 200-instantiation and plain completion runs were within noise under the
 same load. The full suite is green.
 
+## Session totals
+
+ABBA interleaved against the binary from the start of this optimization
+pass, 201 rounds per run for completion and 101 for semantic tokens (host
+load about 19, so absolute values are inflated; the ratios held in every
+run):
+
+| workload | before | after | change |
+| --- | --- | --- | --- |
+| global completion, 200 identical instantiations | 2836.2/2836.8 us | 1484.8/1523.2 us | about -47% |
+| global completion, doc-comment-heavy file | 832.3/833.3 us | 581.5/585.7 us | about -30% |
+| global completion, plain file | 347.0/354.3 us | 300.8/295.9 us | about -14% |
+| semantic tokens after edit, doc-comment-heavy file | 2345.5/2291.8 us | 1787.5/1734.4 us | about -24% |
+| semantic tokens after edit, plain file | 952.7/962.5 us | 797.2/761.8 us | about -18% |
+| inlay hints, full 2,402-line range | 1128.3/1080.5 us | 1061.2/1059.4 us | about -3% |
+| hover | 20.8/23.1 us | 18.6/19.2 us | small absolute gain |
+| references | mixed | mixed | within noise |
+
+The remaining hot spots are the node binding cache store (160 bytes per
+resolved node), safe-mode poison fills of std container growth, and the
+document refresh that fresh-edit requests pay once per edit. Further
+significant gains need architectural work: arena-friendly small maps,
+cross-request analysis caches, or incremental parsing.
+
