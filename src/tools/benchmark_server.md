@@ -3156,3 +3156,17 @@ Post-edit `semanticTokens/full`, CPU-time timer, 501 rounds, three
 interleaved pairs: the doc-comment fixture moved from 1034.0 us to
 1003.2 us of minimum (about -3%, every after-run lower), and the plain
 fixture improved about 8% on the medians. The full suite is green.
+
+## Scope accessors take a pointer
+
+`getScopeTag`, `getScopeChildScopesConst`, `getDeclarationLookup`, and
+the other read-only accessors took the whole `DocumentScope` by value,
+copying five `MultiArrayList` values and their slices per call. Scope
+lookups call them thousands of times per request, so they now take a
+`*const DocumentScope`; every call site already had an lvalue and needed
+no changes.
+
+Post-edit `semanticTokens/full` on the doc-comment fixture: about -2.7%
+across six interleaved pairs (five favoring the change; host load made
+the absolute minima swing between 990 and 1370 us), the plain fixture
+about -1.6%, inlay hints unchanged. The full suite is green.
