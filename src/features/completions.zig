@@ -507,7 +507,12 @@ fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Ana
     const documentation: ?types.Documentation = if (doc_comments.items.len > 0) .{
         .markup_content = .{
             .kind = if (builder.server.client_capabilities.completion_doc_supports_md) .markdown else .plaintext,
-            .value = try std.mem.join(builder.arena, "\n\n", doc_comments.items),
+            // A single block is already allocated; only multiple blocks need
+            // to be joined into a new string.
+            .value = if (doc_comments.items.len == 1)
+                doc_comments.items[0]
+            else
+                try std.mem.join(builder.arena, "\n\n", doc_comments.items),
         },
     } else null;
 

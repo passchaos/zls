@@ -1479,3 +1479,15 @@ interleaved, 21 rounds per run: minima 1984.8/1993.2/2009.2/2002.5/2047.2/
 1954.6 us). Document symbols on the same file stayed within noise (about
 515 us), the doc-free benchmark file stayed within noise (about 800 us),
 and the full suite stays green.
+
+## Single doc block without a join
+
+Completion joined a declaration's doc blocks into a new string even when
+there was only one block, which is the common case. A single block is now
+used directly; only multiple blocks allocate a joined string.
+
+The doc-comment-heavy completion workload measured minima
+715.5/724.3/740.6/721.5/713.0/736.7 us before and
+701.1/709.5/724.6/701.9/709.7/698.1 us after (averages 725.3 us and
+707.5 us, about 2.5% faster). The doc-free benchmark file is unaffected
+because items without documentation never reach this path.
