@@ -474,7 +474,18 @@ fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Ana
 
     var doc_comments_buffer: [3][]const u8 = undefined;
     var doc_comments: std.ArrayList([]const u8) = .initBuffer(&doc_comments_buffer);
-    if (try decl_handle.docComments(builder.arena)) |docs| {
+
+    const maybe_resolved_ty = try decl_handle.resolveType(builder.analyser);
+
+    // A resolved function type already carries this declaration's doc
+    // comments, so reuse them instead of scanning the tokens again.
+    var resolved_function_docs: ?[]const u8 = null;
+    if (maybe_resolved_ty) |resolve_ty| {
+        if (resolve_ty.data == .function) resolved_function_docs = resolve_ty.data.function.doc_comments;
+    }
+    if (resolved_function_docs) |docs| {
+        doc_comments.appendAssumeCapacity(docs);
+    } else if (try decl_handle.docComments(builder.arena)) |docs| {
         doc_comments.appendAssumeCapacity(docs);
     }
     if (try builder.analyser.resolveVarDeclAlias(decl_handle)) |definition_decl| {
@@ -484,8 +495,6 @@ fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Ana
             }
         }
     }
-
-    const maybe_resolved_ty = try decl_handle.resolveType(builder.analyser);
 
     if (maybe_resolved_ty) |resolve_ty| {
         if (try resolve_ty.docComments(builder.arena)) |docs| {

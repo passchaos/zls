@@ -1448,3 +1448,19 @@ is dominated by reparsing (about 0.9 ms per edit on the large file), which
 happens in the untimed `didChange` handler. Skipping the doc-comment token
 scan when a file has no doc comments was tried and stayed within noise, so
 the scan remains.
+
+## Doc comment extraction
+
+Completions collect doc comments for every declaration. The extraction
+built a line list and then joined it into a second allocation, and a
+function declaration's comments were collected twice: once by the resolved
+function type and again by `declToCompletion`. The collector now sizes the
+joined text up front and fills it in one allocation, and `declToCompletion`
+reuses the doc comments already attached to a resolved function type.
+
+A 2,162-line file whose declarations each carry a 3-line doc comment
+measured: minima 839.7/805.3/814.5/817.8/810.8/803.8 us before and
+715.6/718.2/719.6/735.3/733.7/726.4 us after (averages 815.3 us and
+724.8 us, about 11% faster; medians 822.0 us and 731.4 us). The doc-free
+benchmark file stayed within noise (about 306-312 us), and the full suite
+stays green (1372/1372 with all analysis and build-runner checks).

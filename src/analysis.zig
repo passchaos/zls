@@ -495,31 +495,47 @@ pub fn getDocCommentTokenIndex(tree: *const Ast, base_token: Ast.TokenIndex) ?As
 }
 
 pub fn collectDocComments(allocator: std.mem.Allocator, tree: *const Ast, doc_comments: Ast.TokenIndex, container_doc: bool) error{OutOfMemory}![]const u8 {
-    var lines: std.ArrayList([]const u8) = .empty;
-    defer lines.deinit(allocator);
-
+    // Size the joined text up front so it needs one allocation instead of a
+    // line list plus the final string.
+    var raw_total: usize = 0;
+    var stripped_total: usize = 0;
+    var line_count: usize = 0;
     var lines_start_with_space = true;
-
     var curr_line_tok = doc_comments;
     while (true) : (curr_line_tok += 1) {
         const comm = tree.tokenTag(curr_line_tok);
         if ((container_doc and comm == .container_doc_comment) or (!container_doc and comm == .doc_comment)) {
             const line = tree.tokenSlice(curr_line_tok)[3..];
             if (line.len > 1 and line[0] != ' ') lines_start_with_space = false;
-            try lines.append(allocator, line);
+            raw_total += line.len;
+            stripped_total += if (line.len > 1 and line[0] == ' ') line.len - 1 else line.len;
+            line_count += 1;
         } else break;
     }
+    if (line_count == 0) return "";
+    const total = (if (lines_start_with_space) stripped_total else raw_total) + line_count - 1;
 
-    // If all of the lines that aren't empty start with a space, remove the first space
-    if (lines_start_with_space) {
-        for (lines.items, 0..) |line, i| {
-            if (line.len > 1 and line[0] == ' ') {
-                lines.items[i] = line[1..];
+    const buffer = try allocator.alloc(u8, total);
+    var index: usize = 0;
+    curr_line_tok = doc_comments;
+    var first = true;
+    while (true) : (curr_line_tok += 1) {
+        const comm = tree.tokenTag(curr_line_tok);
+        if ((container_doc and comm == .container_doc_comment) or (!container_doc and comm == .doc_comment)) {
+            // If all of the lines that aren't empty start with a space, remove the first space
+            var line = tree.tokenSlice(curr_line_tok)[3..];
+            if (lines_start_with_space and line.len > 1 and line[0] == ' ') line = line[1..];
+            if (!first) {
+                buffer[index] = '\n';
+                index += 1;
             }
-        }
+            @memcpy(buffer[index..][0..line.len], line);
+            index += line.len;
+            first = false;
+        } else break;
     }
-
-    return try std.mem.join(allocator, "\n", lines.items);
+    std.debug.assert(index == total);
+    return buffer;
 }
 
 /// Gets a function's keyword, name, arguments and return value.
