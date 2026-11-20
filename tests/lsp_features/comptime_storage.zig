@@ -1,5 +1,7 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testCompletion = @import("completion.zig").testCompletion;
+const testCompletionWithBuiltinMode = @import("completion.zig").testCompletionWithBuiltinMode;
 
 test "comptime TypeOf operands agree with Zig" {
     try testCases(@import("../fixtures/comptime_typeof.zig"), @embedFile("../fixtures/comptime_typeof.zig"), .{
@@ -1248,10 +1250,10 @@ fn testCases(comptime fixture: type, comptime fixture_source: []const u8, compti
             .{ fixture_source, name },
         );
         defer std.testing.allocator.free(source);
-        try testCompletion(source, &.{
+        try testCompletionWithBuiltinMode(source, &.{
             .{ .label = "first", .kind = .Field, .detail = @typeName(@FieldType(Expected, "first")) },
             .{ .label = "second", .kind = .Field, .detail = @typeName(@FieldType(Expected, "second")) },
             .{ .label = "third", .kind = .Field, .detail = @typeName(@FieldType(Expected, "third")) },
-        });
+        }, builtin.mode);
     }
 }

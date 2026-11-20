@@ -29154,6 +29154,18 @@ pub fn testCompletion(source: []const u8, expected_completions: []const Completi
     try testCompletionWithOptions(source, expected_completions, .{});
 }
 
+/// Like `testCompletion`, but pins the analysed `builtin.mode` to the mode the
+/// test binary itself was compiled with. Layout expectations computed with
+/// `@sizeOf`/`@alignOf` in the test binary must be evaluated under the same
+/// optimize mode inside zls.
+pub fn testCompletionWithBuiltinMode(
+    source: []const u8,
+    expected_completions: []const Completion,
+    mode: std.builtin.OptimizeMode,
+) !void {
+    try testCompletionWithOptions(source, expected_completions, .{ .builtin_mode = mode });
+}
+
 fn testCompletionWithOptions(
     source: []const u8,
     expected_completions: []const Completion,
@@ -29164,6 +29176,7 @@ fn testCompletionWithOptions(
         check_order: bool = false,
         check_null_fields: bool = false,
         allow_additional_completions: bool = false,
+        builtin_mode: ?std.builtin.OptimizeMode = null,
     },
 ) !void {
     const cursor_idx = std.mem.find(u8, source, "<cursor>").?;
@@ -29172,6 +29185,18 @@ fn testCompletionWithOptions(
 
     var ctx: Context = try .init();
     defer ctx.deinit();
+
+    if (options.builtin_mode) |mode| {
+        const arena = ctx.arena.allocator();
+        const builtin_uri = try zls.Uri.fromPath(arena, "/__zls_test_builtin.zig");
+        const builtin_source = try std.fmt.allocPrint(
+            arena,
+            "const std = @import(\"std\"); pub const mode: std.builtin.OptimizeMode = .{s};\n",
+            .{@tagName(mode)},
+        );
+        _ = try ctx.addDocument(.{ .source = builtin_source, .uri = builtin_uri });
+        ctx.server.document_store.config.builtin_path = "/__zls_test_builtin.zig";
+    }
 
     ctx.server.client_capabilities.completion_doc_supports_md = true;
     ctx.server.client_capabilities.supports_snippets = true;
