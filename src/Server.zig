@@ -2139,12 +2139,21 @@ fn processMessage(server: *Server, arena: std.mem.Allocator, message: Message) E
     return null;
 }
 
+/// Release a serialized response. The bytes are never read again, so the
+/// safe-mode poison pass that `free` would run over the whole message is
+/// skipped; both the direct writers and the generic serializer allocate with
+/// byte alignment.
+fn freeSerializedMessage(server: *Server, message: []u8) void {
+    if (message.len == 0) return;
+    server.allocator.rawFree(message, .of(u8), @returnAddress());
+}
+
 fn processMessageReportError(server: *Server, arena_state: std.heap.ArenaAllocator.State, message: Message) std.Io.Cancelable!void {
     var arena_allocator = arena_state.promote(server.allocator);
     defer arena_allocator.deinit();
 
     if (server.processMessage(arena_allocator.allocator(), message)) |json_message| {
-        server.allocator.free(json_message orelse return);
+        freeSerializedMessage(server, json_message orelse return);
     } else |err| {
         if (err == error.Canceled) return error.Canceled;
         log.err("failed to process {f}: {}", .{ fmtMessage(message), err });
@@ -2174,7 +2183,7 @@ fn processMessageReportError(server: *Server, arena_state: std.heap.ArenaAllocat
                     error.Canceled => return error.Canceled,
                     else => return,
                 };
-                server.allocator.free(json_message);
+                freeSerializedMessage(server, json_message);
             },
             .notification, .response => return,
         }
