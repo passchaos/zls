@@ -2471,3 +2471,10 @@ rounds per run: minima 500.0/499.3 us before and 488.8/491.1 us after
 (about 2%); a second round under higher host load was mixed. Plain
 completion (about 240 lookups per request) stayed within noise. The full
 suite is green.
+
+## Assume-capacity token buffer appends did not measure
+
+The semantic token buffer is pre-reserved from the AST token count, but
+appending through `appendSlice` also covers trivia comments past that
+reservation. Adding an `appendSliceAssumeCapacity` fast path for the
+reserved case stayed within noise on the plain file, so it was reverted.
