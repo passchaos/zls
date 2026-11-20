@@ -535,11 +535,13 @@ pub fn collectDocComments(allocator: std.mem.Allocator, tree: *const Ast, doc_co
     var stripped_total: usize = 0;
     var line_count: usize = 0;
     var lines_start_with_space = true;
+    var first_line: []const u8 = "";
     var curr_line_tok = doc_comments;
     while (true) : (curr_line_tok += 1) {
         const comm = tree.tokenTag(curr_line_tok);
         if ((container_doc and comm == .container_doc_comment) or (!container_doc and comm == .doc_comment)) {
             const line = docCommentSlice(tree, curr_line_tok)[3..];
+            if (line_count == 0) first_line = line;
             if (line.len > 1 and line[0] != ' ') lines_start_with_space = false;
             raw_total += line.len;
             stripped_total += if (line.len > 1 and line[0] == ' ') line.len - 1 else line.len;
@@ -547,6 +549,11 @@ pub fn collectDocComments(allocator: std.mem.Allocator, tree: *const Ast, doc_co
         } else break;
     }
     if (line_count == 0) return "";
+    // A single line needs no join; the slice points into the source.
+    if (line_count == 1) {
+        if (lines_start_with_space and first_line.len > 1 and first_line[0] == ' ') return first_line[1..];
+        return first_line;
+    }
     const total = (if (lines_start_with_space) stripped_total else raw_total) + line_count - 1;
 
     const buffer = try allocator.alloc(u8, total);
