@@ -4213,3 +4213,10 @@ CPU-time timer, 21 rounds, three interleaved pairs) went from minima
 1613.8/1620.5/1594.9 us to 1521.9/1499.7/1533.3 us (about -5%); the
 range request over lines 0-1000 from 105.1/106.3 us to 101.0/103.5 us,
 and the doc-comment fixture from 103.4 us to 96.4 us.
+
+The folding line-comment pass now skips trivia gaps shorter than two
+bytes as well, since a line comment needs `//`. Replayed folding
+ranges on `src/analysis.zig` (about 1 MB, post-edit, CPU-time timer,
+21 rounds, three interleaved pairs) went from minima
+1852.5/1853.5/1818.3 us to 1463.2/1475.4/1495.9 us (about -19%); the
+doc-comment fixture (501 rounds) went from 82.9 us to 71.3 us.

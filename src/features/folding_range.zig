@@ -249,7 +249,8 @@ fn addLineCommentRanges(
     for (0..builder.tree.tokens.len) |i| {
         const token: Ast.TokenIndex = @intCast(i);
         const token_start = builder.tree.tokenStart(token);
-        if (trivia_start < token_start)
+        // A line comment needs at least `//`.
+        if (trivia_start + 2 <= token_start)
             try addLineCommentRangesInTrivia(builder, trivia_start, token_start);
         if (token_lengths) |lengths| {
             trivia_start = token_start + lengths[i];
