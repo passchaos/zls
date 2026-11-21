@@ -4143,3 +4143,21 @@ renaming a function (which bumps the structural generation).
 three interleaved pairs: minima 3136.5/3175.3/3299.2 us before and
 214.0/280.7/214.8 us after (about -93%). On the doc-comment fixture
 (201 rounds) minima went from 398.9 us to 149.4 us.
+
+## Document highlights replay occurrence tokens
+
+Highlights of one symbol are the same occurrences after a trivia-only
+edit; only their ranges move. The reference builder can now record the
+occurrence tokens, and the store caches them per creation id, checked
+against the structural generation, the target declaration (file hash,
+name token, target count), and the encoding. A matching request
+rebuilds each range from the token with the cached line index and
+stores the result in the encoded highlight cache (ranges are plain
+values). A test compares highlights with a fresh computation after a
+comment edit and after renaming a reference (which bumps the
+structural generation).
+
+`src/analysis.zig` (about 1 MB), highlight at line 352 (`Analyser`),
+post-edit, CPU-time timer, 21 rounds, three interleaved pairs: minima
+3402.2/3344.3/3326.3 us before and 43.5/43.2/43.8 us after (about
+-99%).

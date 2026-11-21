@@ -79,6 +79,8 @@ const Builder = struct {
     position_cursor: ?offsets.PositionCursor = null,
     identifier_scope_loc: ?offsets.Loc = null,
     identifier_scope_matches: bool = false,
+    /// Occurrence tokens, recorded for the structural highlight cache.
+    record_tokens: ?*std.ArrayList(Ast.TokenIndex) = null,
 
     fn add(self: *Builder, handle: *DocumentStore.Handle, token_index: Ast.TokenIndex) error{OutOfMemory}!void {
         for (self.target_symbols, self.did_add_target_symbols) |target_symbol, *did_add| {
@@ -90,6 +92,9 @@ const Builder = struct {
         if (self.current_handle != handle) {
             self.current_handle = handle;
             self.position_cursor = .init(handle.tree.source, self.encoding);
+        }
+        if (self.record_tokens) |tokens| {
+            try tokens.append(self.analyser.arena, token_index);
         }
         try self.locations.append(self.analyser.arena, .{
             .uri = handle.uri.raw,
@@ -313,6 +318,8 @@ fn symbolReferences(
     include_decl: bool,
     /// The file on which the request was initiated.
     current_handle: *DocumentStore.Handle,
+    /// Receives the occurrence tokens, for the structural highlight cache.
+    record_tokens: ?*std.ArrayList(Ast.TokenIndex),
 ) Analyser.Error!std.ArrayList(types.Location) {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
@@ -365,6 +372,7 @@ fn symbolReferences(
         .local_only_decl = local_node != null,
         .encoding = encoding,
         .did_add_target_symbols = did_add_target_symbols,
+        .record_tokens = record_tokens,
     };
 
     blk: {
@@ -910,6 +918,7 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
                     server.offset_encoding,
                     include_decl,
                     handle,
+                    null,
                 );
                 server.document_store.putCachedReferences(cache_key, references.items) catch {};
                 return .{ .references = references.items };
@@ -932,6 +941,29 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
                 if (server.document_store.getCachedHighlights(cache_key)) |cached| {
                     return .{ .highlight = @constCast(cached) };
                 }
+                // Occurrence tokens survive trivia-only edits; replaying them
+                // only recomputes ranges.
+                if (server.document_store.getHighlightTokens(handle.creation_id)) |cached_tokens| {
+                    if (cached_tokens.structural_generation == handle.structural_generation and
+                        cached_tokens.target_uri_hash == target.handle.uri.hash() and
+                        cached_tokens.name_token == @as(u32, @intCast(target.nameToken())) and
+                        cached_tokens.target_count == @as(u32, @intCast(target_decls.len)) and
+                        cached_tokens.encoding == @intFromEnum(server.offset_encoding))
+                    {
+                        const line_starts = try handle.getLineStarts();
+                        var highlights: std.ArrayList(types.DocumentHighlight) = try .initCapacity(arena, cached_tokens.tokens.len);
+                        for (cached_tokens.tokens) |token| {
+                            const loc = offsets.tokenToLoc(&handle.tree, @intCast(token));
+                            highlights.appendAssumeCapacity(.{
+                                .range = offsets.locToRangeIndexed(line_starts, handle.tree.source, loc, server.offset_encoding),
+                                .kind = .Text,
+                            });
+                        }
+                        server.document_store.putCachedHighlights(cache_key, highlights.items) catch {};
+                        return .{ .highlight = highlights.items };
+                    }
+                }
+                var recorded_tokens: std.ArrayList(Ast.TokenIndex) = .empty;
                 const symbol_locations = try symbolReferences(
                     &analyser,
                     request,
@@ -939,6 +971,7 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
                     server.offset_encoding,
                     include_decl,
                     handle,
+                    &recorded_tokens,
                 );
                 var highlights: std.ArrayList(types.DocumentHighlight) = try .initCapacity(arena, symbol_locations.items.len);
                 for (symbol_locations.items) |loc| {
@@ -947,6 +980,21 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
                         .range = loc.range,
                         .kind = .Text,
                     });
+                }
+                if (recorded_tokens.items.len != 0 and recorded_tokens.items.len <= 4096) {
+                    const tokens = server.document_store.allocator.alloc(u32, recorded_tokens.items.len) catch null;
+                    if (tokens) |buffer| {
+                        for (recorded_tokens.items, buffer) |token, *out| out.* = @intCast(token);
+                        server.document_store.putHighlightTokens(.{
+                            .creation_id = handle.creation_id,
+                            .structural_generation = handle.structural_generation,
+                            .target_uri_hash = target.handle.uri.hash(),
+                            .name_token = @intCast(target.nameToken()),
+                            .target_count = @intCast(target_decls.len),
+                            .encoding = @intFromEnum(server.offset_encoding),
+                            .tokens = buffer,
+                        });
+                    }
                 }
                 server.document_store.putCachedHighlights(cache_key, highlights.items) catch {};
                 return .{ .highlight = highlights.items };
@@ -968,6 +1016,7 @@ pub fn referencesHandler(server: *Server, arena: std.mem.Allocator, request: Gen
                 server.offset_encoding,
                 include_decl,
                 handle,
+                null,
             ),
         };
     };

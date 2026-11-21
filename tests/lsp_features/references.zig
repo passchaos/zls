@@ -996,3 +996,67 @@ test "references cache follows edits" {
     const after = try Check.referencesAt(&ctx, uri, .{ .line = 1, .character = 17 }, true);
     try std.testing.expectEqual(@as(usize, 2), after.len);
 }
+
+test "document highlight tokens replay across trivia edits" {
+    const source =
+        \\const value = 1;
+        \\const doubled = value + value;
+        \\// comment
+    ;
+    const edited =
+        \\const value = 1;
+        \\const doubled = value + value;
+        \\// edited comment
+    ;
+    const renamed =
+        \\const value = 1;
+        \\const doubled = valu + value;
+        \\// edited comment
+    ;
+
+    const Check = struct {
+        fn highlightsAt(context: *Context, document: zls.Uri, position: types.Position) ![]const types.DocumentHighlight {
+            const params: types.DocumentHighlight.Params = .{
+                .textDocument = .{ .uri = document.raw },
+                .position = position,
+            };
+            return (try context.server.sendRequestSync(context.arena.allocator(), "textDocument/documentHighlight", params)) orelse &.{};
+        }
+
+        fn change(context: *Context, document: zls.Uri, version: i32, text: []const u8) !void {
+            _ = try context.server.sendNotificationSync(context.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+                .textDocument = .{ .uri = document.raw, .version = version },
+                .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
+            });
+        }
+
+        fn expectMatchesFresh(source_text: []const u8, actual: []const types.DocumentHighlight) !void {
+            var fresh: Context = try .init();
+            defer fresh.deinit();
+            const fresh_uri = try fresh.addDocument(.{ .source = source_text });
+            const expected = try highlightsAt(&fresh, fresh_uri, .{ .line = 1, .character = 17 });
+            try std.testing.expectEqual(expected.len, actual.len);
+            for (expected, actual) |expected_highlight, actual_highlight| {
+                try std.testing.expectEqual(expected_highlight.kind, actual_highlight.kind);
+                try std.testing.expectEqual(expected_highlight.range.start, actual_highlight.range.start);
+                try std.testing.expectEqual(expected_highlight.range.end, actual_highlight.range.end);
+            }
+        }
+    };
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    const uri = try ctx.addDocument(.{ .source = source });
+
+    const first = try Check.highlightsAt(&ctx, uri, .{ .line = 1, .character = 17 });
+    try std.testing.expectEqual(@as(usize, 3), first.len);
+    try Check.expectMatchesFresh(source, first);
+
+    // A comment edit keeps the structural generation; the tokens replay.
+    try Check.change(&ctx, uri, 421, edited);
+    try Check.expectMatchesFresh(edited, try Check.highlightsAt(&ctx, uri, .{ .line = 1, .character = 17 }));
+
+    // Renaming a reference changes the tree; highlights are recomputed.
+    try Check.change(&ctx, uri, 422, renamed);
+    try Check.expectMatchesFresh(renamed, try Check.highlightsAt(&ctx, uri, .{ .line = 1, .character = 17 }));
+}
