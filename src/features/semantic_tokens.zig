@@ -139,7 +139,8 @@ const Builder = struct {
         // emitted token instead of rescanning its text. A range request stops
         // the scan at its end so later comments are not emitted.
         const scan_end = if (self.bounded) @min(self.range_end, loc.start) else loc.start;
-        try self.handleComments(self.source_index, scan_end);
+        // A comment needs at least `//`; shorter gaps cannot contain one.
+        if (scan_end >= self.source_index + 2) try self.handleComments(self.source_index, scan_end);
         if (!try self.addDirect(token_type, token_modifiers, loc)) return;
         if (self.record_types) |record_types| {
             // Replaying assumes the walk emits tokens in source order.
