@@ -4220,3 +4220,13 @@ ranges on `src/analysis.zig` (about 1 MB, post-edit, CPU-time timer,
 21 rounds, three interleaved pairs) went from minima
 1852.5/1853.5/1818.3 us to 1463.2/1475.4/1495.9 us (about -19%); the
 doc-comment fixture (501 rounds) went from 82.9 us to 71.3 us.
+
+The recorded token classes now also keep the ascending list of emitted
+token indices, so a full replay visits only emitted tokens instead of
+scanning every token slot, and a range replay binary-searches the list
+for its span. Replayed full semantic tokens on `src/analysis.zig`
+(about 1 MB, post-edit, CPU-time timer, 21 rounds, three interleaved
+pairs) went from minima 1875.8/1879.5/1903.4 us to
+1792.1/1858.1/1855.9 us (about -3%); the range request stayed within
+noise across five pairs, and the doc-comment fixture went from 124.3 us
+to 119.3 us.

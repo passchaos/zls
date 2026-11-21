@@ -123,6 +123,9 @@ const Builder = struct {
     token_lengths_base: usize = 0,
     /// When set, receives the emitted tokens' byte lengths.
     record_lengths: ?[]u32 = null,
+    /// When set, receives the emitted token indices.
+    record_token_list: ?*std.ArrayListUnmanaged(u32) = null,
+    record_token_allocator: std.mem.Allocator = undefined,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -154,6 +157,7 @@ const Builder = struct {
                 record_types[index] = @intCast(@intFromEnum(token_type) + 1);
                 self.record_mods.?[index] = @bitCast(token_modifiers);
                 self.record_lengths.?[index] = @intCast(loc.end - loc.start);
+                try self.record_token_list.?.append(self.record_token_allocator, token);
             }
         }
     }
@@ -1395,20 +1399,43 @@ pub fn writeSemanticTokens(
             {
                 builder.token_lengths = cached.lengths;
                 builder.token_lengths_base = cached.valid_start;
-                var token_index = span_start;
-                while (token_index < span_end) : (token_index += 1) {
-                    const encoded = cached.types[token_index - cached.valid_start];
-                    if (encoded == 0) continue;
+                // The emitted token list is ascending; a range request only
+                // replays the tokens inside its span.
+                var first: usize = 0;
+                var last: usize = cached.tokens.len;
+                if (span_start != 0 or span_end != starts.len) {
+                    var low: usize = 0;
+                    var high: usize = cached.tokens.len;
+                    while (low < high) {
+                        const middle = low + (high - low) / 2;
+                        if (cached.tokens[middle] < span_start) low = middle + 1 else high = middle;
+                    }
+                    first = low;
+                    high = cached.tokens.len;
+                    while (low < high) {
+                        const middle = low + (high - low) / 2;
+                        if (cached.tokens[middle] < span_end) low = middle + 1 else high = middle;
+                    }
+                    last = low;
+                }
+                for (cached.tokens[first..last]) |token| {
+                    const index = token - cached.valid_start;
+                    const encoded = cached.types[index];
                     const token_type: TokenType = @enumFromInt(encoded - 1);
-                    const token_mods: TokenModifiers = @bitCast(cached.mods[token_index - cached.valid_start]);
-                    try builder.add(@intCast(token_index), token_type, token_mods);
+                    const token_mods: TokenModifiers = @bitCast(cached.mods[index]);
+                    try builder.add(@intCast(token), token_type, token_mods);
                 }
                 return try builder.finish();
             }
         }
     }
 
-    var recorded: ?struct { types: []u8, mods: []u16, lengths: []u32 } = null;
+    var recorded: ?struct {
+        types: []u8,
+        mods: []u16,
+        lengths: []u32,
+        tokens: std.ArrayListUnmanaged(u32),
+    } = null;
     if (cacheable) {
         const count = span_end - span_start;
         const record_types = try store.allocator.alloc(u8, count);
@@ -1422,7 +1449,14 @@ pub fn writeSemanticTokens(
         builder.record_mods = record_mods;
         builder.record_lengths = record_lengths;
         builder.record_base = span_start;
-        recorded = .{ .types = record_types, .mods = record_mods, .lengths = record_lengths };
+        recorded = .{
+            .types = record_types,
+            .mods = record_mods,
+            .lengths = record_lengths,
+            .tokens = .empty,
+        };
+        builder.record_token_list = &recorded.?.tokens;
+        builder.record_token_allocator = store.allocator;
     }
 
     var nodes = if (loc) |l| try ast.nodesAtLoc(arena, &handle.tree, l) else handle.tree.rootDecls();
@@ -1436,8 +1470,15 @@ pub fn writeSemanticTokens(
     }
 
     const result = try builder.finish();
-    if (recorded) |record| {
+    if (recorded) |*record| {
         if (builder.record_valid) {
+            const tokens = record.tokens.toOwnedSlice(store.allocator) catch {
+                store.allocator.free(record.types);
+                store.allocator.free(record.mods);
+                store.allocator.free(record.lengths);
+                record.tokens.deinit(store.allocator);
+                return result;
+            };
             store.putTokenClassification(.{
                 .creation_id = handle.creation_id,
                 .structural_generation = handle.structural_generation,
@@ -1448,11 +1489,13 @@ pub fn writeSemanticTokens(
                 .types = record.types,
                 .mods = record.mods,
                 .lengths = record.lengths,
+                .tokens = tokens,
             });
         } else {
             store.allocator.free(record.types);
             store.allocator.free(record.mods);
             store.allocator.free(record.lengths);
+            record.tokens.deinit(store.allocator);
         }
     }
     return result;
