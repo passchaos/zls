@@ -4230,3 +4230,23 @@ pairs) went from minima 1875.8/1879.5/1903.4 us to
 1792.1/1858.1/1855.9 us (about -3%); the range request stayed within
 noise across five pairs, and the doc-comment fixture went from 124.3 us
 to 119.3 us.
+
+## Completion skips callsite scans for function signatures
+
+Global completion resolves the type of every visible declaration to
+build item details, kinds, and snippets. For a function whose signature
+contains `@TypeOf(<anytype parameter>)`, resolving that parameter type
+ran `resolveCallsiteReferences`, which scans every call site of the
+function across the workspace and resolves each argument just to refine
+an anytype parameter. The signature formatter prints anytype parameters
+as `anytype` regardless of that refinement, so completion now disables
+`collect_callsite_references` while resolving a function declaration's
+type. Non-function declarations and field-access completion keep the
+callsite inference.
+
+`src/analysis.zig` (about 1 MB), completion at line 352 after a trivia
+edit, CPU-time timer, 21 rounds, three interleaved pairs: minima
+5567.4/5843.4/5535.4 us before and 2732.5/2665.5/2716.7 us after
+(about -51%). Completion responses at four positions in the same file
+(including inside the affected function body) were byte-identical
+before and after, and the completion tests stayed at 737/737.

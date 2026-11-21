@@ -498,7 +498,18 @@ fn declToCompletion(builder: *Builder, decl_handle: Analyser.DeclWithHandle) Ana
     var doc_comments_buffer: [3][]const u8 = undefined;
     var doc_comments: std.ArrayList([]const u8) = .initBuffer(&doc_comments_buffer);
 
-    const maybe_resolved_ty = try decl_handle.resolveType(builder.analyser);
+    // Function signatures are formatted from the resolved prototype; anytype
+    // parameters inside a `@TypeOf(...)` parameter type print as `anytype`
+    // either way, so skip the callsite scan that would resolve them.
+    const maybe_resolved_ty = blk: {
+        const is_function_decl = decl_handle.decl == .ast_node and
+            decl_handle.handle.tree.nodeTag(decl_handle.decl.ast_node) == .fn_decl;
+        if (!is_function_decl) break :blk try decl_handle.resolveType(builder.analyser);
+        const old_callsite = builder.analyser.collect_callsite_references;
+        builder.analyser.collect_callsite_references = false;
+        defer builder.analyser.collect_callsite_references = old_callsite;
+        break :blk try decl_handle.resolveType(builder.analyser);
+    };
 
     // A resolved function type already carries this declaration's doc
     // comments, so reuse them instead of scanning the tokens again.
