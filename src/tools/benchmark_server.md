@@ -4197,3 +4197,11 @@ edit, CPU-time timer, 21 rounds, three interleaved pairs: minima
 (about -40%). The range request over lines 0-1000 improved from minima
 124.7/125.0 us to 104.7/109.3 us, and the doc-comment fixture from
 138.0 us to 104.3 us.
+
+The `//#region` scan in folding ranges used the linear three-byte
+substring search; it now finds slashes with the vectorized scalar
+search and checks the following bytes. Replayed folding ranges on
+`src/analysis.zig` (about 1 MB, post-edit, CPU-time timer, 21 rounds,
+three interleaved pairs) went from minima 2361.6/2255.0/2352.5 us to
+1831.1/1837.8/1812.3 us (about -20%); the doc-comment fixture (501
+rounds) went from 143.5 us to 84.6 us.

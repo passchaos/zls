@@ -690,14 +690,19 @@ pub fn generateFoldingRanges(arena: std.mem.Allocator, handle: *DocumentStore.Ha
     var stack: std.ArrayList(usize) = .empty;
     defer stack.deinit(arena);
 
+    // Scan for slashes with the vectorized scalar search instead of the
+    // linear three-byte substring search.
     var i: usize = 0;
-    while (std.mem.findPos(u8, tree.source, i, "//#")) |possible_region| {
-        i = possible_region + "//#".len;
-        i = std.mem.findScalarPos(u8, tree.source, i, '\n') orelse tree.source.len;
+    while (std.mem.findScalarPos(u8, tree.source, i, '/')) |slash| {
+        if (slash + 2 >= tree.source.len or tree.source[slash + 1] != '/' or tree.source[slash + 2] != '#') {
+            i = slash + 1;
+            continue;
+        }
+        i = std.mem.findScalarPos(u8, tree.source, slash + "//#".len, '\n') orelse tree.source.len;
 
-        if (std.mem.startsWith(u8, tree.source[possible_region..], "//#region")) {
-            try stack.append(arena, possible_region);
-        } else if (std.mem.startsWith(u8, tree.source[possible_region..], "//#endregion")) {
+        if (std.mem.startsWith(u8, tree.source[slash..], "//#region")) {
+            try stack.append(arena, slash);
+        } else if (std.mem.startsWith(u8, tree.source[slash..], "//#endregion")) {
             const start_index = stack.pop() orelse break; // null means there are more endregions than regions
             try builder.region_locations.append(arena, .{
                 .loc = .{
