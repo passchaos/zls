@@ -104,6 +104,8 @@ inlay_hint_tokens: std.ArrayListUnmanaged(CachedInlayHintTokens) = .empty,
 document_symbol_tokens: std.ArrayListUnmanaged(CachedDocumentSymbols) = .empty,
 /// Highlight occurrence tokens for one symbol of one structural version.
 highlight_tokens: std.ArrayListUnmanaged(CachedHighlightTokens) = .empty,
+/// Token-based folding ranges for one structural version of a document.
+folding_range_tokens: std.ArrayListUnmanaged(CachedFoldingRangeTokens) = .empty,
 transport: ?*lsp.Transport = null,
 lsp_capabilities: struct {
     supports_work_done_progress: bool = false,
@@ -265,6 +267,32 @@ pub const ReferencesCacheKey = struct {
 pub const CachedReferenceLocation = struct {
     uri: []u8,
     range: lsp.types.Range,
+};
+
+/// One cached token-based folding range (doc comments, imports, and nodes).
+pub const CachedFoldingRange = struct {
+    loc: offsets.Loc,
+    kind: ?lsp.types.FoldingRange.Kind,
+};
+
+/// Token-based folding ranges for one structural document version. Line
+/// comments and `//#region` markers are recomputed per request because they
+/// depend on the source text; trivia-only edits append shifts here.
+pub const CachedFoldingRangeTokens = struct {
+    creation_id: u64,
+    structural_generation: u32,
+    /// Number of leading ranges that came from the doc-comment token loop.
+    doc_comment_count: u32,
+    ranges: []CachedFoldingRange,
+    /// Byte length of every token, so replays do not re-scan token lexemes.
+    token_lengths: []u32,
+    shift_count: u8,
+    shifts: [folding_range_shift_limit]FoldingRangeShift,
+};
+
+pub const FoldingRangeShift = struct {
+    old_end: u32,
+    delta: i32,
 };
 
 /// Highlight occurrence tokens for one target symbol and structural
@@ -446,6 +474,8 @@ const token_classification_cache_limit = 2;
 const inlay_hint_token_cache_limit = 2;
 const document_symbol_token_cache_limit = 2;
 const highlight_token_cache_limit = 2;
+const folding_range_token_cache_limit = 2;
+pub const folding_range_shift_limit = 8;
 const references_cache_max_locations = 4096;
 /// Viewport requests repeat far more often than whole-document requests, and
 /// copying a large result costs more than the recompute saves for them, so
@@ -1056,11 +1086,29 @@ pub const Handle = struct {
         // Appending only trivia leaves the AST, token stream, imports, and
         // scope locations unchanged; reuse them instead of reparsing.
         switch (try handle.refreshTriviaOnly(old_handle, text, prefix, old_end, delta, allocator)) {
-            .parsed => {},
-            .trivia => return,
+            .parsed => {
+                if (handle.creation_id != 0) {
+                    handle.impl.store.removeFoldingRangeTokens(handle.creation_id);
+                }
+            },
+            .trivia => {
+                // Token-based folding ranges only move with the edit.
+                if (handle.creation_id != 0) {
+                    handle.impl.store.appendFoldingRangeShift(
+                        handle.creation_id,
+                        handle.structural_generation,
+                        old_end,
+                        delta,
+                    );
+                }
+                return;
+            },
             .content => {
                 // Token tags or text changed; analysis keyed by token index is
                 // no longer valid.
+                if (handle.creation_id != 0) {
+                    handle.impl.store.removeFoldingRangeTokens(handle.creation_id);
+                }
                 handle.structural_generation +%= 1;
                 return;
             },
@@ -2075,6 +2123,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.document_symbol_tokens.deinit(self.allocator);
     self.clearHighlightTokensLocked();
     self.highlight_tokens.deinit(self.allocator);
+    self.clearFoldingRangeTokensLocked();
+    self.folding_range_tokens.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -2690,6 +2740,90 @@ fn clearHighlightTokensLocked(self: *DocumentStore) void {
     self.highlight_tokens.clearRetainingCapacity();
 }
 
+pub fn getFoldingRangeTokens(self: *DocumentStore, creation_id: u64) ?CachedFoldingRangeTokens {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.folding_range_tokens.items) |entry| {
+        if (entry.creation_id == creation_id) return entry;
+    }
+    return null;
+}
+
+/// Cache token-based folding ranges. The store takes ownership of `ranges`.
+pub fn putFoldingRangeTokens(self: *DocumentStore, entry: CachedFoldingRangeTokens) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.folding_range_tokens.items) |*existing| {
+        if (existing.creation_id == entry.creation_id) {
+            self.allocator.free(existing.ranges);
+            self.allocator.free(existing.token_lengths);
+            existing.* = entry;
+            return;
+        }
+    }
+    if (self.folding_range_tokens.items.len >= folding_range_token_cache_limit) {
+        const oldest = self.folding_range_tokens.orderedRemove(0);
+        self.allocator.free(oldest.ranges);
+        self.allocator.free(oldest.token_lengths);
+    }
+    self.folding_range_tokens.append(self.allocator, entry) catch {
+        self.allocator.free(entry.ranges);
+        self.allocator.free(entry.token_lengths);
+    };
+}
+
+/// Records one trivia-only edit for the cached token ranges. Returns false
+/// (and drops the entry) once too many edits accumulated.
+pub fn appendFoldingRangeShift(
+    self: *DocumentStore,
+    creation_id: u64,
+    structural_generation: u32,
+    old_end: usize,
+    delta: i64,
+) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.folding_range_tokens.items, 0..) |*entry, index| {
+        if (entry.creation_id != creation_id) continue;
+        if (entry.structural_generation != structural_generation or
+            entry.shift_count >= folding_range_shift_limit or
+            old_end > std.math.maxInt(u32) or
+            delta < std.math.minInt(i32) or delta > std.math.maxInt(i32))
+        {
+            const removed = self.folding_range_tokens.orderedRemove(index);
+            self.allocator.free(removed.ranges);
+            self.allocator.free(removed.token_lengths);
+            return;
+        }
+        entry.shifts[entry.shift_count] = .{
+            .old_end = @intCast(old_end),
+            .delta = @intCast(delta),
+        };
+        entry.shift_count += 1;
+        return;
+    }
+}
+
+pub fn removeFoldingRangeTokens(self: *DocumentStore, creation_id: u64) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.folding_range_tokens.items, 0..) |entry, index| {
+        if (entry.creation_id != creation_id) continue;
+        const removed = self.folding_range_tokens.orderedRemove(index);
+        self.allocator.free(removed.ranges);
+        self.allocator.free(removed.token_lengths);
+        return;
+    }
+}
+
+fn clearFoldingRangeTokensLocked(self: *DocumentStore) void {
+    for (self.folding_range_tokens.items) |entry| {
+        self.allocator.free(entry.ranges);
+        self.allocator.free(entry.token_lengths);
+    }
+    self.folding_range_tokens.clearRetainingCapacity();
+}
+
 pub fn getCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey) ?[]const u32 {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
@@ -3071,6 +3205,7 @@ pub fn closeLspSyncedDocument(self: *DocumentStore, uri: Uri) void {
         self.removeInlayHintTokens(handle.creation_id);
         self.removeDocumentSymbolTokens(handle.creation_id);
         self.removeHighlightTokens(handle.creation_id);
+        self.removeFoldingRangeTokens(handle.creation_id);
         handle.deinit(self.allocator);
     } else |_| {}
 }
@@ -3120,6 +3255,7 @@ pub fn refreshDocumentFromFileSystem(self: *DocumentStore, uri: Uri, should_dele
         self.removeInlayHintTokens(handle.creation_id);
         self.removeDocumentSymbolTokens(handle.creation_id);
         self.removeHighlightTokens(handle.creation_id);
+        self.removeFoldingRangeTokens(handle.creation_id);
         handle.uri.deinit(self.allocator);
         handle.deinit(self.allocator);
         self.allocator.destroy(handle_future);

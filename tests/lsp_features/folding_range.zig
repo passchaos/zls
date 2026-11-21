@@ -593,3 +593,122 @@ test "folding range cache hit matches the first response" {
     const second = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/foldingRange", params) orelse return error.InvalidResponse;
     try zls.testing.expectEqual(first, second);
 }
+
+test "folding ranges replay across trivia edits" {
+    const source =
+        \\//! module doc
+        \\const std = @import("std");
+        \\const a = @import("a");
+        \\const b = @import("b");
+        \\// line comment one
+        \\// line comment two
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn f() void {
+        \\        if (true) {
+        \\            return;
+        \\        }
+        \\    }
+        \\};
+        \\//#region marker
+        \\const value = 1;
+        \\//#endregion
+    ;
+    const edited =
+        \\//! module doc
+        \\const std = @import("std");
+        \\const a = @import("a");
+        \\const b = @import("b");
+        \\// line comment 1
+        \\// line comment two
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn f() void {
+        \\        if (true) {
+        \\            return;
+        \\        }
+        \\    }
+        \\};
+        \\//#region marker
+        \\const value = 1;
+        \\//#endregion
+    ;
+    const edited_again =
+        \\//! module doc
+        \\const std = @import("std");
+        \\const a = @import("a");
+        \\const b = @import("b");
+        \\// line comment 1
+        \\// line comment two!
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn f() void {
+        \\        if (true) {
+        \\            return;
+        \\        }
+        \\    }
+        \\};
+        \\//#region marker
+        \\const value = 1;
+        \\//#endregion
+    ;
+    const renamed =
+        \\//! module doc
+        \\const std = @import("std");
+        \\const a = @import("a");
+        \\const b = @import("b");
+        \\// line comment 1
+        \\// line comment two!
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn f() void {
+        \\        if (true) {
+        \\            return;
+        \\        }
+        \\    }
+        \\};
+        \\//#region marker
+        \\const valu = 1;
+        \\//#endregion
+    ;
+
+    const Check = struct {
+        fn ranges(context: *Context, document: zls.Uri) ![]const types.FoldingRange {
+            const params: types.FoldingRange.Params = .{ .textDocument = .{ .uri = document.raw } };
+            return (try context.server.sendRequestSync(context.arena.allocator(), "textDocument/foldingRange", params)) orelse &.{};
+        }
+
+        fn change(context: *Context, document: zls.Uri, version: i32, text: []const u8) !void {
+            _ = try context.server.sendNotificationSync(context.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+                .textDocument = .{ .uri = document.raw, .version = version },
+                .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
+            });
+        }
+
+        fn expectMatchesFresh(source_text: []const u8, actual: []const types.FoldingRange) !void {
+            var fresh: Context = try .init();
+            defer fresh.deinit();
+            const fresh_uri = try fresh.addDocument(.{ .source = source_text });
+            try zls.testing.expectEqual(try ranges(&fresh, fresh_uri), actual);
+        }
+    };
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    const uri = try ctx.addDocument(.{ .source = source });
+
+    const first = try Check.ranges(&ctx, uri);
+    try std.testing.expect(first.len != 0);
+    try Check.expectMatchesFresh(source, first);
+
+    // Trivia edits shift the token-based ranges; line comments and regions
+    // are recomputed.
+    try Check.change(&ctx, uri, 421, edited);
+    try Check.expectMatchesFresh(edited, try Check.ranges(&ctx, uri));
+    try Check.change(&ctx, uri, 422, edited_again);
+    try Check.expectMatchesFresh(edited_again, try Check.ranges(&ctx, uri));
+
+    // A token edit bumps the structural generation; ranges are recomputed.
+    try Check.change(&ctx, uri, 423, renamed);
+    try Check.expectMatchesFresh(renamed, try Check.ranges(&ctx, uri));
+}

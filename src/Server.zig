@@ -1817,7 +1817,7 @@ fn foldingRangeHandler(server: *Server, arena: std.mem.Allocator, request: types
             (@as(u64, @intFromEnum(server.offset_encoding)) << 8),
     };
     if (store.getCachedFoldingRanges(cache_key)) |cached| return @constCast(cached);
-    const ranges = try folding_range.generateFoldingRanges(arena, &handle.tree, server.offset_encoding);
+    const ranges = try folding_range.generateFoldingRanges(arena, handle, server.offset_encoding);
     store.putCachedFoldingRanges(cache_key, ranges) catch {};
     return ranges;
 }

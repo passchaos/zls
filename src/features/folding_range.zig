@@ -6,6 +6,7 @@ const Ast = std.zig.Ast;
 const ast = @import("../ast.zig");
 const types = @import("lsp").types;
 const offsets = @import("../offsets.zig");
+const DocumentStore = @import("../DocumentStore.zig");
 const tracy = @import("tracy");
 
 const FoldingRange = struct {
@@ -77,12 +78,22 @@ inline fn tokenEnd(tree: *const Ast, token: Ast.TokenIndex) usize {
 
 const Builder = struct {
     allocator: std.mem.Allocator,
-    locations: std.ArrayList(FoldingRange),
+    /// Token-based ranges: doc comments, imports, and nodes. Cached across
+    /// trivia-only edits.
+    token_locations: std.ArrayList(FoldingRange),
+    /// Line-comment groups; recomputed from the source on every request.
+    line_comment_locations: std.ArrayList(FoldingRange),
+    /// `//#region` markers; recomputed from the source on every request.
+    region_locations: std.ArrayList(FoldingRange),
+    /// Leading token ranges that came from the doc-comment loop.
+    doc_comment_count: usize = 0,
     tree: *const Ast,
     encoding: offsets.Encoding,
 
     fn deinit(builder: *Builder) void {
-        builder.locations.deinit(builder.allocator);
+        builder.token_locations.deinit(builder.allocator);
+        builder.line_comment_locations.deinit(builder.allocator);
+        builder.region_locations.deinit(builder.allocator);
     }
 
     fn add(
@@ -115,7 +126,7 @@ const Builder = struct {
         std.debug.assert(start_index <= end_index);
         if (start_index == end_index) return;
 
-        try builder.locations.append(builder.allocator, .{
+        try builder.token_locations.append(builder.allocator, .{
             .loc = .{ .start = start_index, .end = end_index },
             .kind = kind,
         });
@@ -133,7 +144,7 @@ const Builder = struct {
 
     fn addCommentLoc(builder: *Builder, start: usize, end: usize) error{OutOfMemory}!void {
         if (std.mem.findScalar(u8, builder.tree.source[start..end], '\n') == null) return;
-        try builder.locations.append(builder.allocator, .{
+        try builder.line_comment_locations.append(builder.allocator, .{
             .loc = .{ .start = start, .end = end },
             .kind = .comment,
         });
@@ -143,10 +154,25 @@ const Builder = struct {
         const tracy_zone = tracy.trace(@src());
         defer tracy_zone.end();
 
+        // Preserve the original order: doc comments, line comments, imports,
+        // nodes, then regions.
+        const token_items = builder.token_locations.items;
+        const doc_count = builder.doc_comment_count;
+        const line_items = builder.line_comment_locations.items;
+        const region_items = builder.region_locations.items;
+        const combined = try builder.allocator.alloc(FoldingRange, token_items.len + line_items.len + region_items.len);
+        @memcpy(combined[0..doc_count], token_items[0..doc_count]);
+        var write = doc_count;
+        @memcpy(combined[write..][0..line_items.len], line_items);
+        write += line_items.len;
+        const token_rest = token_items.len - doc_count;
+        @memcpy(combined[write..][0..token_rest], token_items[doc_count..]);
+        write += token_rest;
+        @memcpy(combined[write..][0..region_items.len], region_items);
         return convertRanges(
             builder.allocator,
             builder.tree.source,
-            builder.locations.items,
+            combined,
             builder.encoding,
         );
     }
@@ -212,14 +238,26 @@ fn addLineCommentRangesInTrivia(builder: *Builder, trivia_start: usize, trivia_e
     if (group_start) |start| try builder.addCommentLoc(start, group_end);
 }
 
-fn addLineCommentRanges(builder: *Builder) error{OutOfMemory}!void {
+fn addLineCommentRanges(
+    builder: *Builder,
+    /// Cached token byte lengths for the current structural version.
+    token_lengths: ?[]const u32,
+    /// When set, receives the token lengths computed during this pass.
+    record: ?[]u32,
+) error{OutOfMemory}!void {
     var trivia_start: usize = 0;
     for (0..builder.tree.tokens.len) |i| {
         const token: Ast.TokenIndex = @intCast(i);
         const token_start = builder.tree.tokenStart(token);
         if (trivia_start < token_start)
             try addLineCommentRangesInTrivia(builder, trivia_start, token_start);
-        trivia_start = tokenEnd(builder.tree, token);
+        if (token_lengths) |lengths| {
+            trivia_start = token_start + lengths[i];
+        } else {
+            const end = tokenEnd(builder.tree, token);
+            if (record) |lengths| lengths[i] = @intCast(end - token_start);
+            trivia_start = end;
+        }
     }
     try addLineCommentRangesInTrivia(builder, trivia_start, builder.tree.source.len);
 }
@@ -330,15 +368,75 @@ test "convert folding ranges uses two allocations for large batches" {
     }
 }
 
-pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, encoding: offsets.Encoding) error{OutOfMemory}![]types.FoldingRange {
+fn recordFoldingRanges(
+    store: *DocumentStore,
+    handle: *DocumentStore.Handle,
+    ranges: []const FoldingRange,
+    doc_comment_count: usize,
+    token_lengths: []u32,
+) error{OutOfMemory}!void {
+    if (ranges.len == 0) {
+        store.allocator.free(token_lengths);
+        return;
+    }
+    const allocator = store.allocator;
+    const cached = try allocator.alloc(DocumentStore.CachedFoldingRange, ranges.len);
+    errdefer allocator.free(cached);
+    for (ranges, cached) |range, *out| {
+        out.* = .{ .loc = range.loc, .kind = range.kind };
+    }
+    store.putFoldingRangeTokens(.{
+        .creation_id = handle.creation_id,
+        .structural_generation = handle.structural_generation,
+        .doc_comment_count = @intCast(doc_comment_count),
+        .ranges = cached,
+        .token_lengths = token_lengths,
+        .shift_count = 0,
+        .shifts = undefined,
+    });
+}
+
+pub fn generateFoldingRanges(arena: std.mem.Allocator, handle: *DocumentStore.Handle, encoding: offsets.Encoding) error{OutOfMemory}![]types.FoldingRange {
+    const tree = &handle.tree;
+    const store = handle.impl.store;
     var builder: Builder = .{
-        .allocator = allocator,
-        .locations = .empty,
+        .allocator = arena,
+        .token_locations = .empty,
+        .line_comment_locations = .empty,
+        .region_locations = .empty,
         .tree = tree,
         .encoding = encoding,
     };
     defer builder.deinit();
 
+    // Token-based ranges survive trivia-only edits; apply the recorded shifts
+    // instead of walking the tree again.
+    var cached_doc_count: ?usize = null;
+    var cached_token_lengths: ?[]const u32 = null;
+    if (handle.creation_id != 0) {
+        if (store.getFoldingRangeTokens(handle.creation_id)) |cached| {
+            if (cached.structural_generation == handle.structural_generation) {
+                try builder.token_locations.ensureTotalCapacity(arena, cached.ranges.len);
+                for (cached.ranges) |range| {
+                    var loc = range.loc;
+                    for (cached.shifts[0..cached.shift_count]) |shift| {
+                        const old_end: usize = shift.old_end;
+                        if (loc.start >= old_end) {
+                            loc.start = @intCast(@as(i64, @intCast(loc.start)) + @as(i64, shift.delta));
+                        }
+                        if (loc.end >= old_end) {
+                            loc.end = @intCast(@as(i64, @intCast(loc.end)) + @as(i64, shift.delta));
+                        }
+                    }
+                    builder.token_locations.appendAssumeCapacity(.{ .loc = loc, .kind = range.kind });
+                }
+                cached_doc_count = cached.doc_comment_count;
+                cached_token_lengths = cached.token_lengths;
+            }
+        }
+    }
+
+    if (cached_doc_count == null) {
     var start_doc_comment: ?Ast.TokenIndex = null;
     var end_doc_comment: ?Ast.TokenIndex = null;
     for (0..tree.tokens.len) |i| {
@@ -364,7 +462,7 @@ pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, enc
         }
     }
 
-    try addLineCommentRanges(&builder);
+    builder.doc_comment_count = builder.token_locations.items.len;
 
     // Folding range for top level imports
     if (tree.mode == .zig) blk: {
@@ -569,9 +667,28 @@ pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, enc
         }
     }
 
+    } else {
+        builder.doc_comment_count = cached_doc_count.?;
+    }
+
+    var recorded_token_lengths: ?[]u32 = null;
+    if (cached_doc_count == null and handle.creation_id != 0) {
+        recorded_token_lengths = try store.allocator.alloc(u32, tree.tokens.len);
+    }
+    addLineCommentRanges(&builder, cached_token_lengths, recorded_token_lengths) catch |err| {
+        if (recorded_token_lengths) |lengths| store.allocator.free(lengths);
+        return err;
+    };
+    if (recorded_token_lengths) |lengths| {
+        recordFoldingRanges(store, handle, builder.token_locations.items, builder.doc_comment_count, lengths) catch {
+            store.allocator.free(lengths);
+        };
+        recorded_token_lengths = null;
+    }
+
     // We add opened folding regions to a stack as we go and pop one off when we find a closing brace.
     var stack: std.ArrayList(usize) = .empty;
-    defer stack.deinit(allocator);
+    defer stack.deinit(arena);
 
     var i: usize = 0;
     while (std.mem.findPos(u8, tree.source, i, "//#")) |possible_region| {
@@ -579,10 +696,10 @@ pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, enc
         i = std.mem.findScalarPos(u8, tree.source, i, '\n') orelse tree.source.len;
 
         if (std.mem.startsWith(u8, tree.source[possible_region..], "//#region")) {
-            try stack.append(allocator, possible_region);
+            try stack.append(arena, possible_region);
         } else if (std.mem.startsWith(u8, tree.source[possible_region..], "//#endregion")) {
             const start_index = stack.pop() orelse break; // null means there are more endregions than regions
-            try builder.locations.append(allocator, .{
+            try builder.region_locations.append(arena, .{
                 .loc = .{
                     .start = start_index,
                     .end = i,

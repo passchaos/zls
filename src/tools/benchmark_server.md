@@ -4161,3 +4161,24 @@ structural generation).
 post-edit, CPU-time timer, 21 rounds, three interleaved pairs: minima
 3402.2/3344.3/3326.3 us before and 43.5/43.2/43.8 us after (about
 -99%).
+
+## Token-based folding ranges replay across trivia edits
+
+Doc-comment, import, and node folding ranges depend only on tokens, so
+trivia-only edits only move them. The builder now keeps token-based
+ranges separate from line-comment groups and `//#region` markers, which
+are recomputed from the source on every request (an edit can change
+grouping or markers). The store caches the token-based ranges plus the
+byte length of every token per structural generation; each trivia edit
+appends its `(old_end, delta)` to a small shift log (up to eight edits,
+then the entry is dropped), and a request applies the shifts while
+copying the ranges instead of walking the tree. The token lengths also
+remove the per-token lexeme scan from the line-comment pass. A test
+compares folding ranges with a fresh computation after two comment
+edits and after renaming a constant (which bumps the structural
+generation).
+
+`src/analysis.zig` (about 1 MB), post-edit, CPU-time timer, 21 rounds,
+three interleaved pairs: minima 4950.8/4834.0/4795.8 us before and
+2422.5/2383.8/2418.5 us after (about -50%). On the doc-comment fixture
+(501 rounds) minima went from 224.3 us to 142.5 us.
