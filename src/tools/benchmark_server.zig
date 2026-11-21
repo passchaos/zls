@@ -10,8 +10,10 @@
 //! second request's warm-cache cost is measurable. `fresh` sends a
 //! whole-document edit before
 //! every request, so result caches miss and the measurement covers the
-//! post-edit path. `didChange` times the edit notification itself and
-//! requires `fresh`. A trailing `cputime` switches to thread CPU time.
+//! post-edit path; `freshToken` appends a declaration instead of a comment
+//! so structural caches miss too. `didChange` times the edit notification
+//! itself and requires one of the two modes. A trailing `cputime` switches
+//! to thread CPU time.
 const std = @import("std");
 const zls = @import("zls");
 const test_options = @import("test_options");
@@ -30,8 +32,9 @@ pub fn main(init: std.process.Init) !void {
     if (rounds == 0) return error.InvalidRounds;
     const method = if (args.len >= 6) args[5] else "completion";
     const fresh = args.len >= 7 and std.mem.eql(u8, args[6], "fresh");
+    const fresh_token = args.len >= 7 and std.mem.eql(u8, args[6], "freshToken");
     const timed_did_change = std.mem.eql(u8, method, "didChange");
-    if (timed_did_change and !fresh) return error.Usage;
+    if (timed_did_change and !(fresh or fresh_token)) return error.Usage;
     // An optional trailing `cputime` switches the timer to this thread's CPU
     // time, which stays meaningful on a busy host.
     const cputime = std.mem.eql(u8, args[args.len - 1], "cputime");
@@ -106,9 +109,12 @@ pub fn main(init: std.process.Init) !void {
 
     var fresh_source: std.ArrayList(u8) = .empty;
     defer fresh_source.deinit(allocator);
-    if (fresh) {
+    if (fresh or fresh_token) {
         try fresh_source.appendSlice(allocator, source);
-        try fresh_source.appendSlice(allocator, "\n// fresh edit\n");
+        try fresh_source.appendSlice(allocator, if (fresh_token)
+            "\nconst _bench_fresh_token = 1;\n"
+        else
+            "\n// fresh edit\n");
     }
     var version: i32 = 1;
 
@@ -123,7 +129,7 @@ pub fn main(init: std.process.Init) !void {
         defer if (fresh_arena) round_arena.deinit();
         const request_arena = if (fresh_arena) round_arena.allocator() else arena.allocator();
         if (!fresh_arena) _ = arena.reset(.retain_capacity);
-        if (fresh) {
+        if (fresh or fresh_token) {
             version += 1;
             const text = if (index % 2 == 0) fresh_source.items else source;
             const change_start = nowNanos(init.io, cputime);
