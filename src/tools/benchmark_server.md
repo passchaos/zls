@@ -4123,3 +4123,23 @@ three interleaved pairs, full-document range: minima
 (about -99%). A 100-line viewport (51 rounds) went from minima
 358.9/354.5 us to 67.3/67.8 us. On the doc-comment fixture (201
 rounds) minima went from 33.4/34.0 us to 11.3/11.2 us.
+
+## Document symbols replay across trivia-only edits
+
+Document symbols depend only on the tree, so a trivia-only edit keeps
+every symbol. The internal symbol now records the declaration's token
+range, and the store caches the pre-order symbol list (name token,
+token range, kind, child count, and a packed copy of the detail string)
+per structural generation. A matching request rebuilds the symbol tree
+from the tokens, recomputes locations with `nodeToLoc`, and reuses
+`convertSymbols` for positions. Replayed symbols borrow the token
+cache's detail strings, so the handler does not copy them into the
+encoded result cache; repeated requests after a trivia edit replay
+again instead of holding dangling slices. A test compares replayed
+symbols with a fresh computation after a comment edit and after
+renaming a function (which bumps the structural generation).
+
+`src/analysis.zig` (about 1 MB), post-edit, CPU-time timer, 21 rounds,
+three interleaved pairs: minima 3136.5/3175.3/3299.2 us before and
+214.0/280.7/214.8 us after (about -93%). On the doc-comment fixture
+(201 rounds) minima went from 398.9 us to 149.4 us.

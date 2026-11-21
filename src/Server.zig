@@ -1647,9 +1647,11 @@ fn documentSymbolsHandler(server: *Server, arena: std.mem.Allocator, request: ty
     defer analyser.deinit();
     // Document symbols never display documentation.
     analyser.collect_doc_comments = false;
-    const symbols = try document_symbol.getDocumentSymbols(&analyser, arena, handle, server.offset_encoding);
-    store.putCachedDocumentSymbols(cache_key, symbols) catch {};
-    return .{ .document_symbols = symbols };
+    const result = try document_symbol.getDocumentSymbols(&analyser, arena, handle, server.offset_encoding);
+    // Replayed symbols borrow the token cache's detail strings, so they are
+    // not copied into the encoded result cache.
+    if (result.cacheable) store.putCachedDocumentSymbols(cache_key, result.symbols) catch {};
+    return .{ .document_symbols = result.symbols };
 }
 
 fn formattingHandler(server: *Server, arena: std.mem.Allocator, request: types.document_formatting.Params) Error!?[]types.TextEdit {

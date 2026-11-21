@@ -12,6 +12,10 @@ const tracy = @import("tracy");
 
 const Symbol = struct {
     name_token: Ast.TokenIndex,
+    /// Token range of the declaration, so a replay can rebuild `loc` from the
+    /// current tree instead of storing byte offsets.
+    first_token: Ast.TokenIndex,
+    last_token: Ast.TokenIndex,
     detail: ?[]const u8 = null,
     kind: types.SymbolKind,
     loc: offsets.Loc,
@@ -76,13 +80,40 @@ test tokenNameFromSlice {
     try std.testing.expectEqualStrings("\" padded \"", tokenNameFromSlice("\" padded \"", .string_literal));
 }
 
+pub const DocumentSymbols = struct {
+    symbols: []types.DocumentSymbol,
+    /// False when the symbols were replayed from the token cache; their
+    /// detail strings borrow that cache, so the result must not be stored in
+    /// the encoded result cache.
+    cacheable: bool,
+};
+
 pub fn getDocumentSymbols(
     analyser: *analysis,
     arena: std.mem.Allocator,
     handle: *DocumentStore.Handle,
     encoding: offsets.Encoding,
-) analysis.Error![]types.DocumentSymbol {
+) analysis.Error!DocumentSymbols {
     const tree = &handle.tree;
+
+    // Symbols depend only on the tree, so a trivia-only edit can replay them
+    // by rebuilding locations from the tokens.
+    if (handle.creation_id != 0) {
+        if (handle.impl.store.getDocumentSymbolTokens(handle.creation_id)) |cached| {
+            if (cached.structural_generation == handle.structural_generation) {
+                var symbols: std.ArrayList(Symbol) = .empty;
+                var index: usize = 0;
+                try appendCachedSymbols(arena, tree, cached.symbols, &index, &symbols, cached.root_count);
+                std.debug.assert(index == cached.symbols.len);
+                const line_starts = if (offsets.isAscii(tree.source)) try handle.getLineStarts() else &.{};
+                return .{
+                    .symbols = try convertSymbols(arena, tree, symbols.items, cached.symbols.len, encoding, line_starts),
+                    .cacheable = false,
+                };
+            }
+        }
+    }
+
     var symbols: std.ArrayList(Symbol) = .empty;
     var total_symbol_count: usize = 0;
 
@@ -136,6 +167,8 @@ pub fn getDocumentSymbols(
 
                 break :blk .{
                     .name_token = var_decl_name_token,
+                    .first_token = tree.firstToken(node),
+                    .last_token = ast.lastToken(tree, node),
                     .detail = null,
                     .kind = kind,
                     .loc = offsets.nodeToLoc(tree, node),
@@ -149,6 +182,8 @@ pub fn getDocumentSymbols(
 
                 break :blk .{
                     .name_token = test_name_token,
+                    .first_token = tree.firstToken(node),
+                    .last_token = ast.lastToken(tree, node),
                     .kind = .Method, // there is no SymbolKind that represents a tests
                     .loc = offsets.nodeToLoc(tree, node),
                     .selection_loc = offsets.tokenToLoc(tree, test_name_token),
@@ -177,6 +212,8 @@ pub fn getDocumentSymbols(
 
                 break :blk .{
                     .name_token = name_token,
+                    .first_token = tree.firstToken(node),
+                    .last_token = ast.lastToken(tree, node),
                     .detail = analysis.getFunctionSignature(tree, fn_info),
                     .kind = kind,
                     .loc = offsets.nodeToLoc(tree, node),
@@ -238,6 +275,8 @@ pub fn getDocumentSymbols(
 
                 break :blk .{
                     .name_token = decl_name_token,
+                    .first_token = tree.firstToken(node),
+                    .last_token = ast.lastToken(tree, node),
                     .detail = guessed_container_name,
                     .kind = kind,
                     .loc = offsets.nodeToLoc(tree, node),
@@ -279,7 +318,7 @@ pub fn getDocumentSymbols(
     // For ASCII sources the cached line index gives each position without
     // scanning the gaps between mappings.
     const line_starts = if (offsets.isAscii(tree.source)) try handle.getLineStarts() else &.{};
-    return try convertSymbols(
+    const result = try convertSymbols(
         arena,
         tree,
         symbols.items,
@@ -287,6 +326,104 @@ pub fn getDocumentSymbols(
         encoding,
         line_starts,
     );
+    if (handle.creation_id != 0) {
+        recordDocumentSymbols(handle, symbols.items) catch {};
+    }
+    return .{ .symbols = result, .cacheable = true };
+}
+
+/// Rebuilds the symbol tree from a cached pre-order list.
+fn appendCachedSymbols(
+    arena: std.mem.Allocator,
+    tree: *const Ast,
+    cached: []const DocumentStore.CachedDocumentSymbol,
+    index: *usize,
+    out: *std.ArrayList(Symbol),
+    count: u32,
+) error{OutOfMemory}!void {
+    try out.ensureTotalCapacity(arena, out.items.len + count);
+    for (0..count) |_| {
+        const data = cached[index.*];
+        index.* += 1;
+        var children: std.ArrayList(Symbol) = .empty;
+        try appendCachedSymbols(arena, tree, cached, index, &children, data.child_count);
+        const first: Ast.TokenIndex = @intCast(data.first_token);
+        const last: Ast.TokenIndex = @intCast(data.last_token);
+        const name_token: Ast.TokenIndex = @intCast(data.name_token);
+        out.appendAssumeCapacity(.{
+            .name_token = name_token,
+            .first_token = first,
+            .last_token = last,
+            .detail = data.detail,
+            .kind = data.kind,
+            .loc = .{
+                .start = tree.tokenStart(first),
+                .end = offsets.tokenToLoc(tree, last).end,
+            },
+            .selection_loc = offsets.tokenToLoc(tree, name_token),
+            .children = children,
+        });
+    }
+}
+
+fn countCachedSymbols(symbols: []const Symbol, count: *usize, detail_bytes: *usize) void {
+    for (symbols) |symbol| {
+        count.* += 1;
+        if (symbol.detail) |detail| detail_bytes.* += detail.len;
+        countCachedSymbols(symbol.children.items, count, detail_bytes);
+    }
+}
+
+fn writeCachedSymbols(
+    symbols: []const Symbol,
+    cached: []DocumentStore.CachedDocumentSymbol,
+    index: *usize,
+    strings: []u8,
+    string_offset: *usize,
+) void {
+    for (symbols) |symbol| {
+        var detail: ?[]const u8 = null;
+        if (symbol.detail) |text| {
+            const copy = strings[string_offset.*..][0..text.len];
+            @memcpy(copy, text);
+            string_offset.* += text.len;
+            detail = copy;
+        }
+        cached[index.*] = .{
+            .name_token = @intCast(symbol.name_token),
+            .first_token = @intCast(symbol.first_token),
+            .last_token = @intCast(symbol.last_token),
+            .kind = symbol.kind,
+            .child_count = @intCast(symbol.children.items.len),
+            .detail = detail,
+        };
+        index.* += 1;
+        writeCachedSymbols(symbol.children.items, cached, index, strings, string_offset);
+    }
+}
+
+fn recordDocumentSymbols(handle: *DocumentStore.Handle, root_symbols: []const Symbol) error{OutOfMemory}!void {
+    const store = handle.impl.store;
+    var count: usize = 0;
+    var detail_bytes: usize = 0;
+    countCachedSymbols(root_symbols, &count, &detail_bytes);
+    if (count == 0) return;
+    const allocator = store.allocator;
+    const strings = try allocator.alloc(u8, detail_bytes);
+    errdefer allocator.free(strings);
+    const cached = try allocator.alloc(DocumentStore.CachedDocumentSymbol, count);
+    errdefer allocator.free(cached);
+    var index: usize = 0;
+    var string_offset: usize = 0;
+    writeCachedSymbols(root_symbols, cached, &index, strings, &string_offset);
+    std.debug.assert(index == count and string_offset == detail_bytes);
+    store.putDocumentSymbolTokens(.{
+        .creation_id = handle.creation_id,
+        .structural_generation = handle.structural_generation,
+        .root_count = @intCast(root_symbols.len),
+        .symbols = cached,
+        .strings = strings,
+    });
 }
 
 /// converts `Symbol` to `types.DocumentSymbol`
@@ -425,6 +562,8 @@ test "convert document symbols uses stack mappings for small batches" {
     const name_token = tree.fullVarDecl(node).?.ast.mut_token + 1;
     var symbols = [_]Symbol{.{
         .name_token = name_token,
+        .first_token = tree.firstToken(node),
+        .last_token = ast.lastToken(&tree, node),
         .kind = .Constant,
         .loc = offsets.nodeToLoc(&tree, node),
         .selection_loc = offsets.tokenToLoc(&tree, name_token),

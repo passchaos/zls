@@ -100,6 +100,8 @@ next_handle_id: std.atomic.Value(u64) = .init(0),
 token_classifications: std.ArrayListUnmanaged(CachedTokenClassification) = .empty,
 /// Inlay hints of one node run for one structural version of a document.
 inlay_hint_tokens: std.ArrayListUnmanaged(CachedInlayHintTokens) = .empty,
+/// Document symbols for one structural version of a document.
+document_symbol_tokens: std.ArrayListUnmanaged(CachedDocumentSymbols) = .empty,
 transport: ?*lsp.Transport = null,
 lsp_capabilities: struct {
     supports_work_done_progress: bool = false,
@@ -263,6 +265,26 @@ pub const CachedReferenceLocation = struct {
     range: lsp.types.Range,
 };
 
+/// One cached document symbol, stored as tokens plus a copied detail string.
+pub const CachedDocumentSymbol = struct {
+    name_token: u32,
+    first_token: u32,
+    last_token: u32,
+    kind: lsp.types.SymbolKind,
+    child_count: u32,
+    /// Slice into `CachedDocumentSymbols.strings`, or null.
+    detail: ?[]const u8,
+};
+
+/// Document symbols of one structural document version in pre-order.
+pub const CachedDocumentSymbols = struct {
+    creation_id: u64,
+    structural_generation: u32,
+    root_count: u32,
+    symbols: []CachedDocumentSymbol,
+    strings: []u8,
+};
+
 /// One cached inlay hint, stored as the token that determines its position
 /// plus its rendered strings.
 pub const CachedInlayHintToken = struct {
@@ -408,6 +430,7 @@ const highlight_cache_limit = 16;
 const references_cache_limit = 8;
 const token_classification_cache_limit = 2;
 const inlay_hint_token_cache_limit = 2;
+const document_symbol_token_cache_limit = 2;
 const references_cache_max_locations = 4096;
 /// Viewport requests repeat far more often than whole-document requests, and
 /// copying a large result costs more than the recompute saves for them, so
@@ -2033,6 +2056,8 @@ pub fn deinit(self: *DocumentStore) void {
     self.token_classifications.deinit(self.allocator);
     self.clearInlayHintTokensLocked();
     self.inlay_hint_tokens.deinit(self.allocator);
+    self.clearDocumentSymbolTokensLocked();
+    self.document_symbol_tokens.deinit(self.allocator);
     self.generated_detail_cache.deinit(self.allocator);
     self.union_safety_cache.deinit(self.allocator);
     self.type_function_result_cache.deinit(self.allocator);
@@ -2552,6 +2577,57 @@ fn clearInlayHintTokensLocked(self: *DocumentStore) void {
     self.inlay_hint_tokens.clearRetainingCapacity();
 }
 
+pub fn getDocumentSymbolTokens(self: *DocumentStore, creation_id: u64) ?CachedDocumentSymbols {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.document_symbol_tokens.items) |entry| {
+        if (entry.creation_id == creation_id) return entry;
+    }
+    return null;
+}
+
+/// Cache document symbols as tokens. The store takes ownership of `symbols`
+/// and `strings`.
+pub fn putDocumentSymbolTokens(self: *DocumentStore, entry: CachedDocumentSymbols) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.document_symbol_tokens.items) |*existing| {
+        if (existing.creation_id == entry.creation_id) {
+            freeDocumentSymbolTokens(self.allocator, existing.*);
+            existing.* = entry;
+            return;
+        }
+    }
+    if (self.document_symbol_tokens.items.len >= document_symbol_token_cache_limit) {
+        const oldest = self.document_symbol_tokens.orderedRemove(0);
+        freeDocumentSymbolTokens(self.allocator, oldest);
+    }
+    self.document_symbol_tokens.append(self.allocator, entry) catch {
+        freeDocumentSymbolTokens(self.allocator, entry);
+    };
+}
+
+pub fn removeDocumentSymbolTokens(self: *DocumentStore, creation_id: u64) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.document_symbol_tokens.items, 0..) |entry, index| {
+        if (entry.creation_id != creation_id) continue;
+        const removed = self.document_symbol_tokens.orderedRemove(index);
+        freeDocumentSymbolTokens(self.allocator, removed);
+        return;
+    }
+}
+
+fn freeDocumentSymbolTokens(allocator: std.mem.Allocator, entry: CachedDocumentSymbols) void {
+    allocator.free(entry.symbols);
+    allocator.free(entry.strings);
+}
+
+fn clearDocumentSymbolTokensLocked(self: *DocumentStore) void {
+    for (self.document_symbol_tokens.items) |entry| freeDocumentSymbolTokens(self.allocator, entry);
+    self.document_symbol_tokens.clearRetainingCapacity();
+}
+
 pub fn getCachedSemanticTokensRange(self: *DocumentStore, key: RangedCacheKey) ?[]const u32 {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
@@ -2931,6 +3007,7 @@ pub fn closeLspSyncedDocument(self: *DocumentStore, uri: Uri) void {
         }
         self.removeTokenClassification(handle.creation_id);
         self.removeInlayHintTokens(handle.creation_id);
+        self.removeDocumentSymbolTokens(handle.creation_id);
         handle.deinit(self.allocator);
     } else |_| {}
 }
@@ -2978,6 +3055,7 @@ pub fn refreshDocumentFromFileSystem(self: *DocumentStore, uri: Uri, should_dele
         self.handles.swapRemoveAt(index);
         self.removeTokenClassification(handle.creation_id);
         self.removeInlayHintTokens(handle.creation_id);
+        self.removeDocumentSymbolTokens(handle.creation_id);
         handle.uri.deinit(self.allocator);
         handle.deinit(self.allocator);
         self.allocator.destroy(handle_future);

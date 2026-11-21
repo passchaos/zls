@@ -324,3 +324,66 @@ test "document symbol cache is invalidated by edits" {
     const second = try ctx.server.sendRequestSync(ctx.arena.allocator(), "textDocument/documentSymbol", params) orelse return error.InvalidResponse;
     try std.testing.expectEqualStrings("beta", second.document_symbols[0].children.?[0].name);
 }
+
+test "document symbols replay across trivia edits" {
+    const source =
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn f() void {}
+        \\};
+        \\// comment
+    ;
+    const edited =
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn f() void {}
+        \\};
+        \\// edited comment
+    ;
+    const renamed =
+        \\const S = struct {
+        \\    alpha: u32,
+        \\    fn g() void {}
+        \\};
+        \\// edited comment
+    ;
+
+    const Check = struct {
+        fn request(context: *Context, document: zls.Uri) ![]const types.DocumentSymbol {
+            const params: types.DocumentSymbol.Params = .{ .textDocument = .{ .uri = document.raw } };
+            const response = try context.server.sendRequestSync(context.arena.allocator(), "textDocument/documentSymbol", params) orelse
+                return error.InvalidResponse;
+            return response.document_symbols;
+        }
+
+        fn change(context: *Context, document: zls.Uri, version: i32, text: []const u8) !void {
+            _ = try context.server.sendNotificationSync(context.arena.allocator(), "textDocument/didChange", types.TextDocument.DidChangeParams{
+                .textDocument = .{ .uri = document.raw, .version = version },
+                .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = text } }},
+            });
+        }
+
+        fn expectMatchesFresh(source_text: []const u8, actual: []const types.DocumentSymbol) !void {
+            var fresh: Context = try .init();
+            defer fresh.deinit();
+            const fresh_uri = try fresh.addDocument(.{ .source = source_text });
+            try expectSameSymbols(try request(&fresh, fresh_uri), actual);
+        }
+    };
+
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+    const uri = try ctx.addDocument(.{ .source = source });
+
+    const first = try Check.request(&ctx, uri);
+    try std.testing.expect(first.len != 0);
+    try Check.expectMatchesFresh(source, first);
+
+    // A comment edit keeps the structural generation and replays the symbols.
+    try Check.change(&ctx, uri, 421, edited);
+    try Check.expectMatchesFresh(edited, try Check.request(&ctx, uri));
+
+    // Renaming a function changes the tree; symbols are recomputed.
+    try Check.change(&ctx, uri, 422, renamed);
+    try Check.expectMatchesFresh(renamed, try Check.request(&ctx, uri));
+}
