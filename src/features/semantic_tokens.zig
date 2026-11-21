@@ -117,6 +117,12 @@ const Builder = struct {
     record_has_last: bool = false,
     record_valid: bool = true,
     record_base: usize = 0,
+    /// Cached token byte lengths for the replayed span, offset by
+    /// `token_lengths_base`.
+    token_lengths: ?[]const u32 = null,
+    token_lengths_base: usize = 0,
+    /// When set, receives the emitted tokens' byte lengths.
+    record_lengths: ?[]u32 = null,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -125,6 +131,9 @@ const Builder = struct {
             self.known_loc_token = null;
             if (known != token) break :blk offsets.tokenToLoc(tree, token);
             break :blk self.known_loc;
+        } else if (self.token_lengths) |lengths| blk: {
+            const start = tree.tokenStart(token);
+            break :blk offsets.Loc{ .start = start, .end = start + lengths[@as(usize, token) - self.token_lengths_base] };
         } else offsets.tokenToLoc(tree, token);
         // Tokens never contain comments, so the scan starts after the last
         // emitted token instead of rescanning its text. A range request stops
@@ -143,6 +152,7 @@ const Builder = struct {
             } else {
                 record_types[index] = @intCast(@intFromEnum(token_type) + 1);
                 self.record_mods.?[index] = @bitCast(token_modifiers);
+                self.record_lengths.?[index] = @intCast(loc.end - loc.start);
             }
         }
     }
@@ -1382,6 +1392,8 @@ pub fn writeSemanticTokens(
                 span_start >= cached.valid_start and
                 span_end <= cached.valid_end)
             {
+                builder.token_lengths = cached.lengths;
+                builder.token_lengths_base = cached.valid_start;
                 var token_index = span_start;
                 while (token_index < span_end) : (token_index += 1) {
                     const encoded = cached.types[token_index - cached.valid_start];
@@ -1395,18 +1407,21 @@ pub fn writeSemanticTokens(
         }
     }
 
-    var recorded: ?struct { types: []u8, mods: []u16 } = null;
+    var recorded: ?struct { types: []u8, mods: []u16, lengths: []u32 } = null;
     if (cacheable) {
         const count = span_end - span_start;
         const record_types = try store.allocator.alloc(u8, count);
         errdefer store.allocator.free(record_types);
         const record_mods = try store.allocator.alloc(u16, count);
         errdefer store.allocator.free(record_mods);
+        const record_lengths = try store.allocator.alloc(u32, count);
+        errdefer store.allocator.free(record_lengths);
         @memset(record_types, 0);
         builder.record_types = record_types;
         builder.record_mods = record_mods;
+        builder.record_lengths = record_lengths;
         builder.record_base = span_start;
-        recorded = .{ .types = record_types, .mods = record_mods };
+        recorded = .{ .types = record_types, .mods = record_mods, .lengths = record_lengths };
     }
 
     var nodes = if (loc) |l| try ast.nodesAtLoc(arena, &handle.tree, l) else handle.tree.rootDecls();
@@ -1431,10 +1446,12 @@ pub fn writeSemanticTokens(
                 .valid_end = span_end,
                 .types = record.types,
                 .mods = record.mods,
+                .lengths = record.lengths,
             });
         } else {
             store.allocator.free(record.types);
             store.allocator.free(record.mods);
+            store.allocator.free(record.lengths);
         }
     }
     return result;

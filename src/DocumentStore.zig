@@ -372,6 +372,8 @@ pub const CachedTokenClassification = struct {
     /// token, otherwise the token type plus one.
     types: []u8,
     mods: []u16,
+    /// Byte length of each recorded token, so replays skip the lexeme scan.
+    lengths: []u32,
 };
 
 /// Cached inlay hints with their label and tooltip strings packed into one
@@ -2586,6 +2588,7 @@ pub fn removeTokenClassification(self: *DocumentStore, creation_id: u64) void {
 fn freeTokenClassification(allocator: std.mem.Allocator, classification: CachedTokenClassification) void {
     allocator.free(classification.types);
     allocator.free(classification.mods);
+    allocator.free(classification.lengths);
 }
 
 fn clearTokenClassificationsLocked(self: *DocumentStore) void {

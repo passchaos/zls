@@ -4182,3 +4182,18 @@ generation).
 three interleaved pairs: minima 4950.8/4834.0/4795.8 us before and
 2422.5/2383.8/2418.5 us after (about -50%). On the doc-comment fixture
 (501 rounds) minima went from 224.3 us to 142.5 us.
+
+## Semantic token replays skip the lexeme scan
+
+The recorded token classes now also store each emitted token's byte
+length, so replaying a token derives its location from `tokenStart`
+plus that length instead of re-scanning the lexeme. The lengths are
+recorded while the full walk already computes the token location, so
+recording adds no tokenization work.
+
+`src/analysis.zig` (about 1 MB), full semantic tokens after a trivia
+edit, CPU-time timer, 21 rounds, three interleaved pairs: minima
+2727.5/2771.8/2746.5 us before and 1671.6/1635.0/1653.5 us after
+(about -40%). The range request over lines 0-1000 improved from minima
+124.7/125.0 us to 104.7/109.3 us, and the doc-comment fixture from
+138.0 us to 104.3 us.
