@@ -4524,17 +4524,27 @@ fn printInternal(ip: *InternPool, ty: Index, writer: *std.Io.Writer, options: Fo
                 try writer.writeAll(".{}");
                 return null;
             }
-            const struct_info = ip.getStruct(ip.indexToKey(aggregate.ty).struct_type);
-
             try writer.writeAll(".{");
-            for (struct_info.fields.keys(), 0..) |field_name, i| {
-                const field = aggregate.values.at(@intCast(i), ip);
-                if (i != 0) try writer.writeAll(", ");
-
-                try writer.print(".{f} = {f}", .{
-                    ip.fmtId(field_name),
-                    field.fmtOptions(ip, options),
-                });
+            switch (ip.indexToKey(aggregate.ty)) {
+                .struct_type => |struct_index| {
+                    const struct_info = ip.getStruct(struct_index);
+                    for (struct_info.fields.keys(), 0..) |field_name, i| {
+                        const field = aggregate.values.at(@intCast(i), ip);
+                        if (i != 0) try writer.writeAll(", ");
+                        try writer.print(".{f} = {f}", .{
+                            ip.fmtId(field_name),
+                            field.fmtOptions(ip, options),
+                        });
+                    }
+                },
+                .array_type, .vector_type, .tuple_type => {
+                    for (0..aggregate.values.len) |i| {
+                        if (i != 0) try writer.writeAll(", ");
+                        const value = aggregate.values.at(@intCast(i), ip);
+                        try ip.print(value, writer, options);
+                    }
+                },
+                else => unreachable,
             }
             try writer.writeByte('}');
         },
@@ -5067,6 +5077,28 @@ test "struct value" {
     } });
 
     try expectFmt(".{.foo = 1, .bar = true}", "{f}", .{aggregate_value.fmt(&ip)});
+}
+
+test "aggregate formatting handles arrays vectors and tuples" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var ip: InternPool = try .init(io, gpa);
+    defer ip.deinit(gpa);
+
+    const array_ty = try ip.get(.{ .array_type = .{ .len = 2, .child = .usize_type } });
+    const vector_ty = try ip.get(.{ .vector_type = .{ .len = 2, .child = .usize_type } });
+    const tuple_ty = try ip.get(.{ .tuple_type = .{
+        .types = try ip.getIndexSlice(&.{ .usize_type, .usize_type }),
+        .values = try ip.getIndexSlice(&.{ .none, .none }),
+    } });
+    for ([_]Index{ array_ty, vector_ty, tuple_ty }) |ty| {
+        const value = try ip.get(.{ .aggregate = .{
+            .ty = ty,
+            .values = try ip.getIndexSlice(&.{ .one_usize, .zero_usize }),
+        } });
+        try expectFmt(".{1, 0}", "{f}", .{value.fmt(&ip)});
+    }
+    try expectFmt(".{}", "{f}", .{Index.empty_aggregate.fmt(&ip)});
 }
 
 test "generated structs are reused by content across requests" {

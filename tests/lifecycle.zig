@@ -6,6 +6,41 @@ const test_options = @import("test_options");
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 
+test "watched file changes refresh imported documents and preserve editor buffers" {
+    if (builtin.target.os.tag == .wasi) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "pub const value: u8 = 1;\n";
+    const changed = "pub const value: u16 = 2;\n";
+    const buffer = "pub const value: u32 = 3;\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "dependency.zig", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "dependency.zig", allocator);
+    defer allocator.free(path);
+    const uri: zls.Uri = try .fromPath(allocator, path);
+    defer uri.deinit(allocator);
+
+    var context = try @import("context.zig").Context.init();
+    defer context.deinit();
+    const store = &context.server.document_store;
+    const handle = (try store.getOrLoadHandle(uri)).?;
+    try std.testing.expectEqualStrings(original, handle.tree.source);
+    const generation = store.getAnalysisGeneration();
+    try tmp.dir.writeFile(io, .{ .sub_path = "dependency.zig", .data = changed });
+    try context.server.sendNotificationSync(context.arena.allocator(), "workspace/didChangeWatchedFiles", .{
+        .changes = &.{.{ .uri = uri.raw, .type = .Changed }},
+    });
+    try std.testing.expectEqualStrings(changed, store.getHandle(uri).?.tree.source);
+    try std.testing.expect(store.getAnalysisGeneration() > generation);
+
+    try std.testing.expect(try store.refreshDocumentFromFileSystem(uri, true));
+    try std.testing.expect(store.getHandle(uri) == null);
+
+    try store.openLspSyncedDocument(uri, buffer);
+    try std.testing.expect(!try store.refreshDocumentFromFileSystem(uri, false));
+    try std.testing.expect(!try store.refreshDocumentFromFileSystem(uri, true));
+    try std.testing.expectEqualStrings(buffer, store.getHandle(uri).?.tree.source);
+}
+
 test "LSP lifecycle" {
     var environ_map: std.process.Environ.Map = .init(std.testing.failing_allocator);
     var config_manager: zls.configuration.Manager = try .init(io, allocator, &environ_map);

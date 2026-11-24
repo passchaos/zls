@@ -1408,7 +1408,7 @@ pub const Handle = struct {
         old_end: usize,
         text: [:0]const u8,
         delta: i64,
-     ) ?KeywordSwap {
+    ) ?KeywordSwap {
         const token = tokenAt(tree, prefix, false) orelse return null;
         const end_token = tokenAt(tree, old_end, true) orelse return null;
         if (token != end_token) return null;
@@ -2068,18 +2068,23 @@ pub const HandleIterator = struct {
     initial_count: usize = undefined,
 
     pub fn next(it: *HandleIterator) ?*Handle {
-        it.store.mutex.lockUncancelable(it.store.io);
-        defer it.store.mutex.unlock(it.store.io);
-        const handle_count = it.store.handles.count();
-        if (it.i == 0) it.initial_count = handle_count;
         while (true) {
-            defer it.i += 1;
-            switch (std.math.order(it.i, handle_count)) {
-                .lt => {},
-                .eq => return null,
-                .gt => unreachable, // handle count decreased
-            }
-            return it.store.handles.values()[it.i].await(it.store.io) catch continue;
+            const future = future: {
+                it.store.mutex.lockUncancelable(it.store.io);
+                defer it.store.mutex.unlock(it.store.io);
+                const handle_count = it.store.handles.count();
+                if (it.i == 0) it.initial_count = handle_count;
+                switch (std.math.order(it.i, handle_count)) {
+                    .lt => {},
+                    .eq => return null,
+                    .gt => unreachable, // handle count decreased
+                }
+                break :future it.store.handles.values()[it.i];
+            };
+            it.i += 1;
+            // Loading a handle invalidates caches under the store mutex.
+            // Let that loader finish before awaiting its future.
+            return future.await(it.store.io) catch continue;
         }
     }
 };
@@ -3269,7 +3274,7 @@ pub fn refreshDocumentFromFileSystem(self: *DocumentStore, uri: Uri, should_dele
         if (self.getHandle(uri)) |handle| {
             if (handle.lsp_synced) return false;
         } else return false;
-        if (uri.isFileScheme()) return false;
+        if (!uri.isFileScheme()) return false;
         _ = self.createAndStoreDocument(
             uri,
             .uri,
@@ -3393,12 +3398,8 @@ pub fn loadTrigramStoreList(
     errdefer handles.deinit(list_allocator);
 
     {
-        store.mutex.lockUncancelable(store.io);
-        defer store.mutex.unlock(store.io);
-
-        const futures = store.handles.values();
-        for (futures) |handle_future| {
-            const handle = handle_future.await(store.io) catch continue;
+        var iterator: HandleIterator = .{ .store = store };
+        while (iterator.next()) |handle| {
             if (!mayHaveWorkspaceSymbols(&handle.tree)) continue;
             const uri = handle.uri.schemeAndPath();
             if (!matchesWorkspaceSymbolFilter(uri, filter_uris)) continue;
@@ -3406,7 +3407,7 @@ pub fn loadTrigramStoreList(
                 if (trigram_store.isEmpty()) continue;
             }
             if (handles.capacity == 0 and capacity_hint != 0) {
-                try handles.ensureTotalCapacityPrecise(list_allocator, @min(futures.len, capacity_hint));
+                try handles.ensureTotalCapacityPrecise(list_allocator, @min(iterator.initial_count, capacity_hint));
             }
             try handles.append(list_allocator, handle);
         }
@@ -4047,6 +4048,10 @@ const CreateAndStoreOptions = struct {
     load_build_file_behaviour: enum { load_but_dont_update, only_update, never },
 };
 
+comptime {
+    if (builtin.is_test) _ = @import("document_loading_tests.zig").Tests(DocumentStore, Handle.Future);
+}
+
 /// **Thread safe** takes an exclusive lock
 fn createAndStoreDocument(
     store: *DocumentStore,
@@ -4087,11 +4092,20 @@ fn createAndStoreDocument(
         try store.mutex.lock(store.io);
         defer store.mutex.unlock(store.io);
 
-        const gop = try store.handles.getOrPut(store.allocator, uri);
+        var gop = try store.handles.getOrPut(store.allocator, uri);
 
         var previous_err: ?ReadFileError = null;
         if (gop.found_existing) {
-            if (gop.value_ptr.*.await(store.io)) |old_handle| {
+            const existing_future = gop.value_ptr.*;
+            // A concurrent loader needs this mutex to invalidate handle
+            // caches. Awaiting it while locked would deadlock both requests.
+            store.mutex.unlock(store.io);
+            const loaded = existing_future.await(store.io);
+            store.mutex.lockUncancelable(store.io);
+            // Other loaders may have grown the map while the lock was released.
+            // Handle removal and replacement require serialized callers.
+            gop = try store.handles.getOrPut(store.allocator, uri);
+            if (loaded) |old_handle| {
                 if (!options.override) return old_handle;
                 gop.value_ptr.*.event.reset();
                 old_handle.lsp_synced = options.lsp_synced;
