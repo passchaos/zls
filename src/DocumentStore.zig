@@ -1632,9 +1632,13 @@ pub const Handle = struct {
         delta: i64,
     ) error{OutOfMemory}!?Ast.TokenList.Slice {
         if (old_tree.tokens.len == 0) return null;
+        // A recovered parse may contain an incomplete token boundary. Start
+        // from the complete source so fixing an error cannot retain it.
+        if (old_tree.errors.len != 0) return null;
         const eof_index = old_tree.tokens.len - 1;
 
-        // Last non-EOF token that ends at or before the change.
+        // Find the token before the edit, then re-lex it too: inserting at
+        // its end may extend an identifier into a keyword or join operators.
         var prefix_count: usize = 0;
         var tokenize_from: usize = 0;
         var low: usize = 0;
@@ -1648,8 +1652,8 @@ pub const Handle = struct {
             }
         }
         if (low != 0) {
-            prefix_count = low;
-            tokenize_from = offsets.tokenToLoc(old_tree, @intCast(low - 1)).end;
+            prefix_count = low - 1;
+            tokenize_from = old_tree.tokenStart(@intCast(low - 1));
         }
 
         // First token (including EOF) at or after the old change end.

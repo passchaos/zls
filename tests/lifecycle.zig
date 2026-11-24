@@ -6,6 +6,65 @@ const test_options = @import("test_options");
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 
+test "incremental keyword edits recover parser diagnostics" {
+    const Sequence = struct { sources: []const []const u8, declaration: []const u8 };
+    const sequences = [_]Sequence{
+        .{
+            .sources = &.{
+                "c FunctionCallInfo = struct { name: []const u8, arguments: []const u8, };\n",
+                "co FunctionCallInfo = struct { name: []const u8, arguments: []const u8, };\n",
+                "con FunctionCallInfo = struct { name: []const u8, arguments: []const u8, };\n",
+                "cons FunctionCallInfo = struct { name: []const u8, arguments: []const u8, };\n",
+                "const FunctionCallInfo = struct { name: []const u8, arguments: []const u8, };\n",
+            },
+            .declaration = "FunctionCallInfo",
+        },
+        .{
+            // Both sources parse without errors, but extending the identifier
+            // changes its token tag to the struct keyword.
+            .sources = &.{ "const Example = struc {};\n", "const Example = struct {};\n" },
+            .declaration = "Example",
+        },
+        .{
+            .sources = &.{ "const value = foo bar;\n", "const value = foobar;\n" },
+            .declaration = "value",
+        },
+    };
+
+    var context = try @import("context.zig").Context.init();
+    defer context.deinit();
+    for (sequences) |sequence| {
+        const uri = try context.addDocument(.{ .source = sequence.sources[0] });
+        for (sequence.sources, 0..) |source, index| {
+            if (index != 0) {
+                try context.server.sendNotificationSync(context.arena.allocator(), "textDocument/didChange", .{
+                    .textDocument = .{ .uri = uri.raw, .version = @intCast(index + 1) },
+                    .contentChanges = &.{.{ .text_document_content_change_whole_document = .{ .text = source } }},
+                });
+            }
+            const handle = context.server.document_store.getHandle(uri).?;
+            const terminated = try allocator.dupeSentinel(u8, source, 0);
+            defer allocator.free(terminated);
+            var fresh = try std.zig.Ast.parse(allocator, terminated, .zig);
+            defer fresh.deinit(allocator);
+            errdefer std.debug.print("incremental source: {s}\n", .{source});
+            try std.testing.expectEqual(fresh.errors.len, handle.tree.errors.len);
+            try std.testing.expectEqual(fresh.tokens.len, handle.tree.tokens.len);
+            try std.testing.expectEqualSlices(std.zig.Token.Tag, fresh.tokens.items(.tag), handle.tree.tokens.items(.tag));
+            try std.testing.expectEqualSlices(std.zig.Ast.ByteOffset, fresh.tokens.items(.start), handle.tree.tokens.items(.start));
+            try std.testing.expectEqualSlices(std.zig.Ast.Node.Tag, fresh.nodes.items(.tag), handle.tree.nodes.items(.tag));
+        }
+        const handle = context.server.document_store.getHandle(uri).?;
+        try std.testing.expectEqual(0, handle.tree.errors.len);
+        const scope = try handle.getDocumentScope();
+        try std.testing.expect(scope.getScopeDeclaration(.{
+            .scope = .root,
+            .name = sequence.declaration,
+            .kind = .other,
+        }) != .none);
+    }
+}
+
 test "watched file changes refresh imported documents and preserve editor buffers" {
     if (builtin.target.os.tag == .wasi) return error.SkipZigTest;
     var tmp = std.testing.tmpDir(.{});
