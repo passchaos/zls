@@ -9,6 +9,9 @@ const Uri = @import("Uri.zig");
 io: std.Io,
 allocator: std.mem.Allocator,
 mutex: std.Io.Mutex = .init,
+/// Keep diagnostic snapshots and their notifications in the same order.
+/// The transport lock alone only serializes writes, after snapshotting.
+publish_mutex: std.Io.Mutex = .init,
 tag_set: std.array_hash_map.Auto(Tag, struct {
     version: u32 = 0,
     error_bundle_src_base_path: ?[]const u8 = null,
@@ -26,6 +29,10 @@ transport: ?*lsp.Transport = null,
 offset_encoding: offsets.Encoding = .@"utf-16",
 
 const DiagnosticsCollection = @This();
+
+comptime {
+    if (@import("builtin").is_test) _ = @import("diagnostic_publication_tests.zig").Tests(DiagnosticsCollection);
+}
 
 /// Diagnostics with different tags are treated independently.
 /// This enables the DiagnosticsCollection to differentiate syntax level errors from build-on-save errors.
@@ -268,6 +275,9 @@ fn pathToUri(allocator: std.mem.Allocator, base_path: ?[]const u8, src_path: []c
 pub fn publishDiagnostics(collection: *DiagnosticsCollection) (std.mem.Allocator.Error || std.Io.File.Writer.Error)!void {
     const io = collection.io;
     const transport = collection.transport orelse return;
+
+    try collection.publish_mutex.lock(io);
+    defer collection.publish_mutex.unlock(io);
 
     var arena_allocator: std.heap.ArenaAllocator = .init(collection.allocator);
     defer arena_allocator.deinit();
